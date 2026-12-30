@@ -1,8 +1,11 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 mod console;
 mod gpio;
+mod heap;
 mod irq;
 mod lock;
 mod mailbox;
@@ -27,6 +30,8 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     uart::init();
     gpio::led_init();
     let framebuffer = screen::init();
+    // Mai més enllà del que mapeja la MMU, encara que el firmware en doni més.
+    let ram_end = mailbox::arm_memory_end().map_or(mmu::RAM_END, |end| end.min(mmu::RAM_END));
 
     println!();
     println!("zeroos {}", env!("CARGO_PKG_VERSION"));
@@ -42,6 +47,9 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     // Després de la UART i la pantalla, perquè un error aquí es pugui veure.
     mmu::init(framebuffer);
     println!("MMU i caches activades");
+
+    heap::init(ram_end);
+    println!("memoria dinamica: {} MB", heap::free_bytes() >> 20);
 
     irq::init();
     irq::init_core();

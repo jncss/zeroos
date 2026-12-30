@@ -55,6 +55,18 @@ pub fn call<const N: usize>(message: &mut Message<N>) -> bool {
     message.0[1] == SUCCESS
 }
 
+/// Adreça on s'acaba la RAM que el firmware deixa a l'ARM; la resta és de la GPU.
+/// Només es pot cridar abans de `mmu::init`.
+pub fn arm_memory_end() -> Option<usize> {
+    #[rustfmt::skip]
+    let mut message = Message([
+        8 * 4, 0,
+        0x10005, 8, 0, 0, 0, // resposta: adreça a 5 i mida a 6
+        0,
+    ]);
+    call(&mut message).then(|| message.0[5] as usize + message.0[6] as usize)
+}
+
 /// Acaba les escriptures pendents i fa saber al compilador que el contingut del
 /// buffer pot canviar.
 fn memory_barrier(buffer: *mut u32) {

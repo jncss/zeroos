@@ -24,7 +24,7 @@ const BLOCK: usize = 2 << 20;
 const GIB: usize = 1 << 30;
 
 /// Final de la RAM de l'ARM: 512 MB menys gpu_mem de sd/config.txt.
-const RAM_END: usize = (512 - 64) << 20;
+pub const RAM_END: usize = (512 - 64) << 20;
 
 // Descriptors de les taules.
 const TABLE: u64 = 0b11; // nivells 1 i 2: apunta a una altra taula

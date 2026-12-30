@@ -2,8 +2,8 @@
 
 Arrencada baremetal en Rust per a la Raspberry Pi Zero 2 W (AArch64, sense
 dependències). Inicialitza la CPU, activa la MMU i les caches,
-engega els quatre nuclis, hi reparteix tasques i escriu per la pantalla HDMI i per
-la UART.
+engega els quatre nuclis, hi reparteix tasques, gestiona la memòria dinàmica i
+escriu per la pantalla HDMI i per la UART.
 
 ## Ús
 
@@ -44,6 +44,7 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/boot.s`    | Entrada de tots els nuclis, EL2→EL1, pila, .bss, vectors    |
 | `src/main.rs`   | `kernel_main`, les tasques, excepcions i panics             |
 | `src/smp.rs`    | Arrencada i aturada dels nuclis 1-3                         |
+| `src/heap.rs`   | Memòria dinàmica                                            |
 | `src/sched.rs`  | Planificador de tasques                                     |
 | `src/lock.rs`   | Exclusió mútua entre nuclis                                 |
 | `src/console.rs`| `println!`, cap a la pantalla i la UART                     |
@@ -81,6 +82,17 @@ cada 10 ms si no el cedeixen abans amb `sched::sleep_ms` o `sched::yield_now`.
 Com que una tasca es pot interrompre i continuar en un altre nucli en qualsevol
 moment, les dades compartides s'han de protegir amb `Lock` o atòmics. Dins de
 `Lock::with` no es pot dormir ni cedir el torn.
+
+## Memòria dinàmica
+
+`Box`, `Vec`, `String`, `format!` i la resta del crate `alloc` funcionen des de
+qualsevol tasca i nucli:
+
+    use alloc::{format, vec::Vec};
+
+Fa servir tota la RAM lliure a partir dels 2 MB. Cada petició ocupa una potència de
+dos, de 32 bytes a 128 MB: demanar 5 KB en gasta 8. Si no hi ha prou memòria, el
+kernel s'atura amb un error; per evitar-ho hi ha `Vec::try_reserve`.
 
 La memòria que es comparteixi amb la GPU o el DMA (que no veuen les caches de
 l'ARM) s'haurà de netejar o invalidar explícitament.
