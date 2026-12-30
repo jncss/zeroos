@@ -3,11 +3,12 @@
 Arrencada baremetal en Rust per a la Raspberry Pi Zero 2 W (AArch64, sense
 dependències). Inicialitza la CPU, activa la MMU i les caches,
 engega els quatre nuclis, hi reparteix tasques, gestiona la memòria dinàmica,
-llegeix fitxers de la microSD i escriu per la pantalla HDMI i per la UART.
+llegeix fitxers de la microSD, n'executa programes en mode usuari i escriu per la
+pantalla HDMI i per la UART.
 
 ## Ús
 
-    make          # genera build/kernel8.img
+    make          # genera build/kernel8.img i els programes de build/programs
     make qemu     # l'executa a QEMU (per sortir: Ctrl-A i després X al terminal)
     make sdcard   # prepara build/sdcard, baixant-hi el firmware
     make objdump  # desassembla el kernel
@@ -19,7 +20,7 @@ una microSD de prova, `build/sd.img`, i per això necessita `sfdisk`, `mkfs.fat`
 ## A la placa
 
 1. Formata la primera partició d'una microSD (taula MBR) en FAT32.
-2. Copia-hi el **contingut** de `build/sdcard/`, a l'arrel.
+2. Copia-hi el **contingut** de `build/sdcard/`, a l'arrel, amb la carpeta `programs`.
 3. Connecta el monitor al port mini-HDMI i alimenta la placa.
 
 Ha de sortir el text a la pantalla, amb la llista de fitxers de la microSD, i el LED
@@ -52,6 +53,10 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/lock.rs`   | Exclusió mútua entre nuclis i entre tasques                 |
 | `src/sd.rs`     | Lectura de blocs de la microSD                              |
 | `src/fat.rs`    | Lectura de fitxers i carpetes en FAT32                      |
+| `src/process.rs`| Execució de programes i crides al kernel                    |
+| `src/space.rs`  | Memòria que veu cada programa                               |
+| `src/elf.rs`    | Lectura d'executables ELF                                   |
+| `programs/`     | Els programes i la seva biblioteca                          |
 | `src/console.rs`| `println!`, cap a la pantalla i la UART                     |
 | `src/screen.rs` | Pantalla de text per HDMI                                   |
 | `src/mailbox.rs`| Peticions al firmware de la GPU                             |
@@ -67,7 +72,8 @@ La MMU fa un mapa d'identitat: codi només executable, constants només de lectu
 dades no executables. L'adreça 0 i la pàgina de sota la pila no estan mapejades,
 de manera que els punters nuls i els desbordaments de pila donen una excepció.
 
-Un error fatal en qualsevol nucli atura els altres.
+Un error fatal del kernel en qualsevol nucli atura els altres. Un error d'un programa
+només atura el programa.
 
 ## Tasques
 
@@ -104,6 +110,38 @@ kernel s'atura amb un error; per evitar-ho hi ha `Vec::try_reserve`.
 
 La memòria que es comparteixi amb la GPU o el DMA (que no veuen les caches de
 l'ARM) s'haurà de netejar o invalidar explícitament.
+
+## Programes
+
+En arrencar, el kernel executa alhora tots els fitxers `.elf` de la carpeta `programs`
+de la microSD. S'executen en mode usuari (EL0): cadascun només veu la seva memòria, i
+el kernel l'atura si prova de fer res més. N'hi ha tres d'exemple:
+
+- `hola` escriu i dorm.
+- `primers` calcula sense parar, per comprovar que no bloqueja els altres.
+- `intrus` prova de llegir la memòria del kernel, que l'ha d'aturar.
+
+Per fer-ne un de nou, crea `programs/src/bin/nom.rs`:
+
+    #![no_std]
+    #![no_main]
+
+    use programs::{println, sleep_ms};
+
+    programs::program!(main);
+
+    fn main() {
+        println!("bon dia");
+        sleep_ms(1000);
+    }
+
+`make sdcard` el compila i el deixa a `build/sdcard/programs`. Perquè l'editor no hi
+marqui errors falsos, afegeix-lo també a `programs/Cargo.toml`, com els altres.
+
+Les crides al kernel són a `programs/src/abi.rs`: escriure, dormir, saber l'hora i
+acabar. De moment, un programa no pot llegir fitxers, demanar més memòria ni fer servir
+els registres de coma flotant (`f32` i `f64` funcionen, però calculats per programa).
+Té 64 KB de pila, i n'hi pot haver 255 alhora.
 
 ## Fitxers de la microSD
 

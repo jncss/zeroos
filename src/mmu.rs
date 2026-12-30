@@ -10,11 +10,15 @@
 //! | 0x1C00_0000 - 0x3EFF_FFFF | memòria de la GPU, forats| res                 |
 //! | 0x3F00_0000 - 0x401F_FFFF | perifèrics               | dispositiu, RW      |
 //! | 0x8000_0000 - 0xBFFF_FFFF | piles de les tasques     | pàgines de 4 KB     |
+//! | 0xC000_0000 - 0xFFFF_FFFF | programa (`space.rs`)    | pàgines de 4 KB     |
+//!
+//! Cada programa té la seva taula de nivell 1, que només es diferencia de la del
+//! kernel en l'últim GB. La resta hi és, però els programes no hi poden accedir.
 //!
 //! De la memòria de la GPU només se'n mapeja el framebuffer, sense cache.
 
-use crate::{lock::Lock, mmio, smp};
-use alloc::alloc::alloc_zeroed;
+use crate::{lock::Lock, mmio, smp, space};
+use alloc::{alloc::alloc_zeroed, boxed::Box};
 use core::{
     alloc::Layout,
     arch::{asm, naked_asm},
@@ -23,9 +27,9 @@ use core::{
     slice,
 };
 
-const PAGE: usize = 4 << 10;
-const BLOCK: usize = 2 << 20;
-const GIB: usize = 1 << 30;
+pub const PAGE: usize = 4 << 10;
+pub const BLOCK: usize = 2 << 20;
+pub const GIB: usize = 1 << 30;
 
 /// Final de la RAM de l'ARM: 512 MB menys gpu_mem de sd/config.txt.
 pub const RAM_END: usize = (512 - 64) << 20;
@@ -37,12 +41,15 @@ const STACKS: usize = 0x8000_0000;
 const _: () = assert!(2 * RAM_END <= GIB);
 
 // Descriptors de les taules.
-const TABLE: u64 = 0b11; // nivells 1 i 2: apunta a una altra taula
+pub const TABLE: u64 = 0b11; // nivells 1 i 2: apunta a una altra taula
 const BLOCK_ENTRY: u64 = 0b01; // nivell 2: bloc de 2 MB
-const PAGE_ENTRY: u64 = 0b11; // nivell 3: pàgina de 4 KB
+pub const PAGE_ENTRY: u64 = 0b11; // nivell 3: pàgina de 4 KB
+const USER: u64 = 1 << 6; // accessible des d'EL0
 const READ_ONLY: u64 = 1 << 7;
 const INNER_SHAREABLE: u64 = 0b11 << 8;
 const ACCESSED: u64 = 1 << 10;
+/// La traducció només val per a l'ASID actiu.
+const NOT_GLOBAL: u64 = 1 << 11;
 const NO_EXEC_EL1: u64 = 1 << 53;
 const NO_EXEC_EL0: u64 = 1 << 54;
 
@@ -61,6 +68,11 @@ const CONSTANTS: u64 = DATA | READ_ONLY;
 const FRAMEBUFFER: u64 = UNCACHED | ACCESSED | NO_EXEC_EL0 | NO_EXEC_EL1;
 const PERIPHERALS: u64 = DEVICE | ACCESSED | NO_EXEC_EL0 | NO_EXEC_EL1;
 
+pub const USER_CODE: u64 =
+    NORMAL | INNER_SHAREABLE | ACCESSED | NOT_GLOBAL | USER | NO_EXEC_EL1 | READ_ONLY;
+pub const USER_CONSTANTS: u64 = USER_CODE | NO_EXEC_EL0;
+pub const USER_DATA: u64 = USER_CONSTANTS & !READ_ONLY;
+
 /// TTBR0 amb adreces de 32 bits i pàgines de 4 KB; el recorregut de les taules
 /// passa per la cache. TTBR1 desactivat. Adreces físiques de 32 bits.
 const TCR: u64 = 32 // T0SZ
@@ -76,10 +88,11 @@ const SCTLR_INSTRUCTION_CACHE: u64 = 1 << 12;
 const SCTLR_WXN: u64 = 1 << 19;
 
 #[repr(C, align(4096))]
-struct Table(UnsafeCell<[u64; 512]>);
+pub struct Table(UnsafeCell<[u64; 512]>);
 
 // SAFETY: les estàtiques les escriu `init`, abans d'engegar els altres nuclis. Les
-// de la zona de les piles, només qui té `TABLES_LOCK`.
+// de la zona de les piles, només qui té `TABLES_LOCK`, i les dels programes, només la
+// tasca que els prepara.
 unsafe impl Sync for Table {}
 
 impl Table {
@@ -87,17 +100,27 @@ impl Table {
         Self(UnsafeCell::new([0; 512]))
     }
 
-    fn set(&self, index: usize, descriptor: u64) {
+    /// Taula nova, que no mapeja res. `None` si no hi ha prou memòria.
+    pub fn allocate() -> Option<Box<Self>> {
+        // SAFETY: una taula plena de zeros és vàlida, i ve de l'assignador amb el
+        // `Layout` que `Box` farà servir per alliberar-la.
+        unsafe {
+            let table = alloc_zeroed(Layout::new::<Self>()).cast::<Self>();
+            (!table.is_null()).then(|| Box::from_raw(table))
+        }
+    }
+
+    pub fn set(&self, index: usize, descriptor: u64) {
         // SAFETY: vegeu `Sync`; l'accés a l'array comprova l'índex.
         unsafe { (&raw mut (*self.0.get())[index]).write_volatile(descriptor) };
     }
 
-    fn get(&self, index: usize) -> u64 {
+    pub fn get(&self, index: usize) -> u64 {
         // SAFETY: com a `set`.
         unsafe { (&raw const (*self.0.get())[index]).read_volatile() }
     }
 
-    fn address(&self) -> u64 {
+    pub fn address(&self) -> u64 {
         self.0.get() as u64
     }
 }
@@ -250,7 +273,8 @@ fn stack_bottom(memory: usize) -> usize {
     STACKS + 2 * memory + STACK_SIZE
 }
 
-fn page_index(address: usize) -> usize {
+/// Posició d'una adreça a la seva taula de nivell 3.
+pub fn page_index(address: usize) -> usize {
     address / PAGE % 512
 }
 
@@ -263,16 +287,55 @@ fn stack_table(address: usize) -> Option<&'static Table> {
         // SAFETY: l'ha creada aquesta mateixa funció, i no s'allibera mai.
         return Some(unsafe { &*((entry & !(PAGE as u64 - 1)) as *const Table) });
     }
-    // SAFETY: una taula plena de zeros és vàlida, i no mapeja res.
-    let table = unsafe {
-        alloc_zeroed(Layout::new::<Table>())
-            .cast::<Table>()
-            .as_ref()?
-    };
+    let table = Box::leak(Table::allocate()?);
     // SAFETY: els zeros han de ser visibles abans que s'hi pugui arribar.
     unsafe { asm!("dsb ishst", options(nostack)) };
     LEVEL2_STACKS.set(index, table.address() | TABLE);
     Some(table)
+}
+
+/// Valor de TTBR0 per a les tasques que no executen cap programa.
+pub fn kernel_tables() -> u64 {
+    LEVEL1.address()
+}
+
+/// Copia a la taula de nivell 1 d'un programa el que hi ha a la del kernel. No canvia
+/// mai després d'`init`.
+pub fn copy_kernel_entries(level1: &Table) {
+    for index in 0..space::USER.start / GIB {
+        level1.set(index, LEVEL1.get(index));
+    }
+}
+
+/// Fa que el nucli actual tradueixi les adreces amb unes altres taules.
+///
+/// # Safety
+/// `tables` ha de ser `kernel_tables` o venir d'un `AddressSpace`, que ha de durar
+/// fins que se n'activin unes altres.
+pub unsafe fn activate(tables: u64) {
+    // SAFETY: totes les taules mapegen el kernel al mateix lloc. L'ASID, que és a la
+    // part alta del registre, canvia a la vegada que l'adreça.
+    unsafe {
+        let current: u64;
+        asm!("mrs {}, ttbr0_el1", out(reg) current, options(nomem, nostack));
+        if current != tables {
+            asm!("msr ttbr0_el1, {}", "isb", in(reg) tables, options(nostack));
+        }
+    }
+}
+
+/// Fa que els quatre nuclis puguin executar el codi que s'acaba d'escriure a
+/// `start..start + size`: la cache d'instruccions no veu la de dades.
+pub fn sync_code(start: usize, size: usize) {
+    const LINE: usize = 64;
+    // SAFETY: netejar les caches no canvia el contingut de la memòria. `civac` i no
+    // `cvau` per l'errata 855873 de l'A53.
+    unsafe {
+        for line in (start & !(LINE - 1)..start + size).step_by(LINE) {
+            asm!("dc civac, {}", in(reg) line, options(nostack));
+        }
+        asm!("dsb ish", "ic ialluis", "dsb ish", "isb", options(nostack));
+    }
 }
 
 /// Codi i constants del kernel, que són iguals que al fitxer d'on s'ha carregat.

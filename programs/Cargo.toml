@@ -1,0 +1,26 @@
+[package]
+name = "programs"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+# Cargo troba sol els programes de src/bin. Aquestes entrades només són perquè
+# l'editor no hi busqui tests, que sense la biblioteca estàndard no compilen.
+[[bin]]
+name = "hola"
+test = false
+bench = false
+
+[[bin]]
+name = "primers"
+test = false
+bench = false
+
+[[bin]]
+name = "intrus"
+test = false
+bench = false

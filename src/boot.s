@@ -75,7 +75,13 @@ init_core:
     msr     elr_el2, x1
     eret
 
-1:  ldr     x1, =vectors
+    // Els programes (EL0) no poden tocar els timers ni els comptadors de
+    // rendiment, ni fer servir registres FP, que el kernel no desa.
+1:  msr     cntkctl_el1, xzr
+    msr     pmuserenr_el0, xzr
+    msr     cpacr_el1, xzr
+    msr     tpidrro_el0, xzr
+    ldr     x1, =vectors
     msr     vbar_el1, x1
     isb
     ret
@@ -91,8 +97,8 @@ secondary_release:
     .quad   0
 .balign 64
 
-// Vectors d'excepció. Només s'atenen les IRQ; la resta són fatals i en mostrem
-// la causa.
+// Vectors d'excepció. Només s'atenen les IRQ i el que fan els programes (EL0); la
+// resta són errors del kernel, fatals, i en mostrem la causa.
 .macro VECTOR index
     .balign 0x80
     mov     x0, #\index
@@ -109,7 +115,16 @@ vectors:
     .balign 0x80                    // 5: IRQ estant a EL1 amb SP_EL1
     b       irq_entry
 
-    .irp i, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    .irp i, 6, 7
+    VECTOR \i
+    .endr
+
+    .balign 0x80                    // 8: crida o error d'un programa
+    b       user_exit
+    .balign 0x80                    // 9: IRQ mentre s'executa un programa
+    b       irq_entry
+
+    .irp i, 10, 11, 12, 13, 14, 15
     VECTOR \i
     .endr
 
@@ -162,3 +177,85 @@ irq_entry:
     ldp     x18, x30, [sp, #144]
     add     sp, sp, #176
     eret
+
+// extern "C" fn user_run(registers: *mut Registers)
+//
+// Passa a EL0 amb els registres de `registers` (vegeu src/process.rs) i retorna
+// quan el programa fa una crida o un error, amb els valors que tenia llavors. Les
+// IRQ que arribin entremig s'atenen a sobre d'aquesta mateixa pila.
+.section .text, "ax"
+.global user_run
+user_run:
+    sub     sp, sp, #112
+    stp     x19, x20, [sp, #0]
+    stp     x21, x22, [sp, #16]
+    stp     x23, x24, [sp, #32]
+    stp     x25, x26, [sp, #48]
+    stp     x27, x28, [sp, #64]
+    stp     x29, x30, [sp, #80]
+    str     x0, [sp, #96]
+
+    msr     daifset, #2             // una IRQ aquí canviaria ELR i SPSR
+    ldp     x1, x2, [x0, #248]
+    ldr     x3, [x0, #264]
+    msr     sp_el0, x1
+    msr     elr_el1, x2
+    msr     spsr_el1, x3
+    ldp     x2, x3, [x0, #16]
+    ldp     x4, x5, [x0, #32]
+    ldp     x6, x7, [x0, #48]
+    ldp     x8, x9, [x0, #64]
+    ldp     x10, x11, [x0, #80]
+    ldp     x12, x13, [x0, #96]
+    ldp     x14, x15, [x0, #112]
+    ldp     x16, x17, [x0, #128]
+    ldp     x18, x19, [x0, #144]
+    ldp     x20, x21, [x0, #160]
+    ldp     x22, x23, [x0, #176]
+    ldp     x24, x25, [x0, #192]
+    ldp     x26, x27, [x0, #208]
+    ldp     x28, x29, [x0, #224]
+    ldr     x30, [x0, #240]
+    ldp     x0, x1, [x0, #0]
+    eret
+
+// Excepció síncrona a EL0: la pila és tal com l'ha deixada `user_run`. Retorna a
+// qui l'ha cridada, amb les interrupcions emmascarades.
+user_exit:
+    sub     sp, sp, #16
+    str     x0, [sp]
+    ldr     x0, [sp, #16 + 96]
+    stp     x1, x2, [x0, #8]
+    stp     x3, x4, [x0, #24]
+    stp     x5, x6, [x0, #40]
+    stp     x7, x8, [x0, #56]
+    stp     x9, x10, [x0, #72]
+    stp     x11, x12, [x0, #88]
+    stp     x13, x14, [x0, #104]
+    stp     x15, x16, [x0, #120]
+    stp     x17, x18, [x0, #136]
+    stp     x19, x20, [x0, #152]
+    stp     x21, x22, [x0, #168]
+    stp     x23, x24, [x0, #184]
+    stp     x25, x26, [x0, #200]
+    stp     x27, x28, [x0, #216]
+    stp     x29, x30, [x0, #232]
+    ldr     x1, [sp], #16
+    str     x1, [x0, #0]
+    mrs     x1, sp_el0
+    mrs     x2, elr_el1
+    mrs     x3, spsr_el1
+    mrs     x4, esr_el1
+    mrs     x5, far_el1
+    stp     x1, x2, [x0, #248]
+    stp     x3, x4, [x0, #264]
+    str     x5, [x0, #280]
+
+    ldp     x19, x20, [sp, #0]
+    ldp     x21, x22, [sp, #16]
+    ldp     x23, x24, [sp, #32]
+    ldp     x25, x26, [sp, #48]
+    ldp     x27, x28, [sp, #64]
+    ldp     x29, x30, [sp, #80]
+    add     sp, sp, #112
+    ret

@@ -3,7 +3,10 @@
 
 extern crate alloc;
 
+#[path = "../programs/src/abi.rs"]
+mod abi;
 mod console;
+mod elf;
 mod fat;
 mod gpio;
 mod heap;
@@ -12,14 +15,16 @@ mod lock;
 mod mailbox;
 mod mmio;
 mod mmu;
+mod process;
 mod sched;
 mod screen;
 mod sd;
 mod smp;
+mod space;
 mod timer;
 mod uart;
 
-use alloc::sync::Arc;
+use alloc::{format, string::String, sync::Arc};
 use core::{
     arch::{asm, global_asm},
     hint::black_box,
@@ -31,6 +36,9 @@ use core::{
 };
 
 global_asm!(include_str!("boot.s"));
+
+/// Carpeta de la microSD amb els programes que s'executen en arrencar.
+const PROGRAMS: &str = "programs";
 
 /// Hi salta `boot.s` amb la pila i la .bss a punt, al nucli 0 i en EL1.
 #[unsafe(no_mangle)]
@@ -74,7 +82,7 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     // En aquest ordre: l'autoprova mesura la memòria que ningú més no ha de tocar.
     assert!(sched::spawn("inici", move || {
         self_test();
-        if let Err(error) = show_card(sd_clock) {
+        if let Err(error) = show_card(sd_clock).and_then(|()| start_programs()) {
             println!("microSD: {error}");
         }
     }));
@@ -174,6 +182,37 @@ fn show_card(clock: Option<u32>) -> Result<(), fat::Error> {
     let same = fat::read("kernel8.img")?.starts_with(mmu::kernel_image());
     let verdict = if same { "igual" } else { "DIFERENT" };
     println!("kernel8.img: {verdict} que el que s'executa");
+    Ok(())
+}
+
+/// Engega alhora tots els programes de la carpeta `programs` de la microSD.
+fn start_programs() -> Result<(), fat::Error> {
+    let entries = match fat::list(PROGRAMS) {
+        Err(fat::Error::NotFound) => {
+            println!("programes: no hi ha la carpeta {PROGRAMS}");
+            return Ok(());
+        }
+        result => result?,
+    };
+    for entry in entries {
+        let Some((name, extension)) = entry.name.rsplit_once('.') else {
+            continue;
+        };
+        // Els que comencen amb un punt són ocults: macOS en crea.
+        let is_program = extension.eq_ignore_ascii_case("elf") && !name.starts_with('.');
+        if entry.is_directory || !is_program {
+            continue;
+        }
+        let path = format!("{PROGRAMS}/{}", entry.name);
+        let name = String::from(name);
+        let started = sched::spawn("programa", move || match process::run(&path) {
+            Ok(exit) => println!("programa {name}: {exit}"),
+            Err(error) => println!("programa {name}: {error}"),
+        });
+        if !started {
+            return Err(fat::Error::NoMemory);
+        }
+    }
     Ok(())
 }
 

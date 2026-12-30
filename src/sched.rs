@@ -8,7 +8,7 @@
 //! entra. Així cap altre nucli no pot reprendre la que surt, ni alliberar-ne la
 //! pila, abans que se n'hagi acabat el canvi.
 
-use crate::{irq, lock::Lock, mmu, smp, timer};
+use crate::{irq, lock::Lock, mmu, smp, space::AddressSpace, timer};
 use alloc::{
     alloc::{alloc, dealloc},
     boxed::Box,
@@ -22,8 +22,8 @@ use core::{
     mem, ptr,
 };
 
-/// Registres que desa `context_switch`: x19-x30.
-const SAVED_REGISTERS: usize = 12;
+/// Registres que desa `context_switch`: x19-x30, SP_EL0 i TPIDR_EL0.
+const SAVED_REGISTERS: usize = 14;
 /// Posició de x30, l'adreça de retorn, entre els registres desats.
 const SAVED_X30: usize = 11;
 
@@ -33,6 +33,8 @@ struct Task {
     entry: Option<Box<dyn FnOnce() + Send>>,
     /// On té desats els registres, quan no s'està executant.
     stack_pointer: usize,
+    /// Taules de pàgines que necessita (valor de TTBR0).
+    tables: u64,
     /// Següent de la llista `finished`.
     next_finished: *mut Task,
     _stack: Stack,
@@ -177,6 +179,7 @@ pub fn spawn(name: &'static str, entry: impl FnOnce() + Send + 'static) -> bool 
         name,
         entry: Some(Box::new(entry)),
         stack_pointer,
+        tables: mmu::kernel_tables(),
         next_finished: ptr::null_mut(),
         _stack: stack,
     });
@@ -208,6 +211,34 @@ pub fn yield_now() {
 /// altres.
 pub fn sleep_ms(ms: u64) {
     give_up_core(Fate::Sleeping(timer::now() + timer::from_ms(ms)));
+}
+
+/// Executa `f` amb l'espai d'adreces d'un programa. Els canvis de tasca el treuen i
+/// el tornen a posar.
+pub fn with_space<R>(space: &AddressSpace, f: impl FnOnce() -> R) -> R {
+    assert!(current_name().is_some(), "programa fora d'una tasca");
+    // SAFETY: `space` dura més que `f`, i després es torna a les del kernel.
+    unsafe {
+        set_tables(space.tables());
+        let result = f();
+        set_tables(mmu::kernel_tables());
+        result
+    }
+}
+
+/// Canvia les taules de pàgines de la tasca actual.
+///
+/// # Safety
+/// Vegeu `mmu::activate`.
+unsafe fn set_tables(tables: u64) {
+    with_scheduler(|scheduler| {
+        // SAFETY: és la tasca que s'està executant, i amb el bloqueig agafat no pot
+        // canviar de nucli. La resta ho garanteix qui crida.
+        unsafe {
+            (*scheduler.cores[smp::core_id()].current).tables = tables;
+            mmu::activate(tables);
+        }
+    });
 }
 
 /// Canvi de tasca voluntari.
@@ -322,12 +353,14 @@ impl Scheduler {
 
         let idle = &raw mut self.cores[core].idle_stack_pointer;
         // SAFETY: les tasques de les cues i les que s'estan executant són vives.
+        // Les taules de qui surt ja no es fan servir quan se'n desmapeja la memòria.
         unsafe {
-            let load = if next.is_null() {
-                *idle
+            let (load, tables) = if next.is_null() {
+                (*idle, mmu::kernel_tables())
             } else {
-                (*next).stack_pointer
+                ((*next).stack_pointer, (*next).tables)
             };
+            mmu::activate(tables);
             let save = if previous.is_null() {
                 idle
             } else {
@@ -375,7 +408,8 @@ extern "C" fn task_start() -> ! {
     unreachable!("s'ha repres una tasca acabada");
 }
 
-/// Desa a la pila els registres que una funció ha de conservar, guarda el punter
+/// Desa a la pila els registres que una funció ha de conservar i els que el kernel
+/// no fa servir però els programes sí (SP_EL0 i TPIDR_EL0), guarda el punter
 /// de pila a `save` i reprèn el context que hi ha a `load`. La resta de registres
 /// ja els ha desat qui crida o, si ve d'una interrupció, `irq_entry` (`boot.s`).
 ///
@@ -384,13 +418,16 @@ extern "C" fn task_start() -> ! {
 #[unsafe(naked)]
 unsafe extern "C" fn context_switch(save: *mut usize, load: usize) {
     naked_asm!(
-        "sub sp, sp, #96",
+        "sub sp, sp, #112",
         "stp x19, x20, [sp, #0]",
         "stp x21, x22, [sp, #16]",
         "stp x23, x24, [sp, #32]",
         "stp x25, x26, [sp, #48]",
         "stp x27, x28, [sp, #64]",
         "stp x29, x30, [sp, #80]",
+        "mrs x9, sp_el0",
+        "mrs x10, tpidr_el0",
+        "stp x9, x10, [sp, #96]",
         "mov x9, sp",
         "str x9, [x0]",
         "mov sp, x1",
@@ -400,7 +437,10 @@ unsafe extern "C" fn context_switch(save: *mut usize, load: usize) {
         "ldp x25, x26, [sp, #48]",
         "ldp x27, x28, [sp, #64]",
         "ldp x29, x30, [sp, #80]",
-        "add sp, sp, #96",
+        "ldp x9, x10, [sp, #96]",
+        "msr sp_el0, x9",
+        "msr tpidr_el0, x10",
+        "add sp, sp, #112",
         "ret",
     )
 }
