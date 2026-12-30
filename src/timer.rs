@@ -79,6 +79,24 @@ pub fn uptime_ms() -> u64 {
     now() / (frequency() / 1000)
 }
 
+/// Espera activa fins que es compleix una condició. Retorna `false` si passen més de
+/// `timeout_ms` sense complir-se.
+pub fn wait_until(timeout_ms: u64, mut condition: impl FnMut() -> bool) -> bool {
+    let deadline = uptime_ms() + timeout_ms;
+    loop {
+        // L'hora es mira abans que la condició: si la tasca perd el torn entremig,
+        // no es dona per esgotat un temps en què no s'ha pogut comprovar res.
+        let expired = uptime_ms() > deadline;
+        if condition() {
+            return true;
+        }
+        if expired {
+            return false;
+        }
+        core::hint::spin_loop();
+    }
+}
+
 /// Espera activa, per a esperes molt curtes. No necessita interrupcions.
 pub fn delay_us(us: u64) {
     let start = now();

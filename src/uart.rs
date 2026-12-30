@@ -31,7 +31,7 @@ pub fn init() {
     gpio::set_function(33, Function::Input);
     gpio::set_function(14, Function::Alt0);
     gpio::set_function(15, Function::Alt0);
-    gpio::enable_pull_up(15); // RX estable encara que no hi hagi cable
+    gpio::set_pull(15, gpio::Pull::Up); // RX estable encara que no hi hagi cable
 
     mmio::write(IMSC, 0);
     mmio::write(ICR, 0x7FF);

@@ -7,6 +7,7 @@ extern crate alloc;
 mod abi;
 mod console;
 mod elf;
+mod emmc;
 mod fat;
 mod gpio;
 mod heap;
@@ -19,10 +20,12 @@ mod process;
 mod sched;
 mod screen;
 mod sd;
+mod sdhost;
 mod smp;
 mod space;
 mod timer;
 mod uart;
+mod wifi;
 
 use alloc::{format, string::String, sync::Arc};
 use core::{
@@ -51,6 +54,7 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     let ram_end = mailbox::arm_memory_end().map_or(mmu::RAM_END, |end| end.min(mmu::RAM_END));
 
     let sd_clock = mailbox::sd_clock();
+    let wifi_clock = mailbox::wifi_clock();
 
     println!();
     println!("zeroos {}", env!("CARGO_PKG_VERSION"));
@@ -83,7 +87,9 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     // En aquest ordre: l'autoprova mesura la memòria que ningú més no ha de tocar.
     assert!(sched::spawn("inici", move || {
         self_test();
-        if let Err(error) = show_card(sd_clock).and_then(|()| start_programs()) {
+        let card = show_card(sd_clock);
+        show_wifi(wifi_clock);
+        if let Err(error) = card.and_then(|()| start_programs()) {
             println!("microSD: {error}");
         }
     }));
@@ -184,6 +190,17 @@ fn show_card(clock: Option<u32>) -> Result<(), fat::Error> {
     let verdict = if same { "igual" } else { "DIFERENT" };
     println!("kernel8.img: {verdict} que el que s'executa");
     Ok(())
+}
+
+/// Identifica el xip Wi-Fi.
+fn show_wifi(clock: Option<u32>) {
+    match wifi::identify(clock) {
+        Ok(chip) => println!(
+            "wifi: xip {}, revisio {} (SDIO {:04x}:{:04x})",
+            chip.id, chip.revision, chip.vendor, chip.device
+        ),
+        Err(error) => println!("wifi: {error}\nwifi: {}", wifi::Pins),
+    }
 }
 
 /// Engega alhora tots els programes de la carpeta `programs` de la microSD.

@@ -3,8 +3,8 @@
 Arrencada baremetal en Rust per a la Raspberry Pi Zero 2 W (AArch64, sense
 dependències). Inicialitza la CPU, activa la MMU i les caches,
 engega els quatre nuclis, hi reparteix tasques, gestiona la memòria dinàmica,
-llegeix fitxers de la microSD, n'executa programes en mode usuari i escriu per la
-pantalla HDMI i per la UART.
+llegeix fitxers de la microSD, n'executa programes en mode usuari, identifica el xip
+Wi-Fi i escriu per la pantalla HDMI i per la UART.
 
 ## Ús
 
@@ -52,6 +52,9 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/sched.rs`  | Planificador de tasques                                     |
 | `src/lock.rs`   | Exclusió mútua entre nuclis i entre tasques                 |
 | `src/sd.rs`     | Lectura de blocs de la microSD                              |
+| `src/sdhost.rs` | Controlador de la microSD                                   |
+| `src/wifi.rs`   | Identificació del xip Wi-Fi                                 |
+| `src/emmc.rs`   | Controlador del xip Wi-Fi                                   |
 | `src/fat.rs`    | Lectura de fitxers i carpetes en FAT32                      |
 | `src/process.rs`| Execució de programes i crides al kernel                    |
 | `src/space.rs`  | Memòria que veu cada programa                               |
@@ -174,6 +177,12 @@ fer malbé el contingut de la targeta. Fa servir la primera partició FAT32, adm
 llargs i no distingeix majúscules de minúscules. Cal cridar abans `fat::mount`, i
 tot plegat només funciona des de tasques. `read` carrega el fitxer sencer a la memòria;
 per llegir-lo a trossos hi ha `fat::open`.
+
+## Wi-Fi
+
+De moment el kernel només engega el xip i l'identifica; encara no es pot connectar a cap
+xarxa. A la placa ha de sortir una línia que comença per `wifi: xip`. QEMU no simula el
+xip, i hi surt `wifi: el xip no respon`.
 
 La font de la pantalla és [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0,
 de Frederic Cambus, amb llicència BSD de 2 clàusules (vegeu `font/LICENSE`).

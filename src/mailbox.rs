@@ -67,21 +67,41 @@ pub fn arm_memory_end() -> Option<usize> {
     call(&mut message).then(|| message.0[5] as usize + message.0[6] as usize)
 }
 
-/// Engega el controlador de la microSD i en retorna la freqüència d'entrada, en Hz.
-/// Només es pot cridar abans de `mmu::init`.
+/// Engega la microSD i retorna la freqüència màxima, en Hz, del rellotge principal de la
+/// GPU, del qual surt el de la targeta. El firmware el pot abaixar en qualsevol moment,
+/// però mai passar-ne. Només es pot cridar abans de `mmu::init`.
 pub fn sd_clock() -> Option<u32> {
-    // Normalment ja està engegat: tant és si el firmware no coneix la petició.
+    const GET_MAX_RATE: u32 = 0x30004;
+    const CORE: u32 = 4;
+    // Normalment ja està engegada: tant és si el firmware no coneix la petició.
     #[rustfmt::skip]
     call(&mut Message([
-        13 * 4, 0,
+        8 * 4, 0,
         0x28001, 8, 0, 0, 0b11, // alimentació de la targeta: engega i espera
-        0x38001, 8, 0, 1, 1,    // rellotge EMMC: engega
         0,
     ]));
+    clock_rate(GET_MAX_RATE, CORE)
+}
+
+/// Engega el rellotge del controlador del Wi-Fi i en retorna la freqüència, en Hz.
+/// Només es pot cridar abans de `mmu::init`.
+pub fn wifi_clock() -> Option<u32> {
+    const GET_RATE: u32 = 0x30002;
+    const EMMC: u32 = 1;
+    #[rustfmt::skip]
+    call(&mut Message([
+        8 * 4, 0,
+        0x38001, 8, 0, EMMC, 1,
+        0,
+    ]));
+    clock_rate(GET_RATE, EMMC)
+}
+
+fn clock_rate(request: u32, clock: u32) -> Option<u32> {
     #[rustfmt::skip]
     let mut message = Message([
         8 * 4, 0,
-        0x30002, 8, 0, 1, 0, // freqüència del rellotge EMMC: resposta a 6
+        request, 8, 0, clock, 0, // resposta a 6
         0,
     ]);
     (call(&mut message) && message.0[6] != 0).then_some(message.0[6])
