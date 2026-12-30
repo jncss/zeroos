@@ -216,10 +216,20 @@ aquesta adreça pots comprovar des d'un altre ordinador de la mateixa xarxa que 
 
     ping 192.168.1.42
 
-A la llista d'aparells del router surt amb el nom `zeroos`. Moltes xarxes de convidats no
-deixen que els aparells es vegin entre ells: la placa hi té adreça, però el ping no li
-arriba. No respon als pings de més de 1472 bytes, que arriben a trossos. Els programes
-encara no poden fer servir la xarxa.
+Si vols que l'adreça sigui sempre la mateixa, reserva-la al router o afegeix-la al
+`wifi.txt`:
+
+    ip=192.168.1.50/24
+    router=192.168.1.1
+
+El `/24` diu quina part de l'adreça és de la xarxa; si no hi és, val 24. Tria una adreça
+que el router no doni a ningú. Abans de fer-la servir, la placa pregunta uns segons si ja
+la té algú; si és així, no l'agafa i ho torna a mirar cada minut.
+
+Quan demana l'adreça, a la llista d'aparells del router surt amb el nom `zeroos`. Moltes
+xarxes de convidats no deixen que els aparells es vegin entre ells: la placa hi té adreça,
+però el ping no li arriba. No respon als pings de més de 1472 bytes, que arriben a
+trossos. Els programes encara no poden fer servir la xarxa.
 
 QEMU no simula el xip, i hi surt `el xip no respon`.
 

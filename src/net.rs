@@ -3,7 +3,7 @@
 //! No envia ni rep res: qui la fa servir li passa l'hora i les trames Ethernet, i envia les
 //! que retorna.
 
-use crate::dhcp::{self, Lease};
+use crate::dhcp;
 use alloc::{collections::VecDeque, vec::Vec};
 use core::{fmt, net::Ipv4Addr};
 
@@ -29,10 +29,28 @@ const ICMP_ECHO_REPLY: [u8; 2] = [0, 0];
 /// prou amb dos.
 const QUIET_ATTEMPTS: u32 = 4;
 
+/// Preguntes per saber si algú ja té l'adreça fixa, abans de fer-la servir (RFC 5227).
+const PROBES: u32 = 3;
+const PROBE_WAIT_MS: u64 = 1_000;
+/// Espera abans de tornar-ho a mirar, si la té algú.
+const TAKEN_WAIT_MS: u64 = 60_000;
+
+/// Adreça d'un aparell i de la seva xarxa.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Config {
+    pub address: Ipv4Addr,
+    /// Bits de l'adreça que són de la xarxa.
+    pub prefix: u32,
+    pub gateway: Option<Ipv4Addr>,
+}
+
 /// Cosa que ha passat, per mostrar-la.
 #[derive(Debug, PartialEq)]
 pub enum Notice {
-    Address(Lease),
+    Address(Config),
+    FixedAddress(Config),
+    /// L'adreça fixa ja la té l'aparell amb aquesta adreça Ethernet.
+    AddressTaken(Ipv4Addr, [u8; 6]),
     AddressLost,
     /// Ningú no dona cap adreça. Porta les trames que han arribat.
     NoAddress(u64),
@@ -43,13 +61,13 @@ pub enum Notice {
 impl fmt::Display for Notice {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Notice::Address(lease) => {
-                write!(f, "adreca IP {}/{}", lease.address, lease.prefix)?;
-                match lease.gateway {
-                    Some(gateway) => write!(f, ", router {gateway}"),
-                    None => Ok(()),
-                }
-            }
+            Notice::Address(config) => write!(f, "adreca IP {config}"),
+            Notice::FixedAddress(config) => write!(f, "adreca IP fixa {config}"),
+            Notice::AddressTaken(address, [a, b, c, d, e, g]) => write!(
+                f,
+                "l'adreca {address} ja la te un altre aparell \
+                 ({a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{g:02x}); no la faig servir"
+            ),
             Notice::AddressLost => write!(f, "l'adreca IP ha caducat; en demano una altra"),
             Notice::NoAddress(frames) => write!(
                 f,
@@ -60,9 +78,30 @@ impl fmt::Display for Notice {
     }
 }
 
+impl fmt::Display for Config {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}/{}", self.address, self.prefix)?;
+        match self.gateway {
+            Some(gateway) => write!(f, ", router {gateway}"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// D'on surt l'adreça.
+enum Addressing {
+    Automatic(dhcp::Client),
+    Fixed {
+        config: Config,
+        probes: u32,
+        next: u64,
+        is_ready: bool,
+    },
+}
+
 pub struct Host {
     mac: [u8; 6],
-    dhcp: dhcp::Client,
+    addressing: Addressing,
     /// Per on ha arribat l'últim missatge DHCP: el servidor, o el router que hi porta.
     server_mac: [u8; 6],
     received: u64,
@@ -73,11 +112,19 @@ pub struct Host {
 }
 
 impl Host {
-    /// `seed` ha de ser un número a l'atzar.
-    pub fn new(mac: [u8; 6], seed: u32) -> Self {
+    /// Sense adreça fixa, la demana al router. `seed` ha de ser un número a l'atzar.
+    pub fn new(mac: [u8; 6], fixed: Option<Config>, seed: u32) -> Self {
         Self {
             mac,
-            dhcp: dhcp::Client::new(mac, seed),
+            addressing: match fixed {
+                Some(config) => Addressing::Fixed {
+                    config,
+                    probes: 0,
+                    next: 0,
+                    is_ready: false,
+                },
+                None => Addressing::Automatic(dhcp::Client::new(mac, seed)),
+            },
             server_mac: EVERYONE,
             received: 0,
             has_warned: false,
@@ -89,33 +136,63 @@ impl Host {
 
     /// Fins quan es pot esperar una trama abans de tornar a cridar `poll`.
     pub fn deadline(&self) -> u64 {
-        self.dhcp.deadline()
+        match &self.addressing {
+            Addressing::Automatic(client) => client.deadline(),
+            Addressing::Fixed { next, .. } => *next,
+        }
     }
 
     /// Fa el que toca a l'hora `now`.
     pub fn poll(&mut self, now: u64) {
-        self.update(|host| {
-            let Some(message) = host.dhcp.poll(now) else {
-                return;
-            };
-            let datagram = udp(
-                (message.source, dhcp::CLIENT_PORT),
-                (
-                    message.server.unwrap_or(Ipv4Addr::BROADCAST),
-                    dhcp::SERVER_PORT,
-                ),
-                &message.content,
-            );
-            let destination = match message.server {
-                Some(_) => host.server_mac,
-                None => EVERYONE,
-            };
-            host.send(destination, KIND_IPV4, &datagram);
+        self.update(|host| match &mut host.addressing {
+            Addressing::Automatic(client) => {
+                if let Some(message) = client.poll(now) {
+                    host.send_dhcp(&message);
+                }
+            }
+            Addressing::Fixed {
+                config,
+                probes,
+                next,
+                is_ready,
+            } => {
+                if now < *next {
+                    return;
+                }
+                if *probes == PROBES {
+                    *is_ready = true;
+                    *next = u64::MAX;
+                    return;
+                }
+                *probes += 1;
+                *next = now + PROBE_WAIT_MS;
+                let address = config.address;
+                host.send_arp(EVERYONE, ARP_REQUEST, [0; 6], address);
+            }
         });
-        if self.dhcp.attempts() >= QUIET_ATTEMPTS && !self.has_warned {
+        if let Addressing::Automatic(client) = &self.addressing
+            && client.attempts() >= QUIET_ATTEMPTS
+            && !self.has_warned
+        {
             self.has_warned = true;
             self.notices.push_back(Notice::NoAddress(self.received));
         }
+    }
+
+    fn send_dhcp(&mut self, message: &dhcp::Message) {
+        let datagram = udp(
+            (message.source, dhcp::CLIENT_PORT),
+            (
+                message.server.unwrap_or(Ipv4Addr::BROADCAST),
+                dhcp::SERVER_PORT,
+            ),
+            &message.content,
+        );
+        let destination = match message.server {
+            Some(_) => self.server_mac,
+            None => EVERYONE,
+        };
+        self.send(destination, KIND_IPV4, &datagram);
     }
 
     /// Atén una trama. Les que no són vàlides o no interessen es descarten.
@@ -132,7 +209,7 @@ impl Host {
             return;
         }
         match [k0, k1] {
-            KIND_ARP => self.receive_arp(content),
+            KIND_ARP => self.receive_arp(content, now),
             KIND_IPV4 => self.receive_ipv4(source, is_own, content, now),
             _ => {}
         }
@@ -148,7 +225,17 @@ impl Host {
     }
 
     fn address(&self) -> Option<Ipv4Addr> {
-        self.dhcp.lease().map(|lease| lease.address)
+        self.config().map(|config| config.address)
+    }
+
+    /// Adreça que es fa servir ara.
+    fn config(&self) -> Option<Config> {
+        match &self.addressing {
+            Addressing::Automatic(client) => client.lease().map(|lease| lease.config),
+            Addressing::Fixed {
+                config, is_ready, ..
+            } => is_ready.then_some(*config),
+        }
     }
 
     /// Fa `action`, i avisa si ha canviat l'adreça.
@@ -160,23 +247,45 @@ impl Host {
         }
         self.has_warned = false;
         self.has_been_pinged = false;
-        let Some(lease) = self.dhcp.lease().cloned() else {
+        let Some(config) = self.config() else {
             return self.notices.push_back(Notice::AddressLost);
         };
         // Que tothom sàpiga de qui és ara l'adreça.
-        self.send_arp(EVERYONE, ARP_REQUEST, [0; 6], lease.address);
-        self.notices.push_back(Notice::Address(lease));
+        self.send_arp(EVERYONE, ARP_REQUEST, [0; 6], config.address);
+        self.notices.push_back(match self.addressing {
+            Addressing::Automatic(_) => Notice::Address(config),
+            Addressing::Fixed { .. } => Notice::FixedAddress(config),
+        });
     }
 
-    /// Respon a qui pregunta de qui és l'adreça pròpia.
-    fn receive_arp(&mut self, message: &[u8]) {
+    /// Respon a qui pregunta de qui és l'adreça pròpia, i mira si l'adreça fixa ja la té algú.
+    fn receive_arp(&mut self, message: &[u8], now: u64) {
         let Some(&message) = message.first_chunk::<28>() else {
             return;
         };
         let sender_mac: [u8; 6] = core::array::from_fn(|i| message[8 + i]);
         let sender: [u8; 4] = core::array::from_fn(|i| message[14 + i]);
         let target: [u8; 4] = core::array::from_fn(|i| message[24 + i]);
-        let is_request = message[..6] == ARP_HEADER && message[6..8] == ARP_REQUEST;
+        if message[..6] != ARP_HEADER {
+            return;
+        }
+        if let Addressing::Fixed {
+            config,
+            probes: probes @ 1..,
+            next,
+            is_ready: false,
+        } = &mut self.addressing
+            && config.address == Ipv4Addr::from(sender)
+            && sender_mac != self.mac
+        {
+            (*probes, *next) = (0, now + TAKEN_WAIT_MS);
+            if !self.has_warned {
+                self.has_warned = true;
+                self.notices
+                    .push_back(Notice::AddressTaken(config.address, sender_mac));
+            }
+        }
+        let is_request = message[6..8] == ARP_REQUEST;
         if is_request && self.address() == Some(target.into()) && is_unicast(sender_mac) {
             self.send_arp(sender_mac, ARP_REPLY, sender_mac, sender.into());
         }
@@ -214,10 +323,13 @@ impl Host {
                     return;
                 };
                 self.update(|host| {
-                    let before = host.dhcp.deadline();
-                    host.dhcp.receive(content, now);
+                    let Addressing::Automatic(client) = &mut host.addressing else {
+                        return;
+                    };
+                    let before = client.deadline();
+                    client.receive(content, now);
                     // Si no ha canviat res, no era una resposta esperada.
-                    if host.dhcp.deadline() != before && is_unicast(source_mac) {
+                    if client.deadline() != before && is_unicast(source_mac) {
                         host.server_mac = source_mac;
                     }
                 });
@@ -374,6 +486,14 @@ fn checksum(parts: &[&[u8]]) -> u16 {
         sum = (sum & 0xFFFF) + (sum >> 16);
     }
     !(sum as u16)
+}
+
+/// Si pot ser l'adreça d'un aparell de la xarxa.
+pub fn is_host(address: Ipv4Addr) -> bool {
+    !address.is_unspecified()
+        && !address.is_loopback()
+        && !address.is_multicast()
+        && !address.is_broadcast()
 }
 
 /// Si l'adreça és d'un sol aparell, i no d'un grup.

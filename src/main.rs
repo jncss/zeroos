@@ -284,7 +284,7 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
                     network.name, network.channel, network.signal
                 );
                 (wait, rejections) = (MIN_WAIT_MS, 0);
-                let Err(error) = serve_network(&mut wifi);
+                let Err(error) = serve_network(&mut wifi, settings.address);
                 error
             }
             Err(error) => error,
@@ -301,11 +301,11 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
     }
 }
 
-/// Demana una adreça IP i respon als pings. Només acaba si es talla la connexió.
-fn serve_network(wifi: &mut Wifi) -> Result<Infallible, wifi::Error> {
+/// Agafa una adreça IP, o la demana, i respon als pings. Només acaba si es talla la connexió.
+fn serve_network(wifi: &mut Wifi, address: Option<net::Config>) -> Result<Infallible, wifi::Error> {
     // Sense números a l'atzar també va bé: només serveix per no confondre les respostes.
     let seed = random::bytes().map_or(timer::uptime_ms() as u32, u32::from_le_bytes);
-    let mut host = net::Host::new(wifi.mac_address(), seed);
+    let mut host = net::Host::new(wifi.mac_address(), address, seed);
     loop {
         host.poll(timer::uptime_ms());
         while let Some(frame) = host.next_outgoing() {

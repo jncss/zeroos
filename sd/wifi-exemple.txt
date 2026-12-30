@@ -5,3 +5,8 @@
 pais=ES
 xarxa=nom-de-la-xarxa
 contrasenya=la-teva-contrasenya
+
+# Opcional: adreça IP fixa. Sense això, la demana al router. Tria'n una que el router no
+# doni a ningú, i treu el # de les dues línies.
+#ip=192.168.1.50/24
+#router=192.168.1.1

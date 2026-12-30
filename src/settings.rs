@@ -1,7 +1,8 @@
 //! Dades de la xarxa Wi-Fi, que s'escriuen en un fitxer de la microSD.
 
+use crate::net::{self, Config};
 use alloc::string::String;
-use core::fmt;
+use core::{fmt, net::Ipv4Addr};
 
 pub const FILE: &str = "wifi.txt";
 
@@ -11,6 +12,8 @@ pub struct Settings {
     pub country: [u8; 2],
     pub name: String,
     pub password: String,
+    /// Adreça fixa. Si no n'hi ha, es demana al router.
+    pub address: Option<Config>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -19,6 +22,8 @@ pub enum Error {
     Country,
     Name,
     Password,
+    Address,
+    Router,
 }
 
 impl fmt::Display for Error {
@@ -28,6 +33,8 @@ impl fmt::Display for Error {
             Error::Country => "falta «pais», amb un codi de dues lletres",
             Error::Name => "falta «xarxa», d'entre 1 i 32 bytes",
             Error::Password => "falta «contrasenya», d'entre 8 i 63 caracters",
+            Error::Address => "«ip» no es valida; ha de ser com ara 192.168.1.50/24",
+            Error::Router => "«router» ha de ser una altra adreca de la xarxa de «ip»",
         })
     }
 }
@@ -61,10 +68,57 @@ impl Settings {
         if !(8..=63).contains(&password.len()) {
             return Err(Error::Password);
         }
+        // Si es deixen en blanc, és com si no hi fossin.
+        let optional = |key| value(key).filter(|value| !value.is_empty());
+        let address = match (optional("ip"), optional("router")) {
+            (Some(ip), router) => Some(parse_address(ip, router)?),
+            (None, Some(_)) => return Err(Error::Address),
+            (None, None) => None,
+        };
         Ok(Self {
             country: country.map(|letter| letter.to_ascii_uppercase()),
             name: name.into(),
             password: password.into(),
+            address,
         })
     }
+}
+
+/// Interpreta una adreça com ara `192.168.1.50/24`, i la del router.
+fn parse_address(ip: &str, router: Option<&str>) -> Result<Config, Error> {
+    /// La de gairebé totes les xarxes de casa.
+    const DEFAULT_PREFIX: u32 = 24;
+    let (address, prefix) = match ip.split_once('/') {
+        Some((address, prefix)) => (address, prefix.trim().parse().ok()),
+        None => (ip, Some(DEFAULT_PREFIX)),
+    };
+    let address: Ipv4Addr = address.trim().parse().map_err(|_| Error::Address)?;
+    let prefix = prefix
+        .filter(|prefix| (1..=30).contains(prefix))
+        .ok_or(Error::Address)?;
+
+    // La primera adreça és la de la xarxa mateixa i l'última, la de tothom.
+    let hosts = u32::MAX >> prefix;
+    let is_usable = |address: Ipv4Addr| {
+        let number = address.to_bits() & hosts;
+        net::is_host(address) && number != 0 && number != hosts
+    };
+    if !is_usable(address) {
+        return Err(Error::Address);
+    }
+    let gateway: Option<Ipv4Addr> = match router {
+        Some(router) => Some(router.parse().map_err(|_| Error::Router)?),
+        None => None,
+    };
+    if let Some(gateway) = gateway {
+        let is_near = gateway.to_bits() & !hosts == address.to_bits() & !hosts;
+        if !is_usable(gateway) || !is_near || gateway == address {
+            return Err(Error::Router);
+        }
+    }
+    Ok(Config {
+        address,
+        prefix,
+        gateway,
+    })
 }

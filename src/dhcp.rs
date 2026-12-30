@@ -2,6 +2,7 @@
 //!
 //! No envia ni rep res: qui el fa servir li passa l'hora i els missatges.
 
+use crate::net::{self, Config};
 use alloc::vec::Vec;
 use core::net::Ipv4Addr;
 
@@ -43,10 +44,7 @@ const REJECTED_WAIT_MS: u64 = 5_000;
 /// Adreça deixada pel router. Les hores són en mil·lisegons.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lease {
-    pub address: Ipv4Addr,
-    /// Bits de l'adreça que són de la xarxa.
-    pub prefix: u32,
-    pub gateway: Option<Ipv4Addr>,
+    pub config: Config,
     server: Ipv4Addr,
     renew_at: u64,
     rebind_at: u64,
@@ -144,7 +142,7 @@ impl Client {
             (State::Searching, OFFER) if self.sent > 0 => {
                 if let Some(lease) = reply.lease(now) {
                     self.state = State::Requesting {
-                        address: lease.address,
+                        address: lease.config.address,
                         server: lease.server,
                     };
                     (self.sent, self.next) = (0, now);
@@ -186,7 +184,9 @@ impl Client {
         content.extend([1, 1, 6, 0]);
         content.extend(self.transaction.to_be_bytes());
         content.extend([0; 4]);
-        let own = self.lease().map_or(Ipv4Addr::UNSPECIFIED, |l| l.address);
+        let own = self
+            .lease()
+            .map_or(Ipv4Addr::UNSPECIFIED, |l| l.config.address);
         content.extend(own.octets());
         content.resize(28, 0);
         content.extend(self.mac);
@@ -264,11 +264,7 @@ impl<'a> Reply<'a> {
     /// Adreça que ofereix, si és vàlida.
     fn lease(&self, now: u64) -> Option<Lease> {
         let address = self.address;
-        let is_usable = !address.is_unspecified()
-            && !address.is_loopback()
-            && !address.is_multicast()
-            && !address.is_broadcast();
-        if !is_usable {
+        if !net::is_host(address) {
             return None;
         }
         let mask = address_option(self.options, OPTION_MASK)
@@ -296,9 +292,11 @@ impl<'a> Reply<'a> {
                 duration => (duration / 2, duration - duration / 8),
             });
         Some(Lease {
-            address,
-            prefix: mask.leading_ones(),
-            gateway: address_option(self.options, OPTION_GATEWAY),
+            config: Config {
+                address,
+                prefix: mask.leading_ones(),
+                gateway: address_option(self.options, OPTION_GATEWAY),
+            },
             server: self.server?,
             renew_at: at(renew),
             rebind_at: at(rebind),
