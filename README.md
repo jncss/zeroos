@@ -55,6 +55,8 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/sd.rs`     | Lectura de blocs de la microSD                              |
 | `src/sdhost.rs` | Controlador de la microSD                                   |
 | `src/wifi.rs`   | Ordres al firmware del xip Wi-Fi                            |
+| `src/net.rs`    | Xarxa: ARP, IPv4 i resposta als pings                       |
+| `src/dhcp.rs`   | Petició i renovació de l'adreça IP                          |
 | `src/wpa.rs`    | Negociació de claus amb la xarxa Wi-Fi (WPA2)               |
 | `src/crypto.rs` | SHA-1, HMAC, PBKDF2 i AES, per a WPA2                       |
 | `src/random.rs` | Generador de números a l'atzar del xip                      |
@@ -193,9 +195,8 @@ fa una llista de les xarxes de 2,4 GHz que troba, de més forta a més fluixa. P
 buscar-les només escolta: no emet res.
 
 Després es connecta a la xarxa que digui el fitxer `wifi.txt` de l'arrel de la microSD, i
-s'hi torna a connectar si es talla. De moment només manté la connexió: encara no demana
-adreça IP ni envia dades. Per crear el fitxer, copia `wifi-exemple.txt` amb el nom
-`wifi.txt` i canvia-hi les dades:
+s'hi torna a connectar si es talla. Per crear el fitxer, copia `wifi-exemple.txt` amb el
+nom `wifi.txt` i canvia-hi les dades:
 
     pais=ES
     xarxa=nom-de-la-xarxa
@@ -208,6 +209,17 @@ xarxes.
 
 La xarxa ha d'acceptar WPA2 amb contrasenya (WPA2 o WPA2/3) i xifratge AES. No funciona
 amb les que són només WPA3, les obertes ni les de nom ocult.
+
+Un cop connectat, demana una adreça IP al router (DHCP) i la mostra a la pantalla. Amb
+aquesta adreça pots comprovar des d'un altre ordinador de la mateixa xarxa que la placa hi
+és:
+
+    ping 192.168.1.42
+
+A la llista d'aparells del router surt amb el nom `zeroos`. Moltes xarxes de convidats no
+deixen que els aparells es vegin entre ells: la placa hi té adreça, però el ping no li
+arriba. No respon als pings de més de 1472 bytes, que arriben a trossos. Els programes
+encara no poden fer servir la xarxa.
 
 QEMU no simula el xip, i hi surt `el xip no respon`.
 

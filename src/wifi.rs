@@ -6,7 +6,9 @@
 pub use crate::chip::Pins;
 use crate::{
     chip::Chip,
-    emmc, fat, random,
+    emmc, fat,
+    net::{self, ETHERNET_HEADER},
+    random,
     scan::{self, Event, Network},
     sched,
     settings::Settings,
@@ -29,8 +31,6 @@ const COMMAND_HEADER: usize = 16;
 const MAX_PACKET: usize = 2048;
 const MAX_PENDING: usize = 64;
 
-// Capçalera Ethernet: destí, origen i tipus.
-const ETHERNET_HEADER: usize = 14;
 /// Missatges per acordar les claus.
 const KIND_KEYS: [u8; 2] = [0x88, 0x8E];
 const COMMAND_CHANNEL: u8 = 0;
@@ -359,7 +359,7 @@ impl Wifi {
                     3 => Err(Cause::NotFound),
                     status => Err(Cause::Refused(status as i32)),
                 },
-                incoming => self.handle(incoming),
+                incoming => self.handle(incoming).map(|_| ()),
             });
             let handshake = self.connection.as_ref().map(|c| &c.handshake);
             match result {
@@ -424,40 +424,55 @@ impl Wifi {
         self.set_variable("join", &request)
     }
 
-    /// Manté la connexió. Només retorna quan es talla.
-    pub fn run(&mut self) -> Error {
-        loop {
-            let result = self
-                .wait(u64::MAX, 20)
-                .and_then(|incoming| self.handle(incoming));
-            if let Err(cause) = result {
-                self.connection = None;
-                let _ = self.command(DISCONNECT, true, &[]);
-                return Error {
-                    step: "connexio",
-                    cause,
-                };
-            }
-        }
+    /// Espera una trama de la xarxa fins a l'hora `deadline`, i mentrestant manté la connexió.
+    /// Falla si es talla.
+    pub fn receive_frame(&mut self, deadline: u64) -> Result<Option<Vec<u8>>, Error> {
+        let result = self.poll_frame(deadline);
+        self.close_on_error(result)
     }
 
-    /// Atén un avís o una trama. Falla si vol dir que s'ha tallat la connexió.
-    fn handle(&mut self, incoming: Incoming) -> Result<(), Cause> {
+    /// Envia una trama Ethernet sencera. Falla si s'ha tallat la connexió.
+    pub fn send_frame(&mut self, frame: &[u8]) -> Result<(), Error> {
+        let result = self.transmit(frame);
+        self.close_on_error(result)
+    }
+
+    fn close_on_error<T>(&mut self, result: Result<T, Cause>) -> Result<T, Error> {
+        if result.is_err() {
+            self.connection = None;
+            let _ = self.command(DISCONNECT, true, &[]);
+        }
+        result.step("connexio")
+    }
+
+    fn poll_frame(&mut self, deadline: u64) -> Result<Option<Vec<u8>>, Cause> {
+        while let Some(incoming) = self.poll(deadline, 5)? {
+            if let Some(frame) = self.handle(incoming)? {
+                return Ok(Some(frame));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Atén un avís o una trama, i retorna les trames que no són de la connexió. Falla si
+    /// s'ha tallat.
+    fn handle(&mut self, incoming: Incoming) -> Result<Option<Vec<u8>>, Cause> {
         match incoming {
             Incoming::Event(event) => match event.kind {
-                EVENT_LINK if event.flags & LINK_UP != 0 => Ok(()),
+                EVENT_LINK if event.flags & LINK_UP != 0 => Ok(None),
                 EVENT_DEAUTHENTICATED
                 | EVENT_DEAUTHENTICATED_BY_NETWORK
                 | EVENT_DISASSOCIATED
                 | EVENT_DISASSOCIATED_BY_NETWORK
                 | EVENT_LINK => Err(Cause::Disconnected(event.reason)),
-                _ => Ok(()),
+                _ => Ok(None),
             },
             Incoming::Frame(frame) => match frame.split_at_checked(ETHERNET_HEADER) {
                 Some((header, message)) if header[12..] == KIND_KEYS => {
-                    self.receive_keys(&header[6..12], message)
+                    self.receive_keys(&header[6..12], message)?;
+                    Ok(None)
                 }
-                _ => Ok(()), // la resta encara no es fa servir
+                _ => Ok(Some(frame)),
             },
         }
     }
@@ -477,7 +492,13 @@ impl Wifi {
             .receive(message, nonce)
             .map_err(|wpa::Error::Mismatch| Cause::Mismatch)?;
         if let Some(reply) = outcome.reply {
-            self.send_frame(access_address, KIND_KEYS, &reply)?;
+            let own_address = self.own_address;
+            self.transmit(&net::ethernet(
+                access_address,
+                own_address,
+                KIND_KEYS,
+                &reply,
+            ))?;
         }
         if !outcome.keys.is_empty() {
             // La resposta ha de sortir abans del canvi de claus.
@@ -525,19 +546,11 @@ impl Wifi {
         self.set_variable("wsec_key", &value)
     }
 
-    fn send_frame(
-        &mut self,
-        destination: [u8; 6],
-        kind: [u8; 2],
-        content: &[u8],
-    ) -> Result<(), Cause> {
+    fn transmit(&mut self, frame: &[u8]) -> Result<(), Cause> {
         const VERSION: u8 = 2 << 4;
-        let mut body = Vec::with_capacity(4 + ETHERNET_HEADER + content.len());
+        let mut body = Vec::with_capacity(4 + frame.len());
         body.extend([VERSION, 0, 0, 0]);
-        body.extend(destination);
-        body.extend(self.own_address);
-        body.extend(kind);
-        body.extend(content);
+        body.extend(frame);
 
         // El firmware diu quants paquets més hi caben a cada paquet que envia.
         let deadline = timer::uptime_ms() + SEND_TIMEOUT_MS;
@@ -551,15 +564,20 @@ impl Wifi {
         self.send(DATA_CHANNEL, &body)
     }
 
+    /// Espera un avís o una trama, i falla si no n'arriba cap abans de l'hora `deadline`.
+    fn wait(&mut self, deadline: u64, interval_ms: u64) -> Result<Incoming, Cause> {
+        self.poll(deadline, interval_ms)?.ok_or(Cause::NotReady)
+    }
+
     /// Espera un avís o una trama fins a l'hora `deadline`, mirant si n'hi ha cada
     /// `interval_ms`.
-    fn wait(&mut self, deadline: u64, interval_ms: u64) -> Result<Incoming, Cause> {
+    fn poll(&mut self, deadline: u64, interval_ms: u64) -> Result<Option<Incoming>, Cause> {
         loop {
             if let Some(incoming) = self.pending.pop_front() {
-                return Ok(incoming);
+                return Ok(Some(incoming));
             }
-            if timer::uptime_ms() > deadline {
-                return Err(Cause::NotReady);
+            if timer::uptime_ms() >= deadline {
+                return Ok(None);
             }
             match self.receive()? {
                 Some((channel, packet)) => self.keep(channel, &packet),

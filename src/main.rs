@@ -8,6 +8,7 @@ mod abi;
 mod chip;
 mod console;
 mod crypto;
+mod dhcp;
 mod elf;
 mod emmc;
 mod fat;
@@ -18,6 +19,7 @@ mod lock;
 mod mailbox;
 mod mmio;
 mod mmu;
+mod net;
 mod process;
 mod random;
 mod scan;
@@ -37,6 +39,7 @@ mod wpa;
 use alloc::{format, string::String, sync::Arc};
 use core::{
     arch::{asm, global_asm},
+    convert::Infallible,
     hint::black_box,
     panic::PanicInfo,
     sync::atomic::{
@@ -281,7 +284,8 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
                     network.name, network.channel, network.signal
                 );
                 (wait, rejections) = (MIN_WAIT_MS, 0);
-                wifi.run()
+                let Err(error) = serve_network(&mut wifi);
+                error
             }
             Err(error) => error,
         };
@@ -294,6 +298,25 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
         }
         sched::sleep_ms(wait);
         wait = (wait * 2).min(MAX_WAIT_MS);
+    }
+}
+
+/// Demana una adreça IP i respon als pings. Només acaba si es talla la connexió.
+fn serve_network(wifi: &mut Wifi) -> Result<Infallible, wifi::Error> {
+    // Sense números a l'atzar també va bé: només serveix per no confondre les respostes.
+    let seed = random::bytes().map_or(timer::uptime_ms() as u32, u32::from_le_bytes);
+    let mut host = net::Host::new(wifi.mac_address(), seed);
+    loop {
+        host.poll(timer::uptime_ms());
+        while let Some(frame) = host.next_outgoing() {
+            wifi.send_frame(&frame)?;
+        }
+        while let Some(notice) = host.next_notice() {
+            println!("xarxa: {notice}");
+        }
+        if let Some(frame) = wifi.receive_frame(host.deadline())? {
+            host.receive(&frame, timer::uptime_ms());
+        }
     }
 }
 
