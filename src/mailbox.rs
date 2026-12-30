@@ -67,6 +67,26 @@ pub fn arm_memory_end() -> Option<usize> {
     call(&mut message).then(|| message.0[5] as usize + message.0[6] as usize)
 }
 
+/// Engega el controlador de la microSD i en retorna la freqüència d'entrada, en Hz.
+/// Només es pot cridar abans de `mmu::init`.
+pub fn sd_clock() -> Option<u32> {
+    // Normalment ja està engegat: tant és si el firmware no coneix la petició.
+    #[rustfmt::skip]
+    call(&mut Message([
+        13 * 4, 0,
+        0x28001, 8, 0, 0, 0b11, // alimentació de la targeta: engega i espera
+        0x38001, 8, 0, 1, 1,    // rellotge EMMC: engega
+        0,
+    ]));
+    #[rustfmt::skip]
+    let mut message = Message([
+        8 * 4, 0,
+        0x30002, 8, 0, 1, 0, // freqüència del rellotge EMMC: resposta a 6
+        0,
+    ]);
+    (call(&mut message) && message.0[6] != 0).then_some(message.0[6])
+}
+
 /// Acaba les escriptures pendents i fa saber al compilador que el contingut del
 /// buffer pot canviar.
 fn memory_barrier(buffer: *mut u32) {

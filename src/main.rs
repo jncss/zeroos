@@ -4,6 +4,7 @@
 extern crate alloc;
 
 mod console;
+mod fat;
 mod gpio;
 mod heap;
 mod irq;
@@ -13,6 +14,7 @@ mod mmio;
 mod mmu;
 mod sched;
 mod screen;
+mod sd;
 mod smp;
 mod timer;
 mod uart;
@@ -38,6 +40,8 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     let framebuffer = screen::init();
     // Mai més enllà del que mapeja la MMU, encara que el firmware en doni més.
     let ram_end = mailbox::arm_memory_end().map_or(mmu::RAM_END, |end| end.min(mmu::RAM_END));
+
+    let sd_clock = mailbox::sd_clock();
 
     println!();
     println!("zeroos {}", env!("CARGO_PKG_VERSION"));
@@ -67,7 +71,13 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
 
     assert!(sched::spawn("led", blink));
     assert!(sched::spawn("estat", report));
-    assert!(sched::spawn("autoprova", self_test));
+    // En aquest ordre: l'autoprova mesura la memòria que ningú més no ha de tocar.
+    assert!(sched::spawn("inici", move || {
+        self_test();
+        if let Err(error) = show_card(sd_clock) {
+            println!("microSD: {error}");
+        }
+    }));
     sched::run()
 }
 
@@ -93,7 +103,7 @@ fn report() {
     }
 }
 
-/// Tasca: comprova en arrencar que crear i acabar tasques funciona, i que en torna
+/// Comprova en arrencar que crear i acabar tasques funciona, i que en torna
 /// tota la memòria.
 fn self_test() {
     const ROUNDS: usize = 4;
@@ -131,6 +141,40 @@ fn self_test() {
         ROUNDS * TASKS,
         free as isize - heap::free_bytes() as isize
     );
+}
+
+/// Mostra el contingut de la microSD i comprova que es llegeix bé.
+fn show_card(clock: Option<u32>) -> Result<(), fat::Error> {
+    fat::mount(sd::Card::new(clock)?)?;
+    let entries = fat::list("/")?;
+    println!("microSD: {} entrades a l'arrel", entries.len());
+    for entry in &entries {
+        match entry.is_directory {
+            true => println!("  {:>10}  {}/", "", entry.name),
+            false => println!("  {:>10}  {}", entry.size, entry.name),
+        }
+    }
+
+    if let Some(largest) = entries
+        .iter()
+        .filter(|entry| !entry.is_directory)
+        .max_by_key(|entry| entry.size)
+    {
+        let start = timer::uptime_ms();
+        let size = fat::read(&largest.name)?.len();
+        let elapsed = timer::uptime_ms() - start;
+        println!(
+            "lectura: {}, {} KB en {elapsed} ms",
+            largest.name,
+            size >> 10
+        );
+    }
+
+    // El fitxer d'on s'ha carregat el kernel ha de ser igual que la memòria.
+    let same = fat::read("kernel8.img")?.starts_with(mmu::kernel_image());
+    let verdict = if same { "igual" } else { "DIFERENT" };
+    println!("kernel8.img: {verdict} que el que s'executa");
+    Ok(())
 }
 
 fn current_el() -> u64 {

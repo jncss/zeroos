@@ -15,6 +15,7 @@ pub enum Function {
     Input = 0b000,
     Output = 0b001,
     Alt0 = 0b100,
+    Alt3 = 0b111,
 }
 
 pub fn set_function(pin: u32, function: Function) {
@@ -24,15 +25,16 @@ pub fn set_function(pin: u32, function: Function) {
     mmio::write(reg, value | (function as u32) << shift);
 }
 
-/// Activa la resistència de pull-up d'un pin (0..=31).
+/// Activa la resistència de pull-up d'un pin.
 pub fn enable_pull_up(pin: u32) {
+    let clock = GPPUDCLK0 + (pin / 32) as usize * 4;
     // Seqüència del manual: cal esperar 150 cicles entre passos.
     mmio::write(GPPUD, 0b10);
     timer::delay_us(5);
-    mmio::write(GPPUDCLK0, 1 << pin);
+    mmio::write(clock, 1 << (pin % 32));
     timer::delay_us(5);
     mmio::write(GPPUD, 0);
-    mmio::write(GPPUDCLK0, 0);
+    mmio::write(clock, 0);
 }
 
 pub fn led_init() {

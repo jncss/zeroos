@@ -2,8 +2,8 @@
 
 Arrencada baremetal en Rust per a la Raspberry Pi Zero 2 W (AArch64, sense
 dependències). Inicialitza la CPU, activa la MMU i les caches,
-engega els quatre nuclis, hi reparteix tasques, gestiona la memòria dinàmica i
-escriu per la pantalla HDMI i per la UART.
+engega els quatre nuclis, hi reparteix tasques, gestiona la memòria dinàmica,
+llegeix fitxers de la microSD i escriu per la pantalla HDMI i per la UART.
 
 ## Ús
 
@@ -12,7 +12,9 @@ escriu per la pantalla HDMI i per la UART.
     make sdcard   # prepara build/sdcard, baixant-hi el firmware
     make objdump  # desassembla el kernel
 
-Cal `rustup`; el target i les eines LLVM s'instal·len sols.
+Cal `rustup`; el target i les eines LLVM s'instal·len sols. `make qemu` també crea
+una microSD de prova, `build/sd.img`, i per això necessita `sfdisk`, `mkfs.fat`
+(paquet dosfstools) i `mcopy` (paquet mtools).
 
 ## A la placa
 
@@ -20,7 +22,8 @@ Cal `rustup`; el target i les eines LLVM s'instal·len sols.
 2. Copia-hi el **contingut** de `build/sdcard/`, a l'arrel.
 3. Connecta el monitor al port mini-HDMI i alimenta la placa.
 
-Ha de sortir el text a la pantalla i el LED verd ha de fer un cicle per segon. Si
+Ha de sortir el text a la pantalla, amb la llista de fitxers de la microSD, i el LED
+verd ha de fer un cicle per segon. Si
 el LED parpelleja però no surt res, el problema és a la pantalla; si no parpelleja,
 el kernel no ha arrencat.
 
@@ -46,7 +49,9 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/smp.rs`    | Arrencada i aturada dels nuclis 1-3                         |
 | `src/heap.rs`   | Memòria dinàmica                                            |
 | `src/sched.rs`  | Planificador de tasques                                     |
-| `src/lock.rs`   | Exclusió mútua entre nuclis                                 |
+| `src/lock.rs`   | Exclusió mútua entre nuclis i entre tasques                 |
+| `src/sd.rs`     | Lectura de blocs de la microSD                              |
+| `src/fat.rs`    | Lectura de fitxers i carpetes en FAT32                      |
 | `src/console.rs`| `println!`, cap a la pantalla i la UART                     |
 | `src/screen.rs` | Pantalla de text per HDMI                                   |
 | `src/mailbox.rs`| Peticions al firmware de la GPU                             |
@@ -80,8 +85,11 @@ prou. Es reparteixen entre els quatre nuclis, i el timer els treu el torn cada 1
 si no el cedeixen abans amb `sched::sleep_ms` o `sched::yield_now`.
 
 Com que una tasca es pot interrompre i continuar en un altre nucli en qualsevol
-moment, les dades compartides s'han de protegir amb `Lock` o atòmics. Dins de
-`Lock::with` no es pot dormir ni cedir el torn.
+moment, les dades compartides s'han de protegir:
+
+- Amb atòmics o `Lock`, si l'operació és curta. Dins de `Lock::with` no es pot dormir
+  ni cedir el torn.
+- Amb `Mutex`, si és llarga. Qui espera dorm, i només serveix des de tasques.
 
 ## Memòria dinàmica
 
@@ -96,6 +104,18 @@ kernel s'atura amb un error; per evitar-ho hi ha `Vec::try_reserve`.
 
 La memòria que es comparteixi amb la GPU o el DMA (que no veuen les caches de
 l'ARM) s'haurà de netejar o invalidar explícitament.
+
+## Fitxers de la microSD
+
+    for entrada in fat::list("/")? {
+        println!("{} ({} bytes)", entrada.name, entrada.size);
+    }
+    let dades: Vec<u8> = fat::read("/carpeta/fitxer.txt")?;
+
+Només es pot llegir: el kernel no té cap ordre d'escriptura, de manera que no pot
+fer malbé el contingut de la targeta. Fa servir la primera partició FAT32, admet noms
+llargs i no distingeix majúscules de minúscules. Cal cridar abans `fat::mount`, i
+tot plegat només funciona des de tasques. `read` carrega el fitxer sencer a la memòria.
 
 La font de la pantalla és [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0,
 de Frederic Cambus, amb llicència BSD de 2 clàusules (vegeu `font/LICENSE`).

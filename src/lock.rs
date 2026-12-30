@@ -1,14 +1,18 @@
-//! Exclusió mútua entre nuclis.
+//! Exclusió mútua: `Lock` per a operacions curtes, `Mutex` per a les llargues.
 
-use crate::{irq, mmu, smp, timer};
-use core::sync::atomic::{
-    AtomicUsize,
-    Ordering::{Acquire, Relaxed, Release},
+use crate::{irq, mmu, sched, smp, timer};
+use core::{
+    cell::UnsafeCell,
+    sync::atomic::{
+        AtomicBool, AtomicUsize,
+        Ordering::{Acquire, Relaxed, Release},
+    },
 };
 
 /// Màxim que un error fatal espera el bloqueig: potser qui el té s'ha aturat.
 const FATAL_TIMEOUT_MS: u64 = 1000;
 
+/// Deixa el nucli sense interrupcions mentre està agafat.
 pub struct Lock {
     /// Nucli que el té, més 1. 0: lliure.
     owner: AtomicUsize,
@@ -59,5 +63,41 @@ impl Lock {
     /// continuar executant-se en aquest nucli.
     pub unsafe fn release(&self) {
         self.owner.store(0, Release);
+    }
+}
+
+/// Protegeix un valor durant operacions llargues, com llegir la microSD: no atura
+/// les interrupcions, i qui espera dorm. Només es pot fer servir des de
+/// tasques. No és reentrant.
+pub struct Mutex<T> {
+    locked: AtomicBool,
+    value: UnsafeCell<T>,
+}
+
+// SAFETY: `with` només deixa accedir al valor des d'una tasca alhora.
+unsafe impl<T: Send> Sync for Mutex<T> {}
+
+impl<T> Mutex<T> {
+    pub const fn new(value: T) -> Self {
+        Self {
+            locked: AtomicBool::new(false),
+            value: UnsafeCell::new(value),
+        }
+    }
+
+    pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        while self
+            .locked
+            .compare_exchange(false, true, Acquire, Relaxed)
+            .is_err()
+        {
+            // Dorm fins al tick següent: cedir el torn sense parar robaria temps a
+            // qui el té, i tots plegats acabarien més tard.
+            sched::sleep_ms(1);
+        }
+        // SAFETY: `locked` garanteix que no hi ha cap altra referència.
+        let result = f(unsafe { &mut *self.value.get() });
+        self.locked.store(false, Release);
+        result
     }
 }

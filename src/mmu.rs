@@ -20,6 +20,7 @@ use core::{
     arch::{asm, naked_asm},
     cell::UnsafeCell,
     ops::Range,
+    slice,
 };
 
 const PAGE: usize = 4 << 10;
@@ -272,6 +273,13 @@ fn stack_table(address: usize) -> Option<&'static Table> {
     unsafe { asm!("dsb ishst", options(nostack)) };
     LEVEL2_STACKS.set(index, table.address() | TABLE);
     Some(table)
+}
+
+/// Codi i constants del kernel, que són iguals que al fitxer d'on s'ha carregat.
+pub fn kernel_image() -> &'static [u8] {
+    let start = address_of!(_start);
+    // SAFETY: està mapejat com a només de lectura.
+    unsafe { slice::from_raw_parts(start as *const u8, address_of!(__rodata_end) - start) }
 }
 
 /// Indica si el nucli actual té la MMU activa.

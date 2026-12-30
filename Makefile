@@ -7,6 +7,9 @@ FW      := $(addprefix build/firmware/,bootcode.bin start.elf fixup.dat)
 HOST    := $(shell rustc -vV | sed -n 's/^host: //p')
 LLVM    := $(shell rustc --print sysroot)/lib/rustlib/$(HOST)/bin
 
+# Targeta per a QEMU: una partició FAT32 de 63 MB amb el kernel i config.txt.
+SDIMG   := build/sd.img
+
 .PHONY: all qemu sdcard objdump clean FORCE
 
 all: $(IMG)
@@ -24,8 +27,15 @@ $(IMG): $(ELF)
 QEMU_DISPLAY ?= gtk
 
 # raspi3ap és la màquina de QEMU més semblant: mateix SoC i 512 MB de RAM.
-qemu: $(IMG)
-	qemu-system-aarch64 -M raspi3ap -kernel $< -display $(QEMU_DISPLAY) -serial mon:stdio
+qemu: $(IMG) $(SDIMG)
+	qemu-system-aarch64 -M raspi3ap -kernel $< -drive file=$(SDIMG),if=sd,format=raw -display $(QEMU_DISPLAY) -serial mon:stdio
+
+$(SDIMG): $(IMG) sd/config.txt
+	rm -f $@
+	truncate -s 64M $@
+	echo 'start=2048, type=c' | sfdisk -q $@
+	mkfs.fat -F 32 --offset 2048 $@ 64512 > /dev/null
+	mcopy -i $@@@1M $^ ::/
 
 # Deixa a build/sdcard tot el que s'ha de copiar a la microSD.
 sdcard: $(IMG) $(FW)

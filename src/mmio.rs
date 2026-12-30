@@ -9,6 +9,7 @@ pub const IRQ: usize = PERIPHERAL_BASE + 0xB200;
 pub const MAILBOX: usize = PERIPHERAL_BASE + 0xB880;
 pub const GPIO: usize = PERIPHERAL_BASE + 0x20_0000;
 pub const UART0: usize = PERIPHERAL_BASE + 0x20_1000;
+pub const EMMC: usize = PERIPHERAL_BASE + 0x30_0000;
 
 /// Controlador local dels nuclis ARM (fora del bloc de perifèrics).
 pub const LOCAL: usize = 0x4000_0000;
