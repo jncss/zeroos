@@ -3,6 +3,7 @@
 //! El contingut ve de fora, i qualsevol el pot fer malbé a posta: no es dona per bona cap
 //! mida.
 
+use crate::wpa;
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 
@@ -16,6 +17,8 @@ pub struct Network {
     /// Intensitat, en dBm: com més a prop de zero, més forta.
     pub signal: i16,
     pub security: Security,
+    /// Element amb els xifratges que accepta, si fa servir WPA2 o WPA3.
+    pub rsn: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,7 +44,9 @@ impl fmt::Display for Security {
 /// Avís del firmware.
 pub struct Event {
     pub kind: u32,
+    pub flags: u16,
     pub status: u32,
+    pub reason: u32,
     pub data: Vec<u8>,
 }
 
@@ -51,12 +56,13 @@ impl Event {
     pub fn parse(packet: &[u8]) -> Option<Self> {
         const ETHERNET_KIND: usize = 12;
         const BROADCOM: [u8; 2] = [0x88, 0x6C];
+        const FLAGS: usize = 26;
         const KIND: usize = 28;
         const STATUS: usize = 32;
+        const REASON: usize = 36;
         const SIZE: usize = 44;
         const DATA: usize = 72;
-        let start = 4 + *packet.get(3)? as usize * 4;
-        let frame = packet.get(start..)?;
+        let frame = frame(packet)?;
         if bytes(frame, ETHERNET_KIND)? != BROADCOM {
             return None;
         }
@@ -64,10 +70,19 @@ impl Event {
         let data = frame.get(DATA..)?.get(..size)?;
         Some(Self {
             kind: u32::from_be_bytes(bytes(frame, KIND)?),
+            flags: u16::from_be_bytes(bytes(frame, FLAGS)?),
             status: u32::from_be_bytes(bytes(frame, STATUS)?),
+            reason: u32::from_be_bytes(bytes(frame, REASON)?),
             data: data.to_vec(),
         })
     }
+}
+
+/// Trama Ethernet d'un paquet d'avisos o de dades, després d'una capçalera de mida
+/// variable.
+pub fn frame(packet: &[u8]) -> Option<&[u8]> {
+    let start = 4 + *packet.get(3)? as usize * 4;
+    packet.get(start..)
 }
 
 /// Afegeix a `networks` les xarxes d'un avís de resultats.
@@ -127,12 +142,14 @@ fn parse_network(record: &[u8]) -> Option<Network> {
     let size = u32::from_le_bytes(bytes(record, ELEMENTS_SIZE)?) as usize;
     let elements = record.get(start..).unwrap_or_default();
     let elements = elements.get(..size).unwrap_or(elements);
+    let (security, rsn) = security(elements, has_key);
     Some(Network {
         name: readable(name),
         address: bytes(record, ADDRESS)?,
         channel,
         signal: i16::from_le_bytes(bytes(record, SIGNAL)?),
-        security: security(elements, has_key),
+        security,
+        rsn,
     })
 }
 
@@ -147,29 +164,20 @@ fn readable(name: &[u8]) -> String {
         .collect()
 }
 
-/// `elements` és la llista d'elements que anuncia la xarxa: tipus, mida i contingut.
-fn security(elements: &[u8], has_key: bool) -> Security {
+/// `elements` és la llista d'elements que anuncia la xarxa. Retorna també l'element RSN.
+fn security(elements: &[u8], has_key: bool) -> (Security, Option<Vec<u8>>) {
     const RSN: u8 = 48;
-    const VENDOR: u8 = 221;
     const WPA: [u8; 4] = [0x00, 0x50, 0xF2, 1];
-    let mut security = if has_key {
-        Security::Wep
+    let find = |matches: fn(&&[u8]) -> bool| wpa::elements(elements).find(matches);
+    if let Some(rsn) = find(|element| element[0] == RSN) {
+        (Security::Rsn, Some(rsn.to_vec()))
+    } else if find(|element| element[0] == 221 && element[2..].starts_with(&WPA)).is_some() {
+        (Security::Wpa, None)
+    } else if has_key {
+        (Security::Wep, None)
     } else {
-        Security::Open
-    };
-    let mut rest = elements;
-    while let [kind, size, tail @ ..] = rest {
-        let Some((content, next)) = tail.split_at_checked(*size as usize) else {
-            break;
-        };
-        match *kind {
-            RSN => return Security::Rsn,
-            VENDOR if content.starts_with(&WPA) => security = Security::Wpa,
-            _ => {}
-        }
-        rest = next;
+        (Security::Open, None)
     }
-    security
 }
 
 fn bytes<const N: usize>(data: &[u8], start: usize) -> Option<[u8; N]> {

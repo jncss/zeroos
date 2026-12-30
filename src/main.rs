@@ -7,6 +7,7 @@ extern crate alloc;
 mod abi;
 mod chip;
 mod console;
+mod crypto;
 mod elf;
 mod emmc;
 mod fat;
@@ -18,17 +19,20 @@ mod mailbox;
 mod mmio;
 mod mmu;
 mod process;
+mod random;
 mod scan;
 mod sched;
 mod screen;
 mod sd;
 mod sdhost;
 mod sdio;
+mod settings;
 mod smp;
 mod space;
 mod timer;
 mod uart;
 mod wifi;
+mod wpa;
 
 use alloc::{format, string::String, sync::Arc};
 use core::{
@@ -41,6 +45,8 @@ use core::{
     },
 };
 use process::Process;
+use settings::Settings;
+use wifi::Wifi;
 
 global_asm!(include_str!("boot.s"));
 
@@ -196,7 +202,7 @@ fn show_card(clock: Option<u32>) -> Result<(), fat::Error> {
     Ok(())
 }
 
-/// Tasca: identifica el xip Wi-Fi i n'engega el firmware.
+/// Tasca: engega el Wi-Fi i manté la connexió amb la xarxa de `wifi.txt`.
 fn start_wifi(clock: Option<u32>) {
     let chip = match wifi::identify(clock) {
         Ok(chip) => chip,
@@ -206,22 +212,41 @@ fn start_wifi(clock: Option<u32>) {
         "wifi: xip {}, revisio {} (SDIO {:04x}:{:04x})",
         chip.id, chip.revision, chip.vendor, chip.model
     );
-    if let Err(error) = show_wifi(chip) {
-        println!("wifi: {error}");
+    let settings = read_settings();
+    match show_wifi(chip, settings.as_ref()) {
+        Ok(wifi) => {
+            if let Some(settings) = settings {
+                stay_connected(wifi, &settings);
+            }
+        }
+        Err(error) => println!("wifi: {error}"),
     }
 }
 
+fn read_settings() -> Option<Settings> {
+    let file = match fat::read(settings::FILE) {
+        Ok(file) => file,
+        Err(error) => {
+            println!("wifi: {}: {error}; nomes busco xarxes", settings::FILE);
+            return None;
+        }
+    };
+    Settings::parse(&file)
+        .inspect_err(|error| println!("wifi: {}: {error}", settings::FILE))
+        .ok()
+}
+
 /// Engega el firmware del xip i mostra les xarxes que troba.
-fn show_wifi(chip: chip::Chip) -> Result<(), wifi::Error> {
+fn show_wifi(chip: chip::Chip, settings: Option<&Settings>) -> Result<Wifi, wifi::Error> {
     const MAX_SHOWN: usize = 20;
     let start = timer::uptime_ms();
-    let mut wifi = wifi::Wifi::start(chip)?;
+    let mut wifi = Wifi::start(chip, settings.map(|settings| settings.country))?;
     println!(
         "wifi: firmware en marxa en {} ms",
         timer::uptime_ms() - start
     );
     println!("wifi: {}", wifi.version()?);
-    let [a, b, c, d, e, f] = wifi.mac_address()?;
+    let [a, b, c, d, e, f] = wifi.mac_address();
     println!("wifi: MAC {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
 
     let networks = wifi.scan()?;
@@ -236,7 +261,40 @@ fn show_wifi(chip: chip::Chip) -> Result<(), wifi::Error> {
             network.signal, network.channel, network.security
         );
     }
-    Ok(())
+    Ok(wifi)
+}
+
+/// Es connecta a la xarxa, i s'hi torna a connectar si es talla.
+fn stay_connected(mut wifi: Wifi, settings: &Settings) {
+    const MIN_WAIT_MS: u64 = 5_000;
+    const MAX_WAIT_MS: u64 = 60_000;
+    /// Amb mal senyal, una contrasenya bona també pot fallar algun cop.
+    const MAX_REJECTIONS: usize = 3;
+    let mut wait = MIN_WAIT_MS;
+    let mut rejections = 0;
+    loop {
+        println!("wifi: em connecto a {}...", settings.name);
+        let error = match wifi.connect(settings) {
+            Ok(network) => {
+                println!(
+                    "wifi: connectat a {} (canal {}, {} dBm)",
+                    network.name, network.channel, network.signal
+                );
+                (wait, rejections) = (MIN_WAIT_MS, 0);
+                wifi.run()
+            }
+            Err(error) => error,
+        };
+        println!("wifi: {error}");
+        if error.is_settings() {
+            rejections += 1;
+            if rejections == MAX_REJECTIONS {
+                return println!("wifi: no ho torno a provar; revisa {}", settings::FILE);
+            }
+        }
+        sched::sleep_ms(wait);
+        wait = (wait * 2).min(MAX_WAIT_MS);
+    }
 }
 
 /// Engega alhora tots els programes de la carpeta `programs` de la microSD.

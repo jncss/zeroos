@@ -1,2 +1,4 @@
 /target
 /build
+# Dades de la xarxa Wi-Fi: porten la contrasenya.
+wifi.txt

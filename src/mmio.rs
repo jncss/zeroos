@@ -9,6 +9,7 @@ pub const IRQ: usize = PERIPHERAL_BASE + 0xB200;
 pub const MAILBOX: usize = PERIPHERAL_BASE + 0xB880;
 pub const GPIO: usize = PERIPHERAL_BASE + 0x20_0000;
 pub const UART0: usize = PERIPHERAL_BASE + 0x20_1000;
+pub const RANDOM: usize = PERIPHERAL_BASE + 0x10_4000;
 pub const SDHOST: usize = PERIPHERAL_BASE + 0x20_2000;
 pub const EMMC: usize = PERIPHERAL_BASE + 0x30_0000;
 

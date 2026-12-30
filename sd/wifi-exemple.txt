@@ -1,0 +1,7 @@
+# Copia aquest fitxer amb el nom wifi.txt, a l'arrel de la microSD, i posa-hi les
+# dades de la teva xarxa. Ha de ser de 2,4 GHz i acceptar WPA2.
+#
+# La contrasenya queda sense xifrar: la pot llegir qui tingui la targeta.
+pais=ES
+xarxa=nom-de-la-xarxa
+contrasenya=la-teva-contrasenya

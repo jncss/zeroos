@@ -54,7 +54,7 @@ $(SDIMG): $(IMG) sd/config.txt $(PROGRAMS)
 # Deixa a build/sdcard tot el que s'ha de copiar a la microSD.
 sdcard: $(IMG) $(PROGRAMS) $(FW) $(WIFI)
 	@mkdir -p $(SDCARD)/programs $(SDCARD)/firmware
-	cp $(IMG) $(FW) sd/config.txt $(SDCARD)/
+	cp $(IMG) $(FW) sd/config.txt sd/wifi-exemple.txt $(SDCARD)/
 	cp $(PROGRAMS) $(SDCARD)/programs/
 	cp $(WIFI) $(SDCARD)/firmware/
 	@ls -l $(SDCARD) $(SDCARD)/programs $(SDCARD)/firmware

@@ -55,6 +55,10 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/sd.rs`     | Lectura de blocs de la microSD                              |
 | `src/sdhost.rs` | Controlador de la microSD                                   |
 | `src/wifi.rs`   | Ordres al firmware del xip Wi-Fi                            |
+| `src/wpa.rs`    | Negociació de claus amb la xarxa Wi-Fi (WPA2)               |
+| `src/crypto.rs` | SHA-1, HMAC, PBKDF2 i AES, per a WPA2                       |
+| `src/random.rs` | Generador de números a l'atzar del xip                      |
+| `src/settings.rs`| Lectura de `wifi.txt`                                      |
 | `src/scan.rs`   | Lectura de les xarxes Wi-Fi trobades                        |
 | `src/chip.rs`   | Identificació i arrencada del xip Wi-Fi                     |
 | `src/sdio.rs`   | Comunicació amb dispositius SDIO                            |
@@ -185,8 +189,25 @@ per llegir-lo a trossos hi ha `fat::open`.
 ## Wi-Fi
 
 El kernel identifica el xip, n'engega el firmware, en mostra la versió i l'adreça MAC, i
-fa una llista de les xarxes de 2,4 GHz que troba, de més forta a més fluixa. Encara no
-s'hi pot connectar. Per buscar-les només escolta: no emet res.
+fa una llista de les xarxes de 2,4 GHz que troba, de més forta a més fluixa. Per
+buscar-les només escolta: no emet res.
+
+Després es connecta a la xarxa que digui el fitxer `wifi.txt` de l'arrel de la microSD, i
+s'hi torna a connectar si es talla. De moment només manté la connexió: encara no demana
+adreça IP ni envia dades. Per crear el fitxer, copia `wifi-exemple.txt` amb el nom
+`wifi.txt` i canvia-hi les dades:
+
+    pais=ES
+    xarxa=nom-de-la-xarxa
+    contrasenya=la-teva-contrasenya
+
+El país decideix els canals i la potència amb què pot emetre. La contrasenya queda
+**sense xifrar**: la pot llegir qui tingui la targeta, i també els programes que s'hi
+executin. Si pots, fes servir una xarxa de convidats. Sense `wifi.txt`, només es busquen
+xarxes.
+
+La xarxa ha d'acceptar WPA2 amb contrasenya (WPA2 o WPA2/3) i xifratge AES. No funciona
+amb les que són només WPA3, les obertes ni les de nom ocult.
 
 QEMU no simula el xip, i hi surt `el xip no respon`.
 

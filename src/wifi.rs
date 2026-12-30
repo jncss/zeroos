@@ -1,14 +1,17 @@
 //! Wi-Fi: ordres al firmware del xip.
 //!
-//! De moment engega el firmware i busca xarxes, sense connectar-s'hi. Els paquets i les
+//! Engega el firmware, busca xarxes i s'hi connecta amb WPA2. Els paquets i les
 //! ordres segueixen els drivers de Linux (`brcmfmac`) i de Circle (`ether4330.c`).
 
 pub use crate::chip::Pins;
 use crate::{
     chip::Chip,
-    emmc, fat,
+    emmc, fat, random,
     scan::{self, Event, Network},
-    sched, timer,
+    sched,
+    settings::Settings,
+    timer,
+    wpa::{self, Cipher, Handshake, Key},
 };
 use alloc::{collections::VecDeque, string::String, vec, vec::Vec};
 use core::{cmp::Reverse, fmt};
@@ -24,12 +27,21 @@ const REGULATIONS: &str = "firmware/brcmfmac43436-sdio.clm_blob";
 const PACKET_HEADER: usize = 12;
 const COMMAND_HEADER: usize = 16;
 const MAX_PACKET: usize = 2048;
-const MAX_EVENTS: usize = 64;
+const MAX_PENDING: usize = 64;
+
+// Capçalera Ethernet: destí, origen i tipus.
+const ETHERNET_HEADER: usize = 14;
+/// Missatges per acordar les claus.
+const KIND_KEYS: [u8; 2] = [0x88, 0x8E];
 const COMMAND_CHANNEL: u8 = 0;
 const EVENT_CHANNEL: u8 = 1;
+const DATA_CHANNEL: u8 = 2;
 
 const RADIO_UP: u32 = 2;
+const SET_INFRASTRUCTURE: u32 = 20;
 const SET_PASSIVE_SCAN: u32 = 49;
+const DISCONNECT: u32 = 52;
+const SET_POWER_SAVING: u32 = 86;
 const GET_VARIABLE: u32 = 262;
 const SET_VARIABLE: u32 = 263;
 
@@ -38,6 +50,26 @@ const EVENT_SCAN_RESULT: u32 = 69;
 const SCAN_DONE: u32 = 0;
 const SCAN_PARTIAL: u32 = 8;
 
+// Avisos sobre la connexió.
+const EVENT_JOINED: u32 = 0;
+const EVENT_DEAUTHENTICATED: u32 = 5;
+const EVENT_DEAUTHENTICATED_BY_NETWORK: u32 = 6;
+const EVENT_DISASSOCIATED: u32 = 11;
+const EVENT_DISASSOCIATED_BY_NETWORK: u32 = 12;
+const EVENT_LINK: u32 = 16;
+const LINK_UP: u16 = 1 << 0;
+const EVENTS: [u32; 7] = [
+    EVENT_JOINED,
+    EVENT_DEAUTHENTICATED,
+    EVENT_DEAUTHENTICATED_BY_NETWORK,
+    EVENT_DISASSOCIATED,
+    EVENT_DISASSOCIATED_BY_NETWORK,
+    EVENT_LINK,
+    EVENT_SCAN_RESULT,
+];
+
+const JOIN_TIMEOUT_MS: u64 = 15_000;
+const SEND_TIMEOUT_MS: u64 = 1000;
 const COMMAND_TIMEOUT_MS: u64 = 2000;
 const SCAN_TIMEOUT_MS: u64 = 10_000;
 
@@ -65,6 +97,24 @@ pub enum Cause {
     Halted,
     /// El firmware ha rebutjat una ordre.
     Refused(i32),
+    NoRandom,
+    /// La xarxa no surt a la cerca.
+    NotFound,
+    /// La xarxa no accepta WPA2 amb contrasenya.
+    NoWpa2,
+    /// El punt d'accés ha tallat per aquest motiu, o ha deixat de contestar.
+    WrongPassword(Option<u32>),
+    /// El punt d'accés no es comporta com el que s'ha trobat.
+    Mismatch,
+    /// La xarxa ha tallat la connexió, per aquest motiu.
+    Disconnected(u32),
+}
+
+impl Error {
+    /// Si el més probable és que calgui canviar `wifi.txt`.
+    pub fn is_settings(&self) -> bool {
+        matches!(self.cause, Cause::NoWpa2 | Cause::WrongPassword(_))
+    }
 }
 
 impl From<emmc::Error> for Cause {
@@ -88,6 +138,17 @@ impl fmt::Display for Error {
             Cause::Damaged => write!(f, "no ha quedat igual que l'original"),
             Cause::Halted => write!(f, "el firmware s'ha aturat"),
             Cause::Refused(status) => write!(f, "el firmware ho rebutja ({status})"),
+            Cause::NoRandom => write!(f, "no hi ha numeros a l'atzar"),
+            Cause::NotFound => write!(f, "no s'ha trobat la xarxa"),
+            Cause::NoWpa2 => write!(f, "la xarxa no accepta WPA2 amb contrasenya"),
+            Cause::WrongPassword(Some(reason)) => {
+                write!(f, "la xarxa no accepta la contrasenya (motiu {reason})")
+            }
+            Cause::WrongPassword(None) => {
+                write!(f, "la xarxa no accepta la contrasenya (no contesta)")
+            }
+            Cause::Mismatch => write!(f, "el punt d'acces no es el que s'anunciava"),
+            Cause::Disconnected(reason) => write!(f, "la xarxa l'ha tallada (motiu {reason})"),
         }
     }
 }
@@ -115,13 +176,30 @@ pub struct Wifi {
     /// Número del pròxim paquet i de l'última ordre.
     sequence: u8,
     request: u16,
-    /// Avisos que han arribat mentre s'esperava una altra cosa.
-    events: VecDeque<Event>,
+    /// Fins a quin número de paquet deixa enviar el firmware, sense incloure'l.
+    window: u8,
+    /// El que ha arribat mentre s'esperava una altra cosa.
+    pending: VecDeque<Incoming>,
+    own_address: [u8; 6],
+    connection: Option<Connection>,
+}
+
+/// Paquet que no és la resposta a una ordre.
+enum Incoming {
+    Event(Event),
+    /// Trama Ethernet.
+    Frame(Vec<u8>),
+}
+
+struct Connection {
+    access_address: [u8; 6],
+    handshake: Handshake,
 }
 
 impl Wifi {
-    /// Carrega el firmware de la microSD i l'engega.
-    pub fn start(mut chip: Chip) -> Result<Self, Error> {
+    /// Carrega el firmware de la microSD i l'engega. Sense `country` només es poden buscar
+    /// xarxes.
+    pub fn start(mut chip: Chip, country: Option<[u8; 2]>) -> Result<Self, Error> {
         if (chip.id, chip.revision) != CHIP {
             return Err(Cause::Unsupported).step("firmware");
         }
@@ -135,10 +213,18 @@ impl Wifi {
             chip,
             sequence: 0,
             request: 0,
-            events: VecDeque::new(),
+            window: 1,
+            pending: VecDeque::new(),
+            own_address: [0; 6],
+            connection: None,
         };
         wifi.load_regulations(&regulations)
             .step("carrega del .clm_blob")?;
+        let address = wifi.variable("cur_etheraddr", 6).step("adreca MAC")?;
+        wifi.own_address = core::array::from_fn(|i| address[i]);
+        if let Some(country) = country {
+            wifi.set_country(country).step("pais")?;
+        }
         wifi.start_radio().step("engegada de la radio")?;
         Ok(wifi)
     }
@@ -148,7 +234,9 @@ impl Wifi {
         self.set_variable("bus:txglom", &0u32.to_le_bytes())?;
         // Només els avisos que es fan servir: un bit per a cada un.
         let mut events = [0; 16];
-        events[EVENT_SCAN_RESULT as usize / 8] = 1 << (EVENT_SCAN_RESULT % 8);
+        for event in EVENTS {
+            events[event as usize / 8] |= 1 << (event % 8);
+        }
         self.set_variable("event_msgs", &events)?;
         self.command(RADIO_UP, true, &0u32.to_le_bytes())?;
         Ok(())
@@ -156,14 +244,17 @@ impl Wifi {
 
     /// Busca xarxes, i les retorna de més forta a més fluixa. Triga uns segons.
     ///
-    /// Només escolta: els canals i la potència amb què es pot emetre depenen del país, i
-    /// encara no se sap quin és.
+    /// Només escolta: així es pot fer sense saber el país, del qual depenen els canals i la
+    /// potència amb què es pot emetre.
     pub fn scan(&mut self) -> Result<Vec<Network>, Error> {
         self.start_scan().step("cerca de xarxes")?;
         let mut networks = Vec::new();
         let deadline = timer::uptime_ms() + SCAN_TIMEOUT_MS;
         loop {
-            let event = self.next_event(deadline).step("cerca de xarxes")?;
+            let incoming = self.wait(deadline, 5).step("cerca de xarxes")?;
+            let Incoming::Event(event) = incoming else {
+                continue;
+            };
             if event.kind != EVENT_SCAN_RESULT {
                 continue;
             }
@@ -188,7 +279,7 @@ impl Wifi {
         const CHANNEL_MS: u32 = 150;
 
         self.command(SET_PASSIVE_SCAN, true, &1u32.to_le_bytes())?;
-        self.events.clear(); // d'una cerca anterior
+        self.pending.clear(); // d'una cerca anterior
         let mut request = Vec::new();
         request.extend(VERSION.to_le_bytes());
         request.extend(START.to_le_bytes());
@@ -204,29 +295,296 @@ impl Wifi {
         self.set_variable("escan", &request)
     }
 
-    /// Espera el pròxim avís, fins a l'hora `deadline`.
-    fn next_event(&mut self, deadline: u64) -> Result<Event, Cause> {
+    fn set_country(&mut self, [a, b]: [u8; 2]) -> Result<(), Cause> {
+        // Cada país té diverses taules. La 0 és la que fa servir Linux amb aquest xip; amb
+        // -1, la tria el firmware.
+        let mut set = |table: i32| {
+            let mut value = Vec::from([a, b, 0, 0]);
+            value.extend(table.to_le_bytes());
+            value.extend([a, b, 0, 0]);
+            self.set_variable("country", &value)
+        };
+        set(0).or_else(|_| set(-1))
+    }
+
+    /// Busca la xarxa de `settings` i s'hi connecta. Retorna on s'ha connectat.
+    pub fn connect(&mut self, settings: &Settings) -> Result<Network, Error> {
+        const SCANS: usize = 3; // en una sola passada, alguna es pot escapar
+        const STEP: &str = "connexio a la xarxa";
+        let mut found = None;
+        for _ in 0..SCANS {
+            let networks = self.scan()?;
+            found = networks
+                .into_iter()
+                .find(|network| network.name == settings.name);
+            if found.is_some() {
+                break;
+            }
+        }
+        let network = found.ok_or(Cause::NotFound).step(STEP)?;
+        let result = self.join(&network, &settings.password);
+        if result.is_err() {
+            self.connection = None;
+            let _ = self.command(DISCONNECT, true, &[]);
+        }
+        result.step(STEP)?;
+        Ok(network)
+    }
+
+    fn join(&mut self, network: &Network, password: &str) -> Result<(), Cause> {
+        let handshake = Handshake::new(
+            wpa::master_key(password, &network.name),
+            self.own_address,
+            network.address,
+            network.rsn.as_deref().unwrap_or_default(),
+        );
+        let handshake = handshake.ok_or(Cause::NoWpa2)?;
+        self.set_security(&handshake)?;
+        self.connection = Some(Connection {
+            access_address: network.address,
+            handshake,
+        });
+        self.pending.clear();
+        self.start_join(network)?;
+
+        let deadline = timer::uptime_ms() + JOIN_TIMEOUT_MS;
+        let mut is_joined = false;
         loop {
-            if let Some(event) = self.events.pop_front() {
-                return Ok(event);
+            let result = self.wait(deadline, 2).and_then(|incoming| match incoming {
+                Incoming::Event(event) if event.kind == EVENT_JOINED => match event.status {
+                    0 => {
+                        is_joined = true;
+                        Ok(())
+                    }
+                    3 => Err(Cause::NotFound),
+                    status => Err(Cause::Refused(status as i32)),
+                },
+                incoming => self.handle(incoming),
+            });
+            let handshake = self.connection.as_ref().map(|c| &c.handshake);
+            match result {
+                Ok(()) if is_joined && handshake.is_some_and(Handshake::is_complete) => {
+                    return Ok(());
+                }
+                Ok(()) => {}
+                // Si la contrasenya no és bona, el punt d'accés no diu res: deixa de
+                // contestar enmig de la negociació, o talla.
+                Err(cause) if handshake.is_some_and(|h| h.has_started() && !h.is_complete()) => {
+                    return Err(match cause {
+                        Cause::Disconnected(reason) => Cause::WrongPassword(Some(reason)),
+                        Cause::NotReady => Cause::WrongPassword(None),
+                        cause => cause,
+                    });
+                }
+                Err(cause) => return Err(cause),
+            }
+        }
+    }
+
+    /// Diu al firmware quina seguretat ha de fer servir. Les claus les acorda el kernel.
+    fn set_security(&mut self, handshake: &Handshake) -> Result<(), Cause> {
+        const WPA2_PASSWORD: u32 = 1 << 7;
+        const TKIP: u32 = 1 << 1;
+        const AES: u32 = 1 << 2;
+        let ciphers = match handshake.group_cipher() {
+            Cipher::Tkip => AES | TKIP,
+            Cipher::Ccmp => AES,
+        };
+        self.command(SET_INFRASTRUCTURE, true, &1u32.to_le_bytes())?;
+        self.command(SET_POWER_SAVING, true, &0u32.to_le_bytes())?;
+        // Opcionals, perquè no tots els firmwares les coneixen: no canviar de punt d'accés tot
+        // sol, no negociar les claus i no protegir els avisos de la xarxa.
+        for (name, value) in [("roam_off", 1u32), ("sup_wpa", 0), ("mfp", 0)] {
+            match self.set_variable(name, &value.to_le_bytes()) {
+                Ok(()) | Err(Cause::Refused(_)) => {}
+                Err(cause) => return Err(cause),
+            }
+        }
+        self.set_variable("wpaie", &handshake.own_element())?;
+        for (name, value) in [("auth", 0), ("wsec", ciphers), ("wpa_auth", WPA2_PASSWORD)] {
+            self.set_variable(name, &value.to_le_bytes())?;
+        }
+        Ok(())
+    }
+
+    fn start_join(&mut self, network: &Network) -> Result<(), Cause> {
+        const DEFAULT: u32 = u32::MAX;
+        let mut request = Vec::new();
+        request.extend((network.name.len() as u32).to_le_bytes());
+        request.extend(network.name.as_bytes());
+        request.resize(4 + 32, 0);
+        // Com l'ha de buscar: tipus, preguntes i temps.
+        request.extend([0xFF, 0, 0, 0]);
+        for _ in 0..4 {
+            request.extend(DEFAULT.to_le_bytes());
+        }
+        request.extend(network.address);
+        request.extend([0; 2]);
+        request.extend([0; 4]); // a tots els canals
+        self.set_variable("join", &request)
+    }
+
+    /// Manté la connexió. Només retorna quan es talla.
+    pub fn run(&mut self) -> Error {
+        loop {
+            let result = self
+                .wait(u64::MAX, 20)
+                .and_then(|incoming| self.handle(incoming));
+            if let Err(cause) = result {
+                self.connection = None;
+                let _ = self.command(DISCONNECT, true, &[]);
+                return Error {
+                    step: "connexio",
+                    cause,
+                };
+            }
+        }
+    }
+
+    /// Atén un avís o una trama. Falla si vol dir que s'ha tallat la connexió.
+    fn handle(&mut self, incoming: Incoming) -> Result<(), Cause> {
+        match incoming {
+            Incoming::Event(event) => match event.kind {
+                EVENT_LINK if event.flags & LINK_UP != 0 => Ok(()),
+                EVENT_DEAUTHENTICATED
+                | EVENT_DEAUTHENTICATED_BY_NETWORK
+                | EVENT_DISASSOCIATED
+                | EVENT_DISASSOCIATED_BY_NETWORK
+                | EVENT_LINK => Err(Cause::Disconnected(event.reason)),
+                _ => Ok(()),
+            },
+            Incoming::Frame(frame) => match frame.split_at_checked(ETHERNET_HEADER) {
+                Some((header, message)) if header[12..] == KIND_KEYS => {
+                    self.receive_keys(&header[6..12], message)
+                }
+                _ => Ok(()), // la resta encara no es fa servir
+            },
+        }
+    }
+
+    /// Atén un missatge de la negociació de claus.
+    fn receive_keys(&mut self, source: &[u8], message: &[u8]) -> Result<(), Cause> {
+        let Some(connection) = &mut self.connection else {
+            return Ok(());
+        };
+        let access_address = connection.access_address;
+        if source != access_address {
+            return Ok(());
+        }
+        let nonce = random::bytes().ok_or(Cause::NoRandom)?;
+        let outcome = connection
+            .handshake
+            .receive(message, nonce)
+            .map_err(|wpa::Error::Mismatch| Cause::Mismatch)?;
+        if let Some(reply) = outcome.reply {
+            self.send_frame(access_address, KIND_KEYS, &reply)?;
+        }
+        if !outcome.keys.is_empty() {
+            // La resposta ha de sortir abans del canvi de claus.
+            sched::sleep_ms(20);
+        }
+        for key in &outcome.keys {
+            self.set_key(key, access_address)?;
+        }
+        Ok(())
+    }
+
+    fn set_key(&mut self, key: &Key, access_address: [u8; 6]) -> Result<(), Cause> {
+        const ALGORITHM_TKIP: u32 = 2;
+        const ALGORITHM_CCMP: u32 = 4;
+        const SHARED: u32 = 1 << 1;
+        let (index, bytes, flags, sequence, address) = match key {
+            Key::Pair(key) => (0, &key[..], 0, None, access_address),
+            Key::Group {
+                index,
+                key,
+                sequence,
+            } => (*index, &key[..], SHARED, Some(sequence), [0; 6]),
+        };
+        let algorithm = match bytes.len() {
+            16 => ALGORITHM_CCMP,
+            _ => ALGORITHM_TKIP,
+        };
+        let mut value = Vec::with_capacity(164);
+        value.extend((index as u32).to_le_bytes());
+        value.extend((bytes.len() as u32).to_le_bytes());
+        value.extend(bytes);
+        value.resize(8 + 32 + 72, 0);
+        value.extend(algorithm.to_le_bytes());
+        value.extend(flags.to_le_bytes());
+        value.extend([0; 12]);
+        value.extend((sequence.is_some() as u32).to_le_bytes());
+        value.extend([0; 4]);
+        // Número de l'últim paquet: primer els 32 bits alts, i després els 16 baixos.
+        let sequence = sequence.copied().unwrap_or_default();
+        value.extend(&sequence[2..]);
+        value.extend(&sequence[..2]);
+        value.extend([0; 10]);
+        value.extend(address);
+        value.extend([0; 2]);
+        self.set_variable("wsec_key", &value)
+    }
+
+    fn send_frame(
+        &mut self,
+        destination: [u8; 6],
+        kind: [u8; 2],
+        content: &[u8],
+    ) -> Result<(), Cause> {
+        const VERSION: u8 = 2 << 4;
+        let mut body = Vec::with_capacity(4 + ETHERNET_HEADER + content.len());
+        body.extend([VERSION, 0, 0, 0]);
+        body.extend(destination);
+        body.extend(self.own_address);
+        body.extend(kind);
+        body.extend(content);
+
+        // El firmware diu quants paquets més hi caben a cada paquet que envia.
+        let deadline = timer::uptime_ms() + SEND_TIMEOUT_MS;
+        while !(1..0x80).contains(&self.window.wrapping_sub(self.sequence)) {
+            match self.receive()? {
+                Some((channel, packet)) => self.keep(channel, &packet),
+                None if timer::uptime_ms() > deadline => return Err(Cause::NotReady),
+                None => sched::sleep_ms(1),
+            }
+        }
+        self.send(DATA_CHANNEL, &body)
+    }
+
+    /// Espera un avís o una trama fins a l'hora `deadline`, mirant si n'hi ha cada
+    /// `interval_ms`.
+    fn wait(&mut self, deadline: u64, interval_ms: u64) -> Result<Incoming, Cause> {
+        loop {
+            if let Some(incoming) = self.pending.pop_front() {
+                return Ok(incoming);
             }
             if timer::uptime_ms() > deadline {
                 return Err(Cause::NotReady);
             }
             match self.receive()? {
-                Some((EVENT_CHANNEL, packet)) => self.events.extend(Event::parse(&packet)),
-                Some(_) => {}
+                Some((channel, packet)) => self.keep(channel, &packet),
                 None => {
                     self.chip.check_firmware()?;
-                    sched::sleep_ms(5);
+                    sched::sleep_ms(interval_ms);
                 }
             }
         }
     }
 
-    pub fn mac_address(&mut self) -> Result<[u8; 6], Error> {
-        let value = self.variable("cur_etheraddr", 6).step("adreca MAC")?;
-        Ok(core::array::from_fn(|i| value[i]))
+    /// Guarda un paquet per a `wait`. Si n'hi ha massa, es perd.
+    fn keep(&mut self, channel: u8, packet: &[u8]) {
+        if self.pending.len() >= MAX_PENDING {
+            return;
+        }
+        self.pending.extend(match channel {
+            EVENT_CHANNEL => Event::parse(packet).map(Incoming::Event),
+            DATA_CHANNEL => scan::frame(packet).map(|frame| Incoming::Frame(frame.to_vec())),
+            _ => None,
+        });
+    }
+
+    pub fn mac_address(&self) -> [u8; 6] {
+        self.own_address
     }
 
     /// Versió del firmware, tal com la dona: una línia de text llarga.
@@ -306,10 +664,7 @@ impl Wifi {
                         };
                     }
                 }
-                Some((EVENT_CHANNEL, packet)) if self.events.len() < MAX_EVENTS => {
-                    self.events.extend(Event::parse(&packet));
-                }
-                Some(_) => {} // les dades encara no es fan servir
+                Some((channel, packet)) => self.keep(channel, &packet),
                 None if expired => return Err(Cause::NotReady),
                 None => {
                     self.chip.check_firmware()?;
@@ -344,12 +699,14 @@ impl Wifi {
         }
         let channel = header[5] & 0xF;
         let start = header[7] as usize; // on comença el contingut
+        let window = header[9];
         let size = size as usize;
         let is_valid = inverted == !(size as u16) && (PACKET_HEADER..=MAX_PACKET).contains(&size);
         if !is_valid {
             self.chip.discard_packet()?;
             return Ok(None);
         }
+        self.window = window;
         let mut rest = vec![0; (size - PACKET_HEADER).next_multiple_of(4)];
         if !rest.is_empty() {
             self.chip.read_packet(&mut rest)?;
