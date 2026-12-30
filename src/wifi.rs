@@ -1,12 +1,17 @@
 //! Wi-Fi: ordres al firmware del xip.
 //!
-//! De moment engega el firmware i li demana la versió i l'adreça MAC. Els paquets i les
+//! De moment engega el firmware i busca xarxes, sense connectar-s'hi. Els paquets i les
 //! ordres segueixen els drivers de Linux (`brcmfmac`) i de Circle (`ether4330.c`).
 
 pub use crate::chip::Pins;
-use crate::{chip::Chip, emmc, fat, sched, timer};
-use alloc::{string::String, vec, vec::Vec};
-use core::fmt;
+use crate::{
+    chip::Chip,
+    emmc, fat,
+    scan::{self, Event, Network},
+    sched, timer,
+};
+use alloc::{collections::VecDeque, string::String, vec, vec::Vec};
+use core::{cmp::Reverse, fmt};
 
 /// Fitxers per a la revisió 2 del 43430, que Broadcom anomena 43436.
 const CHIP: (u16, u8) = (43430, 2);
@@ -19,12 +24,22 @@ const REGULATIONS: &str = "firmware/brcmfmac43436-sdio.clm_blob";
 const PACKET_HEADER: usize = 12;
 const COMMAND_HEADER: usize = 16;
 const MAX_PACKET: usize = 2048;
+const MAX_EVENTS: usize = 64;
 const COMMAND_CHANNEL: u8 = 0;
+const EVENT_CHANNEL: u8 = 1;
 
+const RADIO_UP: u32 = 2;
+const SET_PASSIVE_SCAN: u32 = 49;
 const GET_VARIABLE: u32 = 262;
 const SET_VARIABLE: u32 = 263;
 
+/// Avís amb xarxes trobades, i estats amb què arriba.
+const EVENT_SCAN_RESULT: u32 = 69;
+const SCAN_DONE: u32 = 0;
+const SCAN_PARTIAL: u32 = 8;
+
 const COMMAND_TIMEOUT_MS: u64 = 2000;
+const SCAN_TIMEOUT_MS: u64 = 10_000;
 
 /// Error, amb el pas en què ha passat.
 #[derive(Debug, PartialEq)]
@@ -100,6 +115,8 @@ pub struct Wifi {
     /// Número del pròxim paquet i de l'última ordre.
     sequence: u8,
     request: u16,
+    /// Avisos que han arribat mentre s'esperava una altra cosa.
+    events: VecDeque<Event>,
 }
 
 impl Wifi {
@@ -118,10 +135,93 @@ impl Wifi {
             chip,
             sequence: 0,
             request: 0,
+            events: VecDeque::new(),
         };
         wifi.load_regulations(&regulations)
             .step("carrega del .clm_blob")?;
+        wifi.start_radio().step("engegada de la radio")?;
         Ok(wifi)
+    }
+
+    fn start_radio(&mut self) -> Result<(), Cause> {
+        // Que no agrupi els paquets que envia: `receive` els espera d'un en un.
+        self.set_variable("bus:txglom", &0u32.to_le_bytes())?;
+        // Només els avisos que es fan servir: un bit per a cada un.
+        let mut events = [0; 16];
+        events[EVENT_SCAN_RESULT as usize / 8] = 1 << (EVENT_SCAN_RESULT % 8);
+        self.set_variable("event_msgs", &events)?;
+        self.command(RADIO_UP, true, &0u32.to_le_bytes())?;
+        Ok(())
+    }
+
+    /// Busca xarxes, i les retorna de més forta a més fluixa. Triga uns segons.
+    ///
+    /// Només escolta: els canals i la potència amb què es pot emetre depenen del país, i
+    /// encara no se sap quin és.
+    pub fn scan(&mut self) -> Result<Vec<Network>, Error> {
+        self.start_scan().step("cerca de xarxes")?;
+        let mut networks = Vec::new();
+        let deadline = timer::uptime_ms() + SCAN_TIMEOUT_MS;
+        loop {
+            let event = self.next_event(deadline).step("cerca de xarxes")?;
+            if event.kind != EVENT_SCAN_RESULT {
+                continue;
+            }
+            match event.status {
+                SCAN_PARTIAL => scan::add_results(&mut networks, &event.data),
+                SCAN_DONE => break,
+                status => return Err(Cause::Refused(status as i32)).step("cerca de xarxes"),
+            }
+        }
+        networks.sort_by_key(|network| Reverse(network.signal));
+        Ok(networks)
+    }
+
+    fn start_scan(&mut self) -> Result<(), Cause> {
+        const VERSION: u32 = 1;
+        const START: u16 = 1;
+        const NUMBER: u16 = 1;
+        const ANY_NETWORK: u8 = 2;
+        const PASSIVE: u8 = 1;
+        const DEFAULT: u32 = u32::MAX;
+        /// Temps a cada canal. Els punts d'accés s'anuncien cada 100 ms, normalment.
+        const CHANNEL_MS: u32 = 150;
+
+        self.command(SET_PASSIVE_SCAN, true, &1u32.to_le_bytes())?;
+        self.events.clear(); // d'una cerca anterior
+        let mut request = Vec::new();
+        request.extend(VERSION.to_le_bytes());
+        request.extend(START.to_le_bytes());
+        request.extend(NUMBER.to_le_bytes());
+        request.extend([0; 4 + 32]); // qualsevol nom
+        request.extend([0xFF; 6]); // qualsevol punt d'accés
+        request.extend([ANY_NETWORK, PASSIVE]);
+        request.extend(DEFAULT.to_le_bytes()); // preguntes a cada canal
+        request.extend(DEFAULT.to_le_bytes()); // temps, si es pregunta
+        request.extend(CHANNEL_MS.to_le_bytes());
+        request.extend(DEFAULT.to_le_bytes()); // temps al canal propi
+        request.extend([0; 4]); // tots els canals
+        self.set_variable("escan", &request)
+    }
+
+    /// Espera el pròxim avís, fins a l'hora `deadline`.
+    fn next_event(&mut self, deadline: u64) -> Result<Event, Cause> {
+        loop {
+            if let Some(event) = self.events.pop_front() {
+                return Ok(event);
+            }
+            if timer::uptime_ms() > deadline {
+                return Err(Cause::NotReady);
+            }
+            match self.receive()? {
+                Some((EVENT_CHANNEL, packet)) => self.events.extend(Event::parse(&packet)),
+                Some(_) => {}
+                None => {
+                    self.chip.check_firmware()?;
+                    sched::sleep_ms(5);
+                }
+            }
+        }
     }
 
     pub fn mac_address(&mut self) -> Result<[u8; 6], Error> {
@@ -206,7 +306,10 @@ impl Wifi {
                         };
                     }
                 }
-                Some(_) => {} // avisos i dades: encara no es fan servir
+                Some((EVENT_CHANNEL, packet)) if self.events.len() < MAX_EVENTS => {
+                    self.events.extend(Event::parse(&packet));
+                }
+                Some(_) => {} // les dades encara no es fan servir
                 None if expired => return Err(Cause::NotReady),
                 None => {
                     self.chip.check_firmware()?;

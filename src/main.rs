@@ -18,6 +18,7 @@ mod mailbox;
 mod mmio;
 mod mmu;
 mod process;
+mod scan;
 mod sched;
 mod screen;
 mod sd;
@@ -210,7 +211,9 @@ fn start_wifi(clock: Option<u32>) {
     }
 }
 
+/// Engega el firmware del xip i mostra les xarxes que troba.
 fn show_wifi(chip: chip::Chip) -> Result<(), wifi::Error> {
+    const MAX_SHOWN: usize = 20;
     let start = timer::uptime_ms();
     let mut wifi = wifi::Wifi::start(chip)?;
     println!(
@@ -220,6 +223,19 @@ fn show_wifi(chip: chip::Chip) -> Result<(), wifi::Error> {
     println!("wifi: {}", wifi.version()?);
     let [a, b, c, d, e, f] = wifi.mac_address()?;
     println!("wifi: MAC {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
+
+    let networks = wifi.scan()?;
+    println!("wifi: {} xarxes", networks.len());
+    for network in networks.iter().take(MAX_SHOWN) {
+        let name = match network.name.as_str() {
+            "" => "(nom ocult)",
+            name => name,
+        };
+        println!(
+            "  {:>4} dBm  canal {:>2}  {:<6}  {name}",
+            network.signal, network.channel, network.security
+        );
+    }
     Ok(())
 }
 

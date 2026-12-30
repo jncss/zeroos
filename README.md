@@ -3,7 +3,7 @@
 Arrencada baremetal en Rust per a la Raspberry Pi Zero 2 W (AArch64, sense
 dependències). Inicialitza la CPU, activa la MMU i les caches,
 engega els quatre nuclis, hi reparteix tasques, gestiona la memòria dinàmica,
-llegeix fitxers de la microSD, n'executa programes en mode usuari, engega el xip
+llegeix fitxers de la microSD, n'executa programes en mode usuari, busca xarxes
 Wi-Fi i escriu per la pantalla HDMI i per la UART.
 
 ## Ús
@@ -55,6 +55,7 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/sd.rs`     | Lectura de blocs de la microSD                              |
 | `src/sdhost.rs` | Controlador de la microSD                                   |
 | `src/wifi.rs`   | Ordres al firmware del xip Wi-Fi                            |
+| `src/scan.rs`   | Lectura de les xarxes Wi-Fi trobades                        |
 | `src/chip.rs`   | Identificació i arrencada del xip Wi-Fi                     |
 | `src/sdio.rs`   | Comunicació amb dispositius SDIO                            |
 | `src/emmc.rs`   | Controlador del xip Wi-Fi                                   |
@@ -183,9 +184,11 @@ per llegir-lo a trossos hi ha `fat::open`.
 
 ## Wi-Fi
 
-De moment el kernel només identifica el xip, n'engega el firmware i en mostra la versió i
-l'adreça MAC; encara no es pot connectar a cap xarxa. QEMU no simula el xip, i hi surt
-`el xip no respon`.
+El kernel identifica el xip, n'engega el firmware, en mostra la versió i l'adreça MAC, i
+fa una llista de les xarxes de 2,4 GHz que troba, de més forta a més fluixa. Encara no
+s'hi pot connectar. Per buscar-les només escolta: no emet res.
+
+QEMU no simula el xip, i hi surt `el xip no respon`.
 
 El xip necessita tres fitxers, que ha de trobar a la carpeta `firmware` de la microSD.
 `make sdcard` els baixa del repositori de Raspberry Pi OS; són de Broadcom i no formen
