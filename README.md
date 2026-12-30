@@ -3,7 +3,7 @@
 Arrencada baremetal en Rust per a la Raspberry Pi Zero 2 W (AArch64, sense
 dependències). Inicialitza la CPU, activa la MMU i les caches,
 engega els quatre nuclis, hi reparteix tasques, gestiona la memòria dinàmica,
-llegeix fitxers de la microSD, n'executa programes en mode usuari, identifica el xip
+llegeix fitxers de la microSD, n'executa programes en mode usuari, engega el xip
 Wi-Fi i escriu per la pantalla HDMI i per la UART.
 
 ## Ús
@@ -20,7 +20,8 @@ una microSD de prova, `build/sd.img`, i per això necessita `sfdisk`, `mkfs.fat`
 ## A la placa
 
 1. Formata la primera partició d'una microSD (taula MBR) en FAT32.
-2. Copia-hi el **contingut** de `build/sdcard/`, a l'arrel, amb la carpeta `programs`.
+2. Copia-hi el **contingut** de `build/sdcard/`, a l'arrel, amb les carpetes
+   `programs` i `firmware`.
 3. Connecta el monitor al port mini-HDMI i alimenta la placa.
 
 Ha de sortir el text a la pantalla, amb la llista de fitxers de la microSD, i el LED
@@ -53,7 +54,9 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/lock.rs`   | Exclusió mútua entre nuclis i entre tasques                 |
 | `src/sd.rs`     | Lectura de blocs de la microSD                              |
 | `src/sdhost.rs` | Controlador de la microSD                                   |
-| `src/wifi.rs`   | Identificació del xip Wi-Fi                                 |
+| `src/wifi.rs`   | Ordres al firmware del xip Wi-Fi                            |
+| `src/chip.rs`   | Identificació i arrencada del xip Wi-Fi                     |
+| `src/sdio.rs`   | Comunicació amb dispositius SDIO                            |
 | `src/emmc.rs`   | Controlador del xip Wi-Fi                                   |
 | `src/fat.rs`    | Lectura de fitxers i carpetes en FAT32                      |
 | `src/process.rs`| Execució de programes i crides al kernel                    |
@@ -180,9 +183,14 @@ per llegir-lo a trossos hi ha `fat::open`.
 
 ## Wi-Fi
 
-De moment el kernel només engega el xip i l'identifica; encara no es pot connectar a cap
-xarxa. A la placa ha de sortir una línia que comença per `wifi: xip`. QEMU no simula el
-xip, i hi surt `wifi: el xip no respon`.
+De moment el kernel només identifica el xip, n'engega el firmware i en mostra la versió i
+l'adreça MAC; encara no es pot connectar a cap xarxa. QEMU no simula el xip, i hi surt
+`el xip no respon`.
+
+El xip necessita tres fitxers, que ha de trobar a la carpeta `firmware` de la microSD.
+`make sdcard` els baixa del repositori de Raspberry Pi OS; són de Broadcom i no formen
+part d'aquest projecte. Serveixen per a la revisió 2 del xip 43430 (43436), la d'algunes
+Zero 2 W. Si la teva en porta una altra, sortirà `firmware: xip no conegut`.
 
 La font de la pantalla és [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0,
 de Frederic Cambus, amb llicència BSD de 2 clàusules (vegeu `font/LICENSE`).

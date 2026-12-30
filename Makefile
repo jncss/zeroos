@@ -6,6 +6,9 @@ PROGRAMS := $(NAMES:%=build/programs/%.elf)
 SDCARD  := build/sdcard
 FW_URL  := https://github.com/raspberrypi/firmware/raw/stable/boot
 FW      := $(addprefix build/firmware/,bootcode.bin start.elf fixup.dat)
+# Firmware del xip Wi-Fi, d'una versió fixada.
+WIFI_URL := https://github.com/RPi-Distro/firmware-nonfree/raw/323b1ec66b69c7b8f0f5cfa47e282d085b2e129e/debian/added-firmware/brcm
+WIFI     := $(addprefix build/wifi/brcmfmac43436-sdio.,bin txt clm_blob)
 
 HOST    := $(shell rustc -vV | sed -n 's/^host: //p')
 LLVM    := $(shell rustc --print sysroot)/lib/rustlib/$(HOST)/bin
@@ -49,15 +52,21 @@ $(SDIMG): $(IMG) sd/config.txt $(PROGRAMS)
 	mcopy -i $@@@1M $(PROGRAMS) ::/programs/
 
 # Deixa a build/sdcard tot el que s'ha de copiar a la microSD.
-sdcard: $(IMG) $(PROGRAMS) $(FW)
-	@mkdir -p $(SDCARD)/programs
+sdcard: $(IMG) $(PROGRAMS) $(FW) $(WIFI)
+	@mkdir -p $(SDCARD)/programs $(SDCARD)/firmware
 	cp $(IMG) $(FW) sd/config.txt $(SDCARD)/
 	cp $(PROGRAMS) $(SDCARD)/programs/
-	@ls -l $(SDCARD) $(SDCARD)/programs
+	cp $(WIFI) $(SDCARD)/firmware/
+	@ls -l $(SDCARD) $(SDCARD)/programs $(SDCARD)/firmware
 
 build/firmware/%:
 	@mkdir -p $(@D)
 	curl -fL --no-progress-meter -o $@.tmp $(FW_URL)/$*
+	mv $@.tmp $@
+
+build/wifi/%:
+	@mkdir -p $(@D)
+	curl -fL --no-progress-meter -o $@.tmp $(WIFI_URL)/$*
 	mv $@.tmp $@
 
 objdump: $(ELF)

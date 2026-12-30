@@ -1,7 +1,6 @@
 //! Controlador EMMC (Arasan, compatible SDHCI), connectat al xip Wi-Fi.
 //!
-//! Hi ha les ordres que necessiten els dispositius SDIO; de moment, amb lectures de poques
-//! dades.
+//! Hi ha les ordres que necessiten els dispositius SDIO.
 
 use crate::{mmio, timer};
 
@@ -33,6 +32,7 @@ const CONTROL1_RESET_DATA: u32 = 1 << 26;
 
 const EVENT_COMMAND_DONE: u32 = 1 << 0;
 const EVENT_TRANSFER_DONE: u32 = 1 << 1;
+const EVENT_WRITE_READY: u32 = 1 << 4;
 const EVENT_READ_READY: u32 = 1 << 5;
 const EVENT_ERRORS: u32 = 0xFFFF_8000;
 
@@ -43,6 +43,7 @@ const CHECK_CRC: u32 = 1 << 19;
 const CHECK_INDEX: u32 = 1 << 20;
 const HAS_DATA: u32 = 1 << 21;
 const FROM_CARD: u32 = 1 << 4;
+const MULTIPLE_BLOCKS: u32 = 1 << 5 | 1 << 1; // i en compta els blocs
 
 const CHECKED: u32 = RESPONSE_48 | CHECK_CRC | CHECK_INDEX;
 
@@ -52,8 +53,8 @@ pub const IO_SEND_OP_COND: u32 = 5 << 24 | RESPONSE_48;
 pub const SELECT_CARD: u32 = 7 << 24 | RESPONSE_48_BUSY | CHECK_CRC | CHECK_INDEX;
 /// Llegeix o escriu un byte.
 pub const IO_DIRECT: u32 = 52 << 24 | CHECKED;
-/// Llegeix diversos bytes.
-pub const IO_READ_EXTENDED: u32 = 53 << 24 | CHECKED | HAS_DATA | FROM_CARD;
+/// Llegeix o escriu diversos bytes.
+pub const IO_EXTENDED: u32 = 53 << 24 | CHECKED;
 
 const TIMEOUT_MS: u64 = 500;
 
@@ -136,15 +137,63 @@ impl Host {
         Ok(reply)
     }
 
-    /// Envia una ordre que llegeix quatre bytes. Retorna la resposta i les dades.
-    pub fn read_word(&mut self, command: u32, argument: u32) -> Result<(u32, u32), Error> {
-        self.wait_idle(STATUS_COMMAND_BUSY | STATUS_DATA_BUSY)?;
-        self.write(BLOCK_SIZE_COUNT, 1 << 16 | 4);
-        let reply = self.command(command, argument)?;
-        self.wait_event(EVENT_READ_READY)?;
-        let word = mmio::read(DATA);
+    /// Envia una ordre que llegeix `buffer`, repartit en blocs de `block` bytes. Totes dues
+    /// mides han de ser múltiples de 4. Retorna la resposta.
+    pub fn read(
+        &mut self,
+        command: u32,
+        argument: u32,
+        block: usize,
+        buffer: &mut [u8],
+    ) -> Result<u32, Error> {
+        let command = command | HAS_DATA | FROM_CARD;
+        let reply = self.start_transfer(command, argument, block, buffer.len())?;
+        for part in buffer.chunks_mut(block) {
+            self.wait_event(EVENT_READ_READY)?;
+            for word in part.as_chunks_mut::<4>().0 {
+                *word = mmio::read(DATA).to_le_bytes();
+            }
+        }
         self.wait_event(EVENT_TRANSFER_DONE)?;
-        Ok((reply, word))
+        Ok(reply)
+    }
+
+    /// Com `read`, però escriu `data`.
+    pub fn write_data(
+        &mut self,
+        command: u32,
+        argument: u32,
+        block: usize,
+        data: &[u8],
+    ) -> Result<u32, Error> {
+        let reply = self.start_transfer(command | HAS_DATA, argument, block, data.len())?;
+        for part in data.chunks(block) {
+            self.wait_event(EVENT_WRITE_READY)?;
+            for word in part.as_chunks::<4>().0 {
+                // Les dades van a una memòria a part: no cal l'espera de `write`.
+                mmio::write(DATA, u32::from_le_bytes(*word));
+            }
+        }
+        self.wait_event(EVENT_TRANSFER_DONE)?;
+        Ok(reply)
+    }
+
+    fn start_transfer(
+        &mut self,
+        command: u32,
+        argument: u32,
+        block: usize,
+        size: usize,
+    ) -> Result<u32, Error> {
+        assert!(
+            size > 0 && size.is_multiple_of(block) && block.is_multiple_of(4),
+            "transferencia de blocs a mitges"
+        );
+        let blocks = (size / block) as u32;
+        let multiple = if blocks > 1 { MULTIPLE_BLOCKS } else { 0 };
+        self.wait_idle(STATUS_COMMAND_BUSY | STATUS_DATA_BUSY)?;
+        self.write(BLOCK_SIZE_COUNT, blocks << 16 | block as u32);
+        self.command(command | multiple, argument)
     }
 
     fn wait_idle(&mut self, busy: u32) -> Result<(), Error> {

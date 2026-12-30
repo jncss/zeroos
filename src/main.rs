@@ -5,6 +5,7 @@ extern crate alloc;
 
 #[path = "../programs/src/abi.rs"]
 mod abi;
+mod chip;
 mod console;
 mod elf;
 mod emmc;
@@ -21,6 +22,7 @@ mod sched;
 mod screen;
 mod sd;
 mod sdhost;
+mod sdio;
 mod smp;
 mod space;
 mod timer;
@@ -83,12 +85,13 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     println!("nuclis en marxa: {} de {}", smp::start(), smp::CORES);
 
     assert!(sched::spawn("led", blink));
-    assert!(sched::spawn("estat", report));
+    // assert!(sched::spawn("estat", report));
     // En aquest ordre: l'autoprova mesura la memòria que ningú més no ha de tocar.
     assert!(sched::spawn("inici", move || {
         self_test();
         let card = show_card(sd_clock);
-        show_wifi(wifi_clock);
+        // En una tasca a part: els programes no l'han d'esperar.
+        assert!(sched::spawn("wifi", move || start_wifi(wifi_clock)));
         if let Err(error) = card.and_then(|()| start_programs()) {
             println!("microSD: {error}");
         }
@@ -192,15 +195,32 @@ fn show_card(clock: Option<u32>) -> Result<(), fat::Error> {
     Ok(())
 }
 
-/// Identifica el xip Wi-Fi.
-fn show_wifi(clock: Option<u32>) {
-    match wifi::identify(clock) {
-        Ok(chip) => println!(
-            "wifi: xip {}, revisio {} (SDIO {:04x}:{:04x})",
-            chip.id, chip.revision, chip.vendor, chip.device
-        ),
-        Err(error) => println!("wifi: {error}\nwifi: {}", wifi::Pins),
+/// Tasca: identifica el xip Wi-Fi i n'engega el firmware.
+fn start_wifi(clock: Option<u32>) {
+    let chip = match wifi::identify(clock) {
+        Ok(chip) => chip,
+        Err(error) => return println!("wifi: {error}\nwifi: {}", wifi::Pins),
+    };
+    println!(
+        "wifi: xip {}, revisio {} (SDIO {:04x}:{:04x})",
+        chip.id, chip.revision, chip.vendor, chip.model
+    );
+    if let Err(error) = show_wifi(chip) {
+        println!("wifi: {error}");
     }
+}
+
+fn show_wifi(chip: chip::Chip) -> Result<(), wifi::Error> {
+    let start = timer::uptime_ms();
+    let mut wifi = wifi::Wifi::start(chip)?;
+    println!(
+        "wifi: firmware en marxa en {} ms",
+        timer::uptime_ms() - start
+    );
+    println!("wifi: {}", wifi.version()?);
+    let [a, b, c, d, e, f] = wifi.mac_address()?;
+    println!("wifi: MAC {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
+    Ok(())
 }
 
 /// Engega alhora tots els programes de la carpeta `programs` de la microSD.
