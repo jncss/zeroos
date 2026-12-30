@@ -18,6 +18,13 @@ const MIN_ORDER: usize = 5;
 const MAX_ORDER: usize = 27;
 const ORDERS: usize = MAX_ORDER - MIN_ORDER + 1;
 
+/// Memòria que els programes no poden gastar. El kernel s'atura si no en té per a les
+/// seves coses, com les piles i les cues: no ha de dependre del que facin ells.
+const RESERVE: usize = 32 << 20;
+/// Els blocs més grans que aquest (64 KB) tampoc no surten mai de la reserva. Només en
+/// demana el contingut dels fitxers, i qui el demana sap què fer si no n'hi ha.
+const MAX_RESERVED_ORDER: usize = 16;
+
 /// Els primers 2 MB són del kernel (ho comprova linker.ld).
 const START: usize = 2 << 20;
 
@@ -87,6 +94,25 @@ pub fn free_bytes() -> usize {
     HEAP.with(|buddy| buddy.free_bytes)
 }
 
+/// Indica si ja només queda la reserva. Llavors no s'ha d'acceptar cap feina nova dels
+/// programes que gasti memòria del kernel.
+pub fn is_low() -> bool {
+    free_bytes() < RESERVE
+}
+
+/// Memòria plena de zeros per a un programa, que no surt mai de la reserva. És nul si
+/// no n'hi ha prou. S'allibera amb `dealloc`.
+pub fn allocate_for_program(layout: Layout) -> *mut u8 {
+    let block = order_for(layout)
+        .and_then(|order| HEAP.with(|buddy| buddy.take(order, true)))
+        .map_or(ptr::null_mut(), |block| block as *mut u8);
+    if !block.is_null() {
+        // SAFETY: el bloc és nou i fa almenys `layout.size()` bytes.
+        unsafe { ptr::write_bytes(block, 0, layout.size()) };
+    }
+    block
+}
+
 impl Heap {
     fn with<R>(&self, f: impl FnOnce(&mut Buddy) -> R) -> R {
         // SAFETY: el bloqueig garanteix que no hi ha cap altra referència.
@@ -106,7 +132,7 @@ fn order_for(layout: Layout) -> Option<usize> {
 unsafe impl GlobalAlloc for Heap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         order_for(layout)
-            .and_then(|order| self.with(|buddy| buddy.take(order)))
+            .and_then(|order| self.with(|buddy| buddy.take(order, order > MAX_RESERVED_ORDER)))
             .map_or(ptr::null_mut(), |block| block as *mut u8)
     }
 
@@ -137,8 +163,12 @@ unsafe impl GlobalAlloc for Heap {
 }
 
 impl Buddy {
-    /// Agafa un bloc lliure de 2^`order` bytes, partint-ne un de més gran si cal.
-    fn take(&mut self, order: usize) -> Option<usize> {
+    /// Agafa un bloc lliure de 2^`order` bytes, partint-ne un de més gran si cal. Amb
+    /// `keep_reserve`, només si encara queda la reserva sencera.
+    fn take(&mut self, order: usize, keep_reserve: bool) -> Option<usize> {
+        if keep_reserve && self.free_bytes < (1 << order) + RESERVE {
+            return None;
+        }
         let mut current =
             (order..=MAX_ORDER).find(|&order| self.free_lists[order - MIN_ORDER] != 0)?;
         let block = self.free_lists[current - MIN_ORDER];

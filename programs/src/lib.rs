@@ -1,9 +1,16 @@
-//! Biblioteca per als programes de zeroos: crides al kernel i `println!`.
+//! Biblioteca per als programes de zeroos: `println!`, temps, fitxers, altres programes i
+//! memòria dinàmica.
 
 #![no_std]
 
-pub mod abi;
+extern crate alloc;
 
+pub mod abi;
+pub mod file;
+mod memory;
+pub mod process;
+
+pub use abi::Error;
 use core::{arch::asm, fmt, panic::PanicInfo};
 
 /// Indica quina funció ha d'executar el programa: `programs::program!(main);`
@@ -28,18 +35,18 @@ macro_rules! println {
 
 /// Acaba el programa.
 pub fn exit(code: i32) -> ! {
-    call(abi::EXIT, code as usize, 0);
+    let _ = call(abi::EXIT, [code as usize, 0, 0, 0]);
     unreachable!()
 }
 
 /// Adorm el programa almenys `ms` mil·lisegons.
 pub fn sleep_ms(ms: u32) {
-    call(abi::SLEEP_MS, ms as usize, 0);
+    let _ = call(abi::SLEEP_MS, [ms as usize, 0, 0, 0]);
 }
 
 /// Mil·lisegons que fa que la placa està engegada.
 pub fn uptime_ms() -> u64 {
-    call(abi::UPTIME_MS, 0, 0) as u64
+    call(abi::UPTIME_MS, [0; 4]).unwrap_or(0) as u64
 }
 
 /// Escriu un missatge a la consola. Si no passa de 256 bytes, surt sencer, sense
@@ -61,7 +68,8 @@ struct Buffer {
 
 impl Buffer {
     fn flush(&mut self) {
-        call(abi::WRITE, self.bytes.as_ptr() as usize, self.length);
+        let address = self.bytes.as_ptr() as usize;
+        let _ = call(abi::WRITE, [address, self.length, 0, 0]);
         self.length = 0;
     }
 }
@@ -79,19 +87,48 @@ impl fmt::Write for Buffer {
     }
 }
 
-fn call(number: usize, first: usize, second: usize) -> usize {
+/// Número que ha donat el kernel. En descartar-lo, el kernel l'oblida.
+struct Handle(usize);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        let _ = call(abi::CLOSE, [self.0, 0, 0, 0]);
+    }
+}
+
+/// Crida el kernel (vegeu `abi`).
+fn call(number: usize, arguments: [usize; 4]) -> Result<usize, Error> {
+    let [a, b, c, d] = arguments;
     let result;
-    // SAFETY: el kernel només toca x0, i de la memòria només en llegeix.
+    // SAFETY: el kernel només toca x0 i la memòria que se li indica als arguments. Totes
+    // les crides d'aquesta biblioteca li passen memòria que el programa té reservada.
     unsafe {
         asm!(
             "svc #0",
             in("x8") number,
-            inlateout("x0") first => result,
-            in("x1") second,
+            inlateout("x0") a => result,
+            in("x1") b,
+            in("x2") c,
+            in("x3") d,
             options(nostack)
         )
     };
-    result
+    Error::decode(result)
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Error::Invalid => "la crida no es correcta",
+            Error::NotFound => "no s'ha trobat",
+            Error::NotAFile => "no es un fitxer",
+            Error::NotADirectory => "no es una carpeta",
+            Error::Card => "la microSD no es pot llegir",
+            Error::NoMemory => "no hi ha prou memoria",
+            Error::NotExecutable => "no es un programa valid",
+            Error::TooMany => "n'hi ha massa d'oberts o en marxa",
+        })
+    }
 }
 
 #[panic_handler]

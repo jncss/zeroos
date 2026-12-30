@@ -34,6 +34,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use process::Process;
 
 global_asm!(include_str!("boot.s"));
 
@@ -205,9 +206,11 @@ fn start_programs() -> Result<(), fat::Error> {
         }
         let path = format!("{PROGRAMS}/{}", entry.name);
         let name = String::from(name);
-        let started = sched::spawn("programa", move || match process::run(&path) {
-            Ok(exit) => println!("programa {name}: {exit}"),
-            Err(error) => println!("programa {name}: {error}"),
+        let started = sched::spawn("programa", move || {
+            match Process::load(&path, String::new()).map(Process::run) {
+                Ok(exit) => println!("programa {name}: {exit}"),
+                Err(error) => println!("programa {name}: {error}"),
+            }
         });
         if !started {
             return Err(fat::Error::NoMemory);

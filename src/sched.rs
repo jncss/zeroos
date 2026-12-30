@@ -215,12 +215,15 @@ pub fn sleep_ms(ms: u64) {
 
 /// Executa `f` amb l'espai d'adreces d'un programa. Els canvis de tasca el treuen i
 /// el tornen a posar.
-pub fn with_space<R>(space: &AddressSpace, f: impl FnOnce() -> R) -> R {
+///
+/// # Safety
+/// `f` no ha de substituir l'espai d'adreces per un altre.
+pub unsafe fn with_space<R>(space: &mut AddressSpace, f: impl FnOnce(&mut AddressSpace) -> R) -> R {
     assert!(current_name().is_some(), "programa fora d'una tasca");
     // SAFETY: `space` dura més que `f`, i després es torna a les del kernel.
     unsafe {
         set_tables(space.tables());
-        let result = f();
+        let result = f(space);
         set_tables(mmu::kernel_tables());
         result
     }

@@ -115,10 +115,11 @@ l'ARM) s'haurà de netejar o invalidar explícitament.
 
 En arrencar, el kernel executa alhora tots els fitxers `.elf` de la carpeta `programs`
 de la microSD. S'executen en mode usuari (EL0): cadascun només veu la seva memòria, i
-el kernel l'atura si prova de fer res més. N'hi ha tres d'exemple:
+el kernel l'atura si prova de fer res més. N'hi ha quatre d'exemple:
 
 - `hola` escriu i dorm.
-- `primers` calcula sense parar, per comprovar que no bloqueja els altres.
+- `fitxers` llista una carpeta de la microSD i en llegeix un fitxer.
+- `primers` reparteix un càlcul entre quatre còpies d'ell mateix, una per nucli.
 - `intrus` prova de llegir la memòria del kernel, que l'ha d'aturar.
 
 Per fer-ne un de nou, crea `programs/src/bin/nom.rs`:
@@ -138,10 +139,28 @@ Per fer-ne un de nou, crea `programs/src/bin/nom.rs`:
 `make sdcard` el compila i el deixa a `build/sdcard/programs`. Perquè l'editor no hi
 marqui errors falsos, afegeix-lo també a `programs/Cargo.toml`, com els altres.
 
-Les crides al kernel són a `programs/src/abi.rs`: escriure, dormir, saber l'hora i
-acabar. De moment, un programa no pot llegir fitxers, demanar més memòria ni fer servir
-els registres de coma flotant (`f32` i `f64` funcionen, però calculats per programa).
-Té 64 KB de pila, i n'hi pot haver 255 alhora.
+La biblioteca, `programs`, ofereix:
+
+    extern crate alloc; // per fer servir Vec, String, format!...
+    use programs::{file, process};
+
+    let dades = file::read("/config.txt")?;           // tot el fitxer
+    let mut fitxer = file::File::open("/gran.bin")?;  // o a trossos
+    let llegits = fitxer.read(&mut buffer)?;
+    for entrada in file::list("/programs")? { /* name, size, is_directory */ }
+
+    let fill = process::start("/programs/hola.elf", "arguments")?;
+    let resultat = fill.wait()?;                      // Exit::Code(0) si ha anat bé
+    let text = process::arguments();                  // a l'altre programa
+
+Tot això es fa amb crides al kernel, descrites a `programs/src/abi.rs`. Els límits són:
+
+- 255 programes en marxa, i 16 fitxers, carpetes o programes oberts per cadascun.
+- 64 KB de pila per programa.
+- Tota la memòria lliure menys 32 MB, que queden reservats per al kernel. Cada zona fa
+  com a molt 128 MB, i ocupa una potència de dos.
+- `f32` i `f64` funcionen, però calculats per programa: no es poden fer servir els
+  registres de coma flotant.
 
 ## Fitxers de la microSD
 
@@ -153,7 +172,8 @@ Té 64 KB de pila, i n'hi pot haver 255 alhora.
 Només es pot llegir: el kernel no té cap ordre d'escriptura, de manera que no pot
 fer malbé el contingut de la targeta. Fa servir la primera partició FAT32, admet noms
 llargs i no distingeix majúscules de minúscules. Cal cridar abans `fat::mount`, i
-tot plegat només funciona des de tasques. `read` carrega el fitxer sencer a la memòria.
+tot plegat només funciona des de tasques. `read` carrega el fitxer sencer a la memòria;
+per llegir-lo a trossos hi ha `fat::open`.
 
 La font de la pantalla és [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0,
 de Frederic Cambus, amb llicència BSD de 2 clàusules (vegeu `font/LICENSE`).

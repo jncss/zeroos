@@ -5,20 +5,19 @@
 //! res que no pot fer, s'atura ell sol i el kernel continua.
 
 use crate::{
-    abi, console, elf, fat, irq, sched,
-    space::{self, Access, AddressSpace, USER},
+    abi, console, elf, fat, heap, irq, println, sched,
+    space::{self, AddressSpace, USER},
     timer,
 };
+use alloc::{string::String, sync::Arc, vec, vec::Vec};
 use core::{
     arch::asm,
     fmt::{self, Write},
+    sync::atomic::{
+        AtomicUsize,
+        Ordering::{Acquire, Release},
+    },
 };
-
-const STACK_SIZE: usize = 64 << 10;
-/// La pila va al final de tot de la zona dels programes.
-const STACK_START: usize = USER.end - STACK_SIZE;
-/// Espai que sempre queda lliure sota la pila, perquè desbordar-la sigui un error.
-const STACK_GUARD: usize = 1 << 20;
 
 /// Més que això no es pot dormir d'una vegada: uns 49 dies.
 const MAX_SLEEP_MS: usize = u32::MAX as usize;
@@ -76,6 +75,32 @@ impl From<space::Error> for Error {
     }
 }
 
+impl From<Error> for abi::Error {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::File(error) => error.into(),
+            Error::NotExecutable | Error::Memory(space::Error::BadAddress) => Self::NotExecutable,
+            Error::Memory(space::Error::NoMemory) => Self::NoMemory,
+            Error::Memory(space::Error::TooMany) => Self::TooMany,
+        }
+    }
+}
+
+impl From<fat::Error> for abi::Error {
+    fn from(error: fat::Error) -> Self {
+        match error {
+            fat::Error::NotFound => Self::NotFound,
+            fat::Error::NotAFile => Self::NotAFile,
+            fat::Error::NotADirectory => Self::NotADirectory,
+            fat::Error::NoMemory => Self::NoMemory,
+            fat::Error::Card(_)
+            | fat::Error::NotMounted
+            | fat::Error::NotFat32
+            | fat::Error::Corrupt => Self::Card,
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
@@ -121,7 +146,7 @@ impl fmt::Display for Fault {
             CLASS_FLOATING_POINT => write!(f, "els registres de coma flotant no es poden usar"),
             CLASS_INSTRUCTION_ABORT => write!(f, "execucio no permesa a {address:#x}"),
             CLASS_UNALIGNED_PC => write!(f, "salt a una adreca mal alineada"),
-            CLASS_DATA_ABORT if (STACK_START - STACK_GUARD..STACK_START).contains(&address) => {
+            CLASS_DATA_ABORT if AddressSpace::is_stack_guard(address) => {
                 write!(f, "desbordament de pila")
             }
             CLASS_DATA_ABORT => {
@@ -140,77 +165,257 @@ fn exception_class(syndrome: u64) -> u64 {
     syndrome >> 26 & 0x3F
 }
 
-/// Carrega un programa de la microSD i l'executa fins que acaba. S'ha de cridar des
-/// d'una tasca.
-pub fn run(path: &str) -> Result<Exit, Error> {
-    let mut space = AddressSpace::new()?;
-    let entry = load(&fat::read(path)?, &mut space)?;
-    let mut registers = Registers {
-        stack_pointer: USER.end,
-        program_counter: entry,
-        pstate: USER_PSTATE,
-        ..Default::default()
-    };
-    // SAFETY: el kernel no el fa servir. Es posa a zero perquè el programa no hi
-    // trobi el valor d'un d'anterior.
-    unsafe { asm!("msr tpidr_el0, xzr", options(nomem, nostack)) };
-    Ok(sched::with_space(&space, || {
-        run_until_exit(&mut registers, &space)
-    }))
+/// Programa a la memòria, a punt per executar-se.
+pub struct Process {
+    space: AddressSpace,
+    registers: Registers,
+    arguments: String,
+    handles: [Option<Handle>; abi::MAX_HANDLES],
 }
 
-/// Posa el programa a la memòria i en retorna l'adreça inicial.
-fn load(image: &[u8], space: &mut AddressSpace) -> Result<usize, Error> {
-    let program = elf::parse(image).ok_or(Error::NotExecutable)?;
-    space.map(STACK_START, STACK_SIZE, &[], Access::Data)?;
-    for segment in program.segments() {
-        let segment = segment.ok_or(Error::NotExecutable)?;
-        let end = segment.start.saturating_add(segment.size);
-        if end > STACK_START - STACK_GUARD {
-            return Err(space::Error::BadAddress.into());
+/// El que un programa identifica amb un número: la posició a `Process::handles`.
+enum Handle {
+    File(fat::File),
+    /// Contingut, en el format d'`abi::OPEN_DIRECTORY`.
+    Directory(Vec<u8>),
+    /// Resultat d'un programa que ha engegat aquest, com el retorna `abi::WAIT`.
+    /// `RUNNING` si encara no ha acabat.
+    Child(Arc<AtomicUsize>),
+}
+
+const RUNNING: usize = usize::MAX;
+
+impl Process {
+    /// Carrega un programa de la microSD.
+    pub fn load(path: &str, arguments: String) -> Result<Self, Error> {
+        let mut space = AddressSpace::new()?;
+        let image = fat::read(path)?;
+        let program = elf::parse(&image).ok_or(Error::NotExecutable)?;
+        for segment in program.segments() {
+            let segment = segment.ok_or(Error::NotExecutable)?;
+            space.load(segment.start, segment.size, segment.data, segment.access)?;
         }
-        space.map(segment.start, segment.size, segment.data, segment.access)?;
+        Ok(Self {
+            space,
+            registers: Registers {
+                stack_pointer: USER.end,
+                program_counter: program.entry,
+                pstate: USER_PSTATE,
+                ..Default::default()
+            },
+            arguments,
+            handles: [const { None }; abi::MAX_HANDLES],
+        })
     }
-    Ok(program.entry)
-}
 
-fn run_until_exit(registers: &mut Registers, space: &AddressSpace) -> Exit {
-    loop {
-        // SAFETY: l'espai d'adreces del programa està actiu, i `pstate` és d'EL0: el
-        // programa no el pot canviar, tret dels bits de condició.
-        unsafe { user_run(registers) };
-        irq::enable();
-
-        if exception_class(registers.syndrome) != CLASS_SYSTEM_CALL {
-            return Exit::Fault(Fault {
-                syndrome: registers.syndrome,
-                address: registers.fault_address,
-                program_counter: registers.program_counter,
-            });
-        }
-        let [first, second, ..] = registers.general;
-        registers.general[0] = match registers.general[8] {
-            abi::EXIT => return Exit::Code(first as i32),
-            abi::WRITE => write(space, first, second),
-            abi::SLEEP_MS => {
-                sched::sleep_ms(first.min(MAX_SLEEP_MS) as u64);
-                0
-            }
-            abi::UPTIME_MS => timer::uptime_ms() as usize,
-            _ => abi::ERROR,
+    /// L'executa fins que acaba. S'ha de cridar des d'una tasca.
+    pub fn run(mut self) -> Exit {
+        // SAFETY: el kernel no el fa servir. Es posa a zero perquè el programa no hi
+        // trobi el valor d'un d'anterior.
+        unsafe { asm!("msr tpidr_el0, xzr", options(nomem, nostack)) };
+        let mut running = Running {
+            registers: self.registers,
+            arguments: &self.arguments,
+            handles: &mut self.handles,
         };
+        // SAFETY: `run_until_exit` no substitueix l'espai d'adreces.
+        unsafe { sched::with_space(&mut self.space, |space| running.run_until_exit(space)) }
     }
 }
 
-/// Escriu a la consola text del programa. Retorna quants bytes n'ha escrit.
-fn write(space: &AddressSpace, address: usize, size: usize) -> usize {
-    let mut buffer = [0; abi::MAX_WRITE];
-    let text = &mut buffer[..size.min(abi::MAX_WRITE)];
-    if !space.read(address, text) {
-        return abi::ERROR;
+/// Un `Process` sense l'espai d'adreces, que és actiu mentre s'executa.
+struct Running<'a> {
+    registers: Registers,
+    arguments: &'a str,
+    handles: &'a mut [Option<Handle>; abi::MAX_HANDLES],
+}
+
+impl Running<'_> {
+    fn run_until_exit(&mut self, space: &mut AddressSpace) -> Exit {
+        loop {
+            // SAFETY: l'espai d'adreces del programa està actiu, i `pstate` és d'EL0: el
+            // programa no el pot canviar, tret dels bits de condició.
+            unsafe { user_run(&mut self.registers) };
+            irq::enable();
+
+            let registers = &self.registers;
+            if exception_class(registers.syndrome) != CLASS_SYSTEM_CALL {
+                return Exit::Fault(Fault {
+                    syndrome: registers.syndrome,
+                    address: registers.fault_address,
+                    program_counter: registers.program_counter,
+                });
+            }
+            let [a, b, c, d, ..] = registers.general;
+            let number = registers.general[8];
+            if number == abi::EXIT {
+                return Exit::Code(a as i32);
+            }
+            let result = self.system_call(space, number, [a, b, c, d]);
+            self.registers.general[0] = abi::Error::encode(result);
+        }
     }
-    console::print(format_args!("{}", Text(text)));
-    text.len()
+
+    fn system_call(
+        &mut self,
+        space: &mut AddressSpace,
+        number: usize,
+        [a, b, c, d]: [usize; 4],
+    ) -> Result<usize, abi::Error> {
+        match number {
+            abi::WRITE => {
+                let mut buffer = [0; abi::MAX_WRITE];
+                let text = &mut buffer[..b.min(abi::MAX_WRITE)];
+                check(space.read(a, text))?;
+                console::print(format_args!("{}", Text(text)));
+                Ok(text.len())
+            }
+            abi::SLEEP_MS => {
+                sched::sleep_ms(a.min(MAX_SLEEP_MS) as u64);
+                Ok(0)
+            }
+            abi::UPTIME_MS => Ok(timer::uptime_ms() as usize),
+            abi::ARGUMENTS => {
+                let text = self.arguments.as_bytes();
+                check(space.write(a, &text[..b.min(text.len())]))?;
+                Ok(text.len())
+            }
+
+            abi::ALLOCATE => space.allocate(a).map_err(|error| match error {
+                space::Error::NoMemory | space::Error::TooMany => abi::Error::NoMemory,
+                space::Error::BadAddress => abi::Error::Invalid,
+            }),
+            abi::FREE => check(space.free(a)),
+
+            abi::OPEN_FILE => {
+                let path = read_text(space, a, b)?;
+                self.open(|| Ok(Handle::File(fat::open(&path)?)))
+            }
+            abi::OPEN_DIRECTORY => {
+                let path = read_text(space, a, b)?;
+                self.open(|| Ok(Handle::Directory(encode_directory(&fat::list(&path)?)?)))
+            }
+            abi::SIZE => match self.handle(a)? {
+                Handle::File(file) => Ok(file.size),
+                Handle::Directory(content) => Ok(content.len()),
+                Handle::Child(_) => Err(abi::Error::Invalid),
+            },
+            abi::READ => {
+                let size = d.min(abi::MAX_READ);
+                match self.handle(a)? {
+                    Handle::File(file) => {
+                        let data = file.read(b, size)?;
+                        check(space.write(c, &data))?;
+                        Ok(data.len())
+                    }
+                    Handle::Directory(content) => {
+                        let rest = &content[b.min(content.len())..];
+                        let data = &rest[..size.min(rest.len())];
+                        check(space.write(c, data))?;
+                        Ok(data.len())
+                    }
+                    Handle::Child(_) => Err(abi::Error::Invalid),
+                }
+            }
+
+            abi::START => {
+                let path = read_text(space, a, b)?;
+                let arguments = read_text(space, c, d)?;
+                self.open(|| Ok(Handle::Child(start(path, arguments)?)))
+            }
+            abi::WAIT => match self.handle(a)? {
+                Handle::Child(result) => loop {
+                    match result.load(Acquire) {
+                        RUNNING => sched::sleep_ms(1), // fins al tick següent
+                        result => return Ok(result),
+                    }
+                },
+                _ => Err(abi::Error::Invalid),
+            },
+            abi::CLOSE => {
+                let handle = self.handles.get_mut(a).and_then(Option::take);
+                check(handle.is_some())
+            }
+            _ => Err(abi::Error::Invalid),
+        }
+    }
+
+    fn handle(&self, number: usize) -> Result<&Handle, abi::Error> {
+        self.handles
+            .get(number)
+            .and_then(Option::as_ref)
+            .ok_or(abi::Error::Invalid)
+    }
+
+    /// Guarda el que crea `create` i en retorna el número.
+    fn open(
+        &mut self,
+        create: impl FnOnce() -> Result<Handle, abi::Error>,
+    ) -> Result<usize, abi::Error> {
+        let number = self
+            .handles
+            .iter()
+            .position(Option::is_none)
+            .ok_or(abi::Error::TooMany)?;
+        if heap::is_low() {
+            return Err(abi::Error::NoMemory);
+        }
+        self.handles[number] = Some(create()?);
+        Ok(number)
+    }
+}
+
+/// Resultat d'una crida que només pot anar bé o tenir algun argument incorrecte.
+fn check(is_valid: bool) -> Result<usize, abi::Error> {
+    is_valid.then_some(0).ok_or(abi::Error::Invalid)
+}
+
+/// Copia un text de la memòria del programa.
+fn read_text(space: &AddressSpace, address: usize, size: usize) -> Result<String, abi::Error> {
+    check(size <= abi::MAX_TEXT)?;
+    let mut text = vec![0; size];
+    check(space.read(address, &mut text))?;
+    String::from_utf8(text).map_err(|_| abi::Error::Invalid)
+}
+
+/// Engega un programa en una tasca pròpia. Els errors en carregar-lo es veuen aquí; el
+/// resultat es posarà al valor que retorna.
+fn start(path: String, arguments: String) -> Result<Arc<AtomicUsize>, Error> {
+    let process = Process::load(&path, arguments)?;
+    let result = Arc::new(AtomicUsize::new(RUNNING));
+    let child_result = result.clone();
+    let is_started = sched::spawn("programa", move || {
+        let exit = process.run();
+        let result = match &exit {
+            Exit::Code(code) => *code as u32 as usize,
+            Exit::Fault(_) => {
+                println!("programa {path}: {exit}");
+                abi::FAULTED
+            }
+        };
+        child_result.store(result, Release);
+    });
+    if is_started {
+        Ok(result)
+    } else {
+        Err(space::Error::NoMemory.into())
+    }
+}
+
+/// Passa el contingut d'una carpeta al format d'`abi::OPEN_DIRECTORY`.
+fn encode_directory(entries: &[fat::Entry]) -> Result<Vec<u8>, fat::Error> {
+    let size = entries.iter().map(|entry| 11 + entry.name.len()).sum();
+    let mut content = Vec::new();
+    content
+        .try_reserve_exact(size)
+        .map_err(|_| fat::Error::NoMemory)?;
+    for entry in entries {
+        content.extend_from_slice(&(entry.size as u64).to_le_bytes());
+        content.push(entry.is_directory as u8);
+        content.extend_from_slice(&(entry.name.len() as u16).to_le_bytes());
+        content.extend_from_slice(entry.name.as_bytes());
+    }
+    Ok(content)
 }
 
 /// Bytes d'un programa, que haurien de ser UTF-8 però poden no ser-ho.

@@ -16,6 +16,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "fitxers"
+test = false
+bench = false
+
+[[bin]]
 name = "primers"
 test = false
 bench = false

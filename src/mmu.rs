@@ -17,8 +17,8 @@
 //!
 //! De la memòria de la GPU només se'n mapeja el framebuffer, sense cache.
 
-use crate::{lock::Lock, mmio, smp, space};
-use alloc::{alloc::alloc_zeroed, boxed::Box};
+use crate::{heap, lock::Lock, mmio, smp, space};
+use alloc::boxed::Box;
 use core::{
     alloc::Layout,
     arch::{asm, naked_asm},
@@ -105,7 +105,7 @@ impl Table {
         // SAFETY: una taula plena de zeros és vàlida, i ve de l'assignador amb el
         // `Layout` que `Box` farà servir per alliberar-la.
         unsafe {
-            let table = alloc_zeroed(Layout::new::<Self>()).cast::<Self>();
+            let table = heap::allocate_for_program(Layout::new::<Self>()).cast::<Self>();
             (!table.is_null()).then(|| Box::from_raw(table))
         }
     }

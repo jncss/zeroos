@@ -72,6 +72,12 @@ struct Volume {
     table_block_number: Option<u32>,
 }
 
+/// Fitxer obert: on és el contingut.
+pub struct File {
+    pub size: usize,
+    runs: Vec<Run>,
+}
+
 /// Clústers consecutius: es llegeixen d'una sola vegada.
 struct Run {
     first: u32,
@@ -100,12 +106,22 @@ pub fn list(path: &str) -> Result<Vec<Entry>, Error> {
 /// Llegeix un fitxer sencer.
 pub fn read(path: &str) -> Result<Vec<u8>, Error> {
     with_volume(|volume| {
-        let file = volume.find(path)?;
-        if file.is_directory {
-            return Err(Error::NotAFile);
-        }
-        volume.read_file(&file)
+        let file = volume.open_file(path)?;
+        volume.read_file(&file, 0, file.size)
     })
+}
+
+/// Obre un fitxer per llegir-lo a trossos.
+pub fn open(path: &str) -> Result<File, Error> {
+    with_volume(|volume| volume.open_file(path))
+}
+
+impl File {
+    /// Llegeix `size` bytes a partir de la posició `offset`, o menys si el fitxer
+    /// s'acaba abans.
+    pub fn read(&self, offset: usize, size: usize) -> Result<Vec<u8>, Error> {
+        with_volume(|volume| volume.read_file(self, offset, size))
+    }
 }
 
 fn with_volume<R>(f: impl FnOnce(&mut Volume) -> Result<R, Error>) -> Result<R, Error> {
@@ -197,7 +213,7 @@ impl Volume {
     fn entries(&mut self, first_cluster: u32) -> Result<Vec<Entry>, Error> {
         let cluster_size = self.cluster_size();
         let runs = self.runs(first_cluster, MAX_DIRECTORY_SIZE.div_ceil(cluster_size))?;
-        let data = self.read_runs(&runs)?;
+        let data = self.read_runs(&runs, 0, self.blocks(&runs))?;
 
         let mut entries = Vec::new();
         let mut long_name = LongName::new();
@@ -212,6 +228,7 @@ impl Volume {
                     if attributes & ATTRIBUTE_VOLUME_LABEL != 0 || name == "." || name == ".." {
                         continue;
                     }
+                    entries.try_reserve(1).map_err(|_| Error::NoMemory)?;
                     entries.push(Entry {
                         name,
                         is_directory: attributes & ATTRIBUTE_DIRECTORY != 0,
@@ -224,20 +241,38 @@ impl Volume {
         Ok(entries)
     }
 
-    fn read_file(&mut self, file: &Entry) -> Result<Vec<u8>, Error> {
-        let clusters = file.size.div_ceil(self.cluster_size());
-        if clusters == 0 {
-            return Ok(Vec::new()); // els fitxers buits no tenen cap clúster
+    fn open_file(&mut self, path: &str) -> Result<File, Error> {
+        let entry = self.find(path)?;
+        if entry.is_directory {
+            return Err(Error::NotAFile);
         }
+        let clusters = entry.size.div_ceil(self.cluster_size());
         if clusters > (self.cluster_limit - 2) as usize {
             return Err(Error::Corrupt); // diu que és més gran que la partició
         }
-        let runs = self.runs(file.first_cluster, clusters)?;
-        let mut data = self.read_runs(&runs)?;
-        if data.len() < file.size {
+        // Els fitxers buits no tenen cap clúster.
+        let runs = self.runs(entry.first_cluster, clusters)?;
+        if self.blocks(&runs) * BLOCK < entry.size {
             return Err(Error::Corrupt);
         }
-        data.truncate(file.size);
+        Ok(File {
+            size: entry.size,
+            runs,
+        })
+    }
+
+    fn read_file(&mut self, file: &File, offset: usize, size: usize) -> Result<Vec<u8>, Error> {
+        let start = offset.min(file.size);
+        let end = start.saturating_add(size).min(file.size);
+        if start == end {
+            return Ok(Vec::new());
+        }
+        // De la targeta només se'n poden llegir blocs sencers.
+        let first_block = start / BLOCK;
+        let mut data =
+            self.read_runs(&file.runs, first_block, end.div_ceil(BLOCK) - first_block)?;
+        data.truncate(end - first_block * BLOCK);
+        data.drain(..start - first_block * BLOCK);
         Ok(data)
     }
 
@@ -258,10 +293,13 @@ impl Volume {
             }
             match runs.last_mut() {
                 Some(run) if run.first + run.count == cluster => run.count += 1,
-                _ => runs.push(Run {
-                    first: cluster,
-                    count: 1,
-                }),
+                _ => {
+                    runs.try_reserve(1).map_err(|_| Error::NoMemory)?;
+                    runs.push(Run {
+                        first: cluster,
+                        count: 1,
+                    });
+                }
             }
             next = self.next_cluster(cluster)?;
         }
@@ -281,21 +319,37 @@ impl Volume {
         Ok((next < 0x0FFF_FFF8).then_some(next))
     }
 
-    fn read_runs(&mut self, runs: &[Run]) -> Result<Vec<u8>, Error> {
-        let cluster_size = self.cluster_size();
-        let size = runs.iter().map(|run| run.count as usize).sum::<usize>() * cluster_size;
+    /// Llegeix `count` blocs, saltant-se'n els `skip` primers. Hi han de ser tots.
+    fn read_runs(&mut self, runs: &[Run], skip: usize, count: usize) -> Result<Vec<u8>, Error> {
         let mut data = Vec::new();
-        data.try_reserve_exact(size).map_err(|_| Error::NoMemory)?;
-        data.resize(size, 0);
+        data.try_reserve_exact(count * BLOCK)
+            .map_err(|_| Error::NoMemory)?;
+        data.resize(count * BLOCK, 0);
 
         let mut rest = data.as_mut_slice();
+        let mut skip = skip;
         for run in runs {
-            let (part, after) = rest.split_at_mut(run.count as usize * cluster_size);
-            let block = self.data_start + (run.first - 2) * self.blocks_per_cluster;
-            self.card.read(block, part)?;
+            let blocks = (run.count * self.blocks_per_cluster) as usize;
+            if skip >= blocks {
+                skip -= blocks;
+                continue;
+            }
+            if rest.is_empty() {
+                break;
+            }
+            let (part, after) = rest.split_at_mut(((blocks - skip) * BLOCK).min(rest.len()));
+            let first = self.data_start + (run.first - 2) * self.blocks_per_cluster;
+            self.card.read(first + skip as u32, part)?;
             rest = after;
+            skip = 0;
         }
         Ok(data)
+    }
+
+    /// Blocs que ocupen uns quants clústers.
+    fn blocks(&self, runs: &[Run]) -> usize {
+        let clusters = runs.iter().map(|run| run.count as usize).sum::<usize>();
+        clusters * self.blocks_per_cluster as usize
     }
 
     fn cluster_size(&self) -> usize {
