@@ -17,9 +17,15 @@ mod smp;
 mod timer;
 mod uart;
 
+use alloc::sync::Arc;
 use core::{
     arch::{asm, global_asm},
+    hint::black_box,
     panic::PanicInfo,
+    sync::atomic::{
+        AtomicUsize,
+        Ordering::{Acquire, Release},
+    },
 };
 
 global_asm!(include_str!("boot.s"));
@@ -59,13 +65,14 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
 
     println!("nuclis en marxa: {} de {}", smp::start(), smp::CORES);
 
-    assert!(sched::spawn("led", blink, 0));
-    assert!(sched::spawn("estat", report, 0));
+    assert!(sched::spawn("led", blink));
+    assert!(sched::spawn("estat", report));
+    assert!(sched::spawn("autoprova", self_test));
     sched::run()
 }
 
 /// Tasca: fa parpellejar el LED.
-fn blink(_: usize) {
+fn blink() {
     loop {
         gpio::led_set(true);
         sched::sleep_ms(500);
@@ -75,7 +82,7 @@ fn blink(_: usize) {
 }
 
 /// Tasca: informa cada segon que el sistema continua viu.
-fn report(_: usize) {
+fn report() {
     loop {
         sched::sleep_ms(1000);
         println!(
@@ -84,6 +91,46 @@ fn report(_: usize) {
             core::array::from_fn::<_, { smp::CORES }, _>(timer::ticks)
         );
     }
+}
+
+/// Tasca: comprova en arrencar que crear i acabar tasques funciona, i que en torna
+/// tota la memòria.
+fn self_test() {
+    const ROUNDS: usize = 4;
+    const TASKS: usize = 250;
+
+    // La primera ronda no compta per a la memòria: fa créixer les cues i les taules
+    // de pàgines, que ja no s'encongeixen.
+    let mut free = 0;
+    for round in 0..ROUNDS {
+        let done = Arc::new(AtomicUsize::new(0));
+        for number in 0..TASKS {
+            let done = done.clone();
+            assert!(sched::spawn("prova", move || {
+                // Omple un tros de pila, deixa passar les altres i mira que ningú no
+                // l'hagi tocada.
+                let pattern = round * TASKS + number;
+                let mut data = [pattern; 512];
+                black_box(&mut data);
+                sched::sleep_ms(number as u64 % 20);
+                assert!(black_box(&data).iter().all(|&word| word == pattern));
+                done.fetch_add(1, Release);
+            }));
+        }
+        while done.load(Acquire) < TASKS {
+            sched::sleep_ms(10);
+        }
+        drop(done);
+        sched::sleep_ms(50); // que les últimes s'acabin d'alliberar
+        if round == 0 {
+            free = heap::free_bytes();
+        }
+    }
+    println!(
+        "autoprova: {} tasques correctes, {} bytes perduts",
+        ROUNDS * TASKS,
+        free as isize - heap::free_bytes() as isize
+    );
 }
 
 fn current_el() -> u64 {

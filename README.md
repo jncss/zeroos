@@ -66,18 +66,18 @@ Un error fatal en qualsevol nucli atura els altres.
 
 ## Tasques
 
-    fn salutacio(vegades: usize) {
-        for _ in 0..vegades {
-            println!("hola");
+    let nom = String::from("món");
+    let creada = sched::spawn("salutacio", move || {
+        for _ in 0..3 {
+            println!("hola, {nom}");
             sched::sleep_ms(100);
         }
-    }
+    });
 
-    assert!(sched::spawn("salutacio", salutacio, 3));
-
-Una tasca acaba quan la funció retorna. N'hi pot haver 32 alhora, cadascuna amb
-16 KB de pila, i es reparteixen entre els quatre nuclis. El timer els treu el torn
-cada 10 ms si no el cedeixen abans amb `sched::sleep_ms` o `sched::yield_now`.
+Una tasca acaba quan la funció retorna, i llavors se n'allibera la memòria. No hi ha
+cap límit fix: cadascuna gasta 16 KB de pila, i `spawn` retorna `false` si no n'hi ha
+prou. Es reparteixen entre els quatre nuclis, i el timer els treu el torn cada 10 ms
+si no el cedeixen abans amb `sched::sleep_ms` o `sched::yield_now`.
 
 Com que una tasca es pot interrompre i continuar en un altre nucli en qualsevol
 moment, les dades compartides s'han de protegir amb `Lock` o atòmics. Dins de

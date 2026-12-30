@@ -1,6 +1,6 @@
 //! MMU i caches.
 //!
-//! Mapa d'identitat (adreça virtual = física) de 4 GB amb pàgines de 4 KB:
+//! Mapa d'identitat (adreça virtual = física), tret de les piles de les tasques:
 //!
 //! | Adreces                   | Contingut                | Mapejat com a       |
 //! |---------------------------|--------------------------|---------------------|
@@ -9,11 +9,14 @@
 //! | 0x0020_0000 - 0x1BFF_FFFF | RAM lliure               | normal, RW          |
 //! | 0x1C00_0000 - 0x3EFF_FFFF | memòria de la GPU, forats| res                 |
 //! | 0x3F00_0000 - 0x401F_FFFF | perifèrics               | dispositiu, RW      |
+//! | 0x8000_0000 - 0xBFFF_FFFF | piles de les tasques     | pàgines de 4 KB     |
 //!
 //! De la memòria de la GPU només se'n mapeja el framebuffer, sense cache.
 
-use crate::{mmio, sched, smp};
+use crate::{lock::Lock, mmio, smp};
+use alloc::alloc::alloc_zeroed;
 use core::{
+    alloc::Layout,
     arch::{asm, naked_asm},
     cell::UnsafeCell,
     ops::Range,
@@ -25,6 +28,12 @@ const GIB: usize = 1 << 30;
 
 /// Final de la RAM de l'ARM: 512 MB menys gpu_mem de sd/config.txt.
 pub const RAM_END: usize = (512 - 64) << 20;
+
+/// Mida de la pila de cada tasca.
+pub const STACK_SIZE: usize = 16 << 10;
+/// Zona on es mapegen les piles de les tasques. Hi cap el doble de tota la RAM.
+const STACKS: usize = 0x8000_0000;
+const _: () = assert!(2 * RAM_END <= GIB);
 
 // Descriptors de les taules.
 const TABLE: u64 = 0b11; // nivells 1 i 2: apunta a una altra taula
@@ -68,7 +77,8 @@ const SCTLR_WXN: u64 = 1 << 19;
 #[repr(C, align(4096))]
 struct Table(UnsafeCell<[u64; 512]>);
 
-// SAFETY: només les escriu `init`, un sol cop i abans d'engegar els altres nuclis.
+// SAFETY: les estàtiques les escriu `init`, abans d'engegar els altres nuclis. Les
+// de la zona de les piles, només qui té `TABLES_LOCK`.
 unsafe impl Sync for Table {}
 
 impl Table {
@@ -78,7 +88,12 @@ impl Table {
 
     fn set(&self, index: usize, descriptor: u64) {
         // SAFETY: vegeu `Sync`; l'accés a l'array comprova l'índex.
-        unsafe { (*self.0.get())[index] = descriptor };
+        unsafe { (&raw mut (*self.0.get())[index]).write_volatile(descriptor) };
+    }
+
+    fn get(&self, index: usize) -> u64 {
+        // SAFETY: com a `set`.
+        unsafe { (&raw const (*self.0.get())[index]).read_volatile() }
     }
 
     fn address(&self) -> u64 {
@@ -93,6 +108,11 @@ static LEVEL2_LOW: Table = Table::new();
 static LEVEL2_LOCAL: Table = Table::new();
 /// Primers 2 MB: piles i kernel.
 static LEVEL3: Table = Table::new();
+/// Tercer GB: piles de les tasques.
+static LEVEL2_STACKS: Table = Table::new();
+
+/// Protegeix les taules de la zona de les piles.
+static TABLES_LOCK: Lock = Lock::new();
 
 unsafe extern "C" {
     // Símbols de linker.ld: només en compta l'adreça.
@@ -150,6 +170,7 @@ fn build_tables(framebuffer: Option<Range<usize>>) {
 
     LEVEL1.set(0, LEVEL2_LOW.address() | TABLE);
     LEVEL1.set(mmio::LOCAL / GIB, LEVEL2_LOCAL.address() | TABLE);
+    LEVEL1.set(STACKS / GIB, LEVEL2_STACKS.address() | TABLE);
 }
 
 /// Permisos d'una pàgina dels primers 2 MB, o `None` si no s'ha de mapejar.
@@ -165,13 +186,92 @@ fn first_block_attributes(page: usize) -> Option<u64> {
     }
 }
 
-/// Indica si l'adreça és a la pàgina que hi ha sota la pila d'algun nucli o
-/// d'alguna tasca.
+/// Indica si l'adreça és a la zona sense mapejar que hi ha sota la pila d'algun
+/// nucli o d'alguna tasca.
 pub fn is_stack_guard(address: usize) -> bool {
     let page = address & !(PAGE - 1);
-    (0..smp::CORES)
-        .any(|core| page == address_of!(__stack_guard) - core * address_of!(__core_stack_size))
-        || sched::is_stack_guard(address)
+    let core_guard = (0..smp::CORES)
+        .any(|core| page == address_of!(__stack_guard) - core * address_of!(__core_stack_size));
+    let task_guard =
+        (STACKS..STACKS + GIB).contains(&address) && address % (2 * STACK_SIZE) < STACK_SIZE;
+    core_guard || task_guard
+}
+
+/// Mapeja la pila d'una tasca a la zona de les piles i en retorna el límit
+/// superior, o `None` si no hi ha memòria per a la taula. `memory` és un bloc de
+/// `STACK_SIZE` bytes, alineat a la seva mida.
+///
+/// L'adreça es calcula a partir de la física: a cada bloc de la RAM li'n toca el
+/// doble d'espai, i la meitat de sota queda sense mapejar. Així no cal portar cap
+/// registre de quines estan ocupades.
+pub fn map_stack(memory: usize) -> Option<usize> {
+    let bottom = stack_bottom(memory);
+    TABLES_LOCK.with(|| {
+        let table = stack_table(bottom)?;
+        for offset in (0..STACK_SIZE).step_by(PAGE) {
+            let physical = (memory + offset) as u64;
+            table.set(page_index(bottom + offset), physical | DATA | PAGE_ENTRY);
+        }
+        // SAFETY: només espera que tots els nuclis puguin veure les entrades. No
+        // cal invalidar res: les entrades no vàlides no es guarden mai a la TLB.
+        unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+        Some(bottom + STACK_SIZE)
+    })
+}
+
+/// Desfà `map_stack`.
+///
+/// # Safety
+/// Cap nucli no ha de fer servir la pila.
+pub unsafe fn unmap_stack(memory: usize) {
+    let bottom = stack_bottom(memory);
+    TABLES_LOCK.with(|| {
+        let Some(table) = stack_table(bottom) else {
+            return;
+        };
+        for offset in (0..STACK_SIZE).step_by(PAGE) {
+            table.set(page_index(bottom + offset), 0);
+        }
+        // Tots els nuclis (`is`) n'han d'oblidar la traducció abans que la memòria
+        // es pugui tornar a fer servir.
+        // SAFETY: ja no hi accedeix ningú.
+        unsafe {
+            asm!("dsb ishst", options(nostack));
+            for offset in (0..STACK_SIZE).step_by(PAGE) {
+                asm!("tlbi vaae1is, {}", in(reg) (bottom + offset) / PAGE, options(nostack));
+            }
+            asm!("dsb ish", "isb", options(nostack));
+        }
+    });
+}
+
+fn stack_bottom(memory: usize) -> usize {
+    STACKS + 2 * memory + STACK_SIZE
+}
+
+fn page_index(address: usize) -> usize {
+    address / PAGE % 512
+}
+
+/// Taula de nivell 3 que correspon a una adreça de la zona de les piles. La
+/// primera vegada la crea; no s'alliberen mai. Cal tenir `TABLES_LOCK`.
+fn stack_table(address: usize) -> Option<&'static Table> {
+    let index = (address - STACKS) / BLOCK;
+    let entry = LEVEL2_STACKS.get(index);
+    if entry != 0 {
+        // SAFETY: l'ha creada aquesta mateixa funció, i no s'allibera mai.
+        return Some(unsafe { &*((entry & !(PAGE as u64 - 1)) as *const Table) });
+    }
+    // SAFETY: una taula plena de zeros és vàlida, i no mapeja res.
+    let table = unsafe {
+        alloc_zeroed(Layout::new::<Table>())
+            .cast::<Table>()
+            .as_ref()?
+    };
+    // SAFETY: els zeros han de ser visibles abans que s'hi pugui arribar.
+    unsafe { asm!("dsb ishst", options(nostack)) };
+    LEVEL2_STACKS.set(index, table.address() | TABLE);
+    Some(table)
 }
 
 /// Indica si el nucli actual té la MMU activa.
