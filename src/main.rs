@@ -35,6 +35,7 @@ mod sdhost;
 mod sdio;
 mod settings;
 mod smp;
+mod socket;
 mod space;
 mod tcp;
 mod timer;
@@ -51,6 +52,7 @@ use clock::Moment;
 use core::{
     arch::{asm, global_asm},
     hint::black_box,
+    iter,
     panic::PanicInfo,
     sync::atomic::{
         AtomicUsize,
@@ -383,39 +385,63 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
     }
 }
 
-/// Takes an IP address, or asks for one, answers pings, sets the clock, shows a web page and
-/// receives updates. It only ends if the connection is lost or the board is about to restart.
+/// Makes the network available until the connection is lost or the board is about to restart.
 fn serve_network(
     wifi: &mut Wifi,
     settings: &Settings,
     server: &mut web::Server,
 ) -> Result<(), wifi::Error> {
-    /// How often it checks whether the board is about to restart.
-    const CHECK_MS: u64 = 100;
-    let mut host = net::Host::new(
+    socket::start(net::Host::new(
         wifi.mac_address(),
         settings.address,
         settings.time_server.clone(),
         web::PORT,
         random_number,
-    );
-    let zone = settings.zone;
+    ));
+    let result = attend_network(wifi, settings.zone, server);
+    socket::stop();
+    if result.is_ok() {
+        wifi.leave();
+    }
+    result
+}
+
+/// Takes an IP address, or asks for one, answers pings, sets the clock, shows a web page,
+/// receives updates and handles the connections of the programs.
+fn attend_network(
+    wifi: &mut Wifi,
+    zone: Zone,
+    server: &mut web::Server,
+) -> Result<(), wifi::Error> {
+    /// How often it checks whether the programs want something, or the board is about to
+    /// restart.
+    const CHECK_MS: u64 = 10;
     let mut board = Board { zone };
     let mut has_visitors = false;
     while !restart::is_coming() {
         let now = timer::uptime_ms();
-        let visitor = server.serve(host.connections(), now, &mut board);
+        // Programs cannot use the network meanwhile: nothing here waits for the chip.
+        let work = socket::with_host(|host| {
+            let visitor = server.serve(host.accepted(), now, &mut board);
+            host.poll(now);
+            let frames: Vec<_> = iter::from_fn(|| host.next_outgoing()).collect();
+            let notices: Vec<_> = iter::from_fn(|| host.next_notice()).collect();
+            let deadline = host.deadline().min(server.deadline(host.accepted()));
+            (visitor, frames, notices, deadline)
+        });
+        let Some((visitor, frames, notices, deadline)) = work else {
+            return Ok(());
+        };
         if let Some(visitor) = visitor
             && !has_visitors
         {
             has_visitors = true;
             println!("web: first visit, from {visitor}");
         }
-        host.poll(now);
-        while let Some(frame) = host.next_outgoing() {
-            wifi.send_frame(&frame)?;
+        for frame in &frames {
+            wifi.send_frame(frame)?;
         }
-        while let Some(notice) = host.next_notice() {
+        for notice in notices {
             match notice {
                 Notice::BootTime(boot_time) => show_time(boot_time, zone),
                 Notice::Address(config) | Notice::FixedAddress(config) => {
@@ -424,13 +450,10 @@ fn serve_network(
                 notice => println!("net: {notice}"),
             }
         }
-        let deadline = host.deadline().min(server.deadline(host.connections()));
-        let deadline = deadline.min(now + CHECK_MS);
-        if let Some(frame) = wifi.receive_frame(deadline)? {
-            host.receive(&frame, timer::uptime_ms());
+        if let Some(frame) = wifi.receive_frame(deadline.min(now + CHECK_MS))? {
+            socket::with_host(|host| host.receive(&frame, timer::uptime_ms()));
         }
     }
-    wifi.leave();
     Ok(())
 }
 

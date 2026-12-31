@@ -71,6 +71,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/wifi.rs`      | Órdenes al firmware del chip Wi-Fi                           |
 | `src/net.rs`       | Red: ARP, IPv4 y respuesta a los pings                       |
 | `src/tcp.rs`       | Conexiones TCP                                               |
+| `src/socket.rs`    | Conexiones de red de los programas                           |
 | `src/web.rs`       | Servidor web: estado de la placa, actualizaciones y registro |
 | `src/dns.rs`       | Búsqueda de la dirección de un nombre de internet            |
 | `src/ntp.rs`       | Petición de la hora a un servidor de internet                |
@@ -159,12 +160,13 @@ los archivos acabados en `.elf`. Para elegirlos, pon sus nombres en `settings.tx
 
 Sin esta línea, los ejecuta todos; sin nada después del `=`, ninguno. Se ejecutan en modo
 usuario (EL0): cada uno solo ve su memoria, y el kernel lo detiene si intenta hacer algo
-más. Hay cuatro de ejemplo:
+más. Hay cinco de ejemplo:
 
 - `hello` escribe y duerme.
 - `files` lista una carpeta de la microSD y lee un archivo de ella.
 - `primes` reparte un cálculo entre cuatro copias de sí mismo, una por núcleo.
 - `intruder` intenta leer la memoria del kernel, que lo debe detener.
+- `fetch` pide una página web a un servidor de internet, `example.com`, y muestra su título.
 
 Para hacer uno nuevo, crea `programs/src/bin/nombre.rs`:
 
@@ -197,10 +199,26 @@ La biblioteca, `programs`, ofrece:
     let resultado = hijo.wait()?;                        // Exit::Code(0) si ha ido bien
     let texto = process::arguments();                    // en el otro programa
 
+Y, para usar la red:
+
+    use programs::net::{self, Connection};
+
+    let direccion = net::wait(60_000)?;                  // hasta que haya red, en ms
+    let mut conexion = Connection::open("example.com", 80)?; // o una dirección IP
+    conexion.send(b"GET / HTTP/1.0\r\nHost: example.com\r\n\r\n")?;
+    let respuesta = conexion.receive_to_end()?;          // hasta que el otro acabe
+    let recibidos = conexion.receive(&mut buffer)?;      // o a trozos: 0 es el final
+
+`receive` espera 30 segundos como máximo, o lo que diga `conexion.timeout_ms`. Si la placa
+pierde la Wi-Fi, las conexiones se pierden: dan `Error::Lost`, y hay que abrir otras nuevas
+después de `net::wait`. Los programas pueden abrir conexiones, pero no aceptarlas. Nada va
+cifrado: no se pueden leer páginas `https`, y lo que se envía se puede ver por el camino.
+
 Todo esto se hace con llamadas al kernel, descritas en `programs/src/abi.rs`. Los límites
 son:
 
-- 255 programas en marcha, y 16 archivos, carpetas o programas abiertos por cada uno.
+- 255 programas en marcha, y 16 archivos, carpetas, programas o conexiones abiertos por cada
+  uno. Entre todos, 32 conexiones.
 - 64 KB de pila por programa.
 - Toda la memoria libre menos 32 MB, que quedan reservados para el kernel. Cada zona mide como
   mucho 128 MB, y ocupa una potencia de dos.
@@ -317,8 +335,9 @@ vuelve a conectar si se corta. Para crear el archivo, copia
 
 El país (`wifi.country`) decide los canales y la potencia con que puede emitir. La
 contraseña queda **sin cifrar**: la puede leer quien tenga la tarjeta, y también los
-programas que se ejecuten en ella. Si puedes, usa una red de invitados. Sin `settings.txt`,
-solo se buscan redes.
+programas que se ejecuten en ella, que además la podrían enviar a alguien. Pon en la tarjeta
+solo programas de confianza y, si puedes, usa una red de invitados. Sin `settings.txt`, solo
+se buscan redes.
 
 La red debe aceptar WPA2 con contraseña (WPA2 o WPA2/3) y cifrado AES. No funciona con las
 que son solo WPA3, las abiertas ni las de nombre oculto.
@@ -349,7 +368,7 @@ ejemplo.
 Cuando pide la dirección, en la lista de dispositivos del router sale con el nombre `zeroos`.
 Muchas redes de invitados no dejan que los dispositivos se vean entre ellos: la placa tiene
 dirección, pero el ping no le llega. No responde a los pings de más de 1472 bytes, que llegan
-a trozos. Los programas todavía no pueden usar la red.
+a trozos.
 
 La placa no tiene reloj propio. Cuando tiene dirección, pide la hora a un servidor (NTP) y
 muestra la fecha y la hora. Las vuelve a ajustar cada 6 horas. El servidor y la zona horaria

@@ -6,6 +6,7 @@
 
 use crate::{
     abi, console, elf, fat, heap, irq, println, sched,
+    socket::{self, Socket},
     space::{self, AddressSpace, USER},
     timer,
 };
@@ -13,14 +14,15 @@ use alloc::{string::String, sync::Arc, vec, vec::Vec};
 use core::{
     arch::asm,
     fmt::{self, Write},
+    net::Ipv4Addr,
     sync::atomic::{
         AtomicUsize,
         Ordering::{Acquire, Release},
     },
 };
 
-/// It is not possible to sleep longer than this at once: about 49 days.
-const MAX_SLEEP_MS: usize = u32::MAX as usize;
+/// It is not possible to sleep or wait longer than this at once: about 49 days.
+const MAX_WAIT_MS: usize = u32::MAX as usize;
 
 /// Processor state in EL0: EL0t mode in AArch64, with IRQs enabled. The other asynchronous
 /// exceptions stay masked, as in the kernel.
@@ -187,6 +189,7 @@ enum Handle {
     /// Result of a program started by this one, as returned by `abi::WAIT`. `RUNNING` if it
     /// has not ended yet.
     Child(Arc<AtomicUsize>),
+    Connection(Socket),
 }
 
 const RUNNING: usize = usize::MAX;
@@ -277,7 +280,7 @@ impl Running<'_> {
                 Ok(text.len())
             }
             abi::SLEEP_MS => {
-                sched::sleep_ms(a.min(MAX_SLEEP_MS) as u64);
+                sched::sleep_ms(a.min(MAX_WAIT_MS) as u64);
                 Ok(0)
             }
             abi::UPTIME_MS => Ok(timer::uptime_ms() as usize),
@@ -304,7 +307,7 @@ impl Running<'_> {
             abi::SIZE => match self.handle(a)? {
                 Handle::File(file) => Ok(file.size),
                 Handle::Directory(content) => Ok(content.len()),
-                Handle::Child(_) => Err(abi::Error::Invalid),
+                _ => Err(abi::Error::Invalid),
             },
             abi::READ => {
                 let size = d.min(abi::MAX_READ);
@@ -320,7 +323,7 @@ impl Running<'_> {
                         check(space.write(c, data))?;
                         Ok(data.len())
                     }
-                    Handle::Child(_) => Err(abi::Error::Invalid),
+                    _ => Err(abi::Error::Invalid),
                 }
             }
 
@@ -342,6 +345,38 @@ impl Running<'_> {
                 let handle = self.handles.get_mut(a).and_then(Option::take);
                 check(handle.is_some())
             }
+
+            abi::ADDRESS => {
+                let address = socket::address(a.min(MAX_WAIT_MS) as u64)?;
+                Ok(address.to_bits() as usize)
+            }
+            abi::RESOLVE => {
+                let address = socket::resolve(read_text(space, a, b)?)?;
+                Ok(address.to_bits() as usize)
+            }
+            abi::CONNECT => {
+                let address = u32::try_from(a).map_err(|_| abi::Error::Invalid)?;
+                let port = u16::try_from(b).map_err(|_| abi::Error::Invalid)?;
+                check(port != 0)?;
+                self.open(|| {
+                    let socket = Socket::open(Ipv4Addr::from_bits(address), port)?;
+                    Ok(Handle::Connection(socket))
+                })
+            }
+            abi::SEND => {
+                let connection = self.connection(a)?;
+                let mut data = vec![0; c.min(abi::MAX_READ)];
+                check(space.read(b, &mut data))?;
+                connection.send(&data)
+            }
+            abi::RECEIVE => {
+                let limit_ms = d.min(MAX_WAIT_MS) as u64;
+                let data = self
+                    .connection(a)?
+                    .receive(c.min(abi::MAX_READ), limit_ms)?;
+                check(space.write(b, &data))?;
+                Ok(data.len())
+            }
             _ => Err(abi::Error::Invalid),
         }
     }
@@ -351,6 +386,13 @@ impl Running<'_> {
             .get(number)
             .and_then(Option::as_ref)
             .ok_or(abi::Error::Invalid)
+    }
+
+    fn connection(&self, number: usize) -> Result<&Socket, abi::Error> {
+        match self.handle(number)? {
+            Handle::Connection(socket) => Ok(socket),
+            _ => Err(abi::Error::Invalid),
+        }
     }
 
     /// Stores what `create` creates and returns its number.

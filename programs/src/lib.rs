@@ -1,5 +1,5 @@
-//! Library for zeroos programs: `println!`, time, files, other programs and dynamic
-//! memory.
+//! Library for zeroos programs: `println!`, time, files, other programs, network and
+//! dynamic memory.
 
 #![no_std]
 
@@ -8,6 +8,7 @@ extern crate alloc;
 pub mod abi;
 pub mod file;
 mod memory;
+pub mod net;
 pub mod process;
 
 pub use abi::Error;
@@ -127,6 +128,10 @@ impl fmt::Display for Error {
             Error::NoMemory => "not enough memory",
             Error::NotExecutable => "it is not a valid program",
             Error::TooMany => "too many of them open or running",
+            Error::Unreachable => "there is no network, or no way to get there",
+            Error::Timeout => "there is no answer",
+            Error::Refused => "the other end refuses it",
+            Error::Lost => "the connection has been lost",
         })
     }
 }

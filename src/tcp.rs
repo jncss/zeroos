@@ -1,4 +1,4 @@
-//! TCP connections (RFC 9293). Only incoming ones are supported for now.
+//! TCP connections (RFC 9293).
 //!
 //! It does not send or receive anything: the caller provides the time and the segments,
 //! and sends the ones it returns.
@@ -25,7 +25,10 @@ const MIN_CONTENT: usize = 64;
 
 /// Received data that can be waiting to be read.
 pub const WINDOW: usize = 8 * 1024;
-const MAX_CONNECTIONS: usize = 16;
+/// Data that a program can leave waiting to be sent.
+const MAX_WAITING: usize = 16 * 1024;
+const MAX_ACCEPTED: usize = 16;
+const MAX_REQUESTED: usize = 32;
 
 /// Wait before repeating what has not been acknowledged (RFC 6298).
 const MIN_WAIT_MS: u64 = 1_000;
@@ -148,6 +151,8 @@ fn max_content(mut options: &[u8]) -> Option<u16> {
 
 #[derive(Clone, Copy, PartialEq)]
 enum State {
+    /// The other end has not answered yet.
+    Requesting,
     /// The other end has not confirmed yet that it wants the connection.
     Opening,
     Open,
@@ -162,6 +167,7 @@ pub struct Connection {
     port: u16,
     state: State,
     opened_at: u64,
+    was_refused: bool,
     /// When it must be forgotten, if it is closed.
     ends_at: Option<u64>,
 
@@ -208,15 +214,14 @@ pub struct Connection {
 }
 
 impl Connection {
-    fn new(source: Ipv4Addr, request: &Segment, first: u32, now: u64) -> Self {
-        let limit = request.max_content.map_or(DEFAULT_CONTENT, usize::from);
-        let max_content = limit.clamp(MIN_CONTENT, MAX_CONTENT);
-        let expected = request.sequence.wrapping_add(1);
+    /// Connection that asks the other end to open it. `first` is its first sequence number.
+    fn request(remote: (Ipv4Addr, u16), port: u16, first: u32, now: u64) -> Self {
         Self {
-            remote: (source, request.source),
-            port: request.destination,
-            state: State::Opening,
+            remote,
+            port,
+            state: State::Requesting,
             opened_at: now,
+            was_refused: false,
             ends_at: None,
             outgoing: VecDeque::new(),
             is_closing: false,
@@ -225,10 +230,10 @@ impl Connection {
             acknowledged: first,
             next: first,
             end: first,
-            window: request.window.into(),
-            window_source: (request.sequence, first),
-            max_content,
-            congestion: 3 * max_content,
+            window: 0,
+            window_source: (0, first),
+            max_content: DEFAULT_CONTENT,
+            congestion: DEFAULT_CONTENT,
             threshold: usize::MAX,
             duplicates: 0,
             must_repeat: false,
@@ -240,11 +245,36 @@ impl Connection {
             timed: None,
             incoming: Vec::new(),
             is_finished: false,
-            expected,
-            promised: expected.wrapping_add(WINDOW as u32),
+            expected: 0,
+            promised: WINDOW as u32,
             must_answer: false,
             next_answer: 0,
         }
+    }
+
+    /// Connection that the other end asks to open.
+    fn accept(source: Ipv4Addr, request: &Segment, first: u32, now: u64) -> Self {
+        let remote = (source, request.source);
+        let mut connection = Self::request(remote, request.destination, first, now);
+        connection.meet(request);
+        connection.state = State::Opening;
+        connection
+    }
+
+    /// Notes what the first segment of the other end says.
+    fn meet(&mut self, segment: &Segment) {
+        let limit = segment.max_content.map_or(DEFAULT_CONTENT, usize::from);
+        self.max_content = limit.clamp(MIN_CONTENT, MAX_CONTENT);
+        self.congestion = 3 * self.max_content;
+        self.window = segment.window.into();
+        self.window_source = (segment.sequence, self.acknowledged);
+        self.must_probe = false;
+        self.expected = segment.sequence.wrapping_add(1);
+        self.promised = self.expected.wrapping_add(WINDOW as u32);
+    }
+
+    fn is_for(&self, source: Ipv4Addr, segment: &Segment) -> bool {
+        self.remote == (source, segment.source) && self.port == segment.destination
     }
 
     /// Address and port of the other end. No other active connection has the same ones.
@@ -259,6 +289,16 @@ impl Connection {
     /// Whether data can still be sent.
     pub fn is_open(&self) -> bool {
         self.state == State::Open && !self.is_closing
+    }
+
+    /// Whether it is still waiting for the first answer.
+    pub fn is_requesting(&self) -> bool {
+        self.state == State::Requesting
+    }
+
+    /// Whether the other end did not want the connection.
+    pub fn was_refused(&self) -> bool {
+        self.was_refused
     }
 
     /// Whether everything has been sent and received, or the connection has been lost.
@@ -281,6 +321,11 @@ impl Connection {
         self.is_finished
     }
 
+    /// Data that a program can still queue.
+    pub fn room(&self) -> usize {
+        MAX_WAITING.saturating_sub(self.outgoing.len())
+    }
+
     /// Queues data to be sent.
     pub fn write(&mut self, data: &[u8]) {
         if self.is_open() {
@@ -300,18 +345,48 @@ impl Connection {
         self.is_aborted = true;
     }
 
-    /// Forgets the connection. Returns the segment that tells the other end.
-    fn reset(&mut self) -> Vec<u8> {
+    /// Forgets the connection. Returns the segment that tells the other end, if it had
+    /// answered.
+    fn reset(&mut self) -> Option<Vec<u8>> {
+        let had_answered = self.state != State::Requesting;
         self.state = State::Closed;
-        self.segment(self.next, RESET | ACKNOWLEDGE, None, &[])
+        had_answered.then(|| self.segment(self.next, RESET | ACKNOWLEDGE, None, &[]))
     }
 
     fn deadline(&self) -> u64 {
+        if self.state == State::Closed {
+            return u64::MAX;
+        }
         let timer = self.timer.unwrap_or(u64::MAX);
         timer.min(self.ends_at.unwrap_or(u64::MAX))
     }
 
+    /// Handles the answer to the request to open the connection. If both ends ask for it at
+    /// the same time, it is not opened.
+    fn receive_answer(&mut self, segment: &Segment, now: u64) -> Option<Vec<u8>> {
+        if !segment.has(ACKNOWLEDGE) {
+            return None;
+        }
+        if self.end == self.acknowledged || segment.acknowledged != self.end {
+            return segment.refuse();
+        }
+        if segment.has(RESET) {
+            self.state = State::Closed;
+            self.was_refused = true;
+        } else if segment.has(SYNCHRONIZE) {
+            self.meet(segment);
+            self.advance(segment.acknowledged, now);
+            self.state = State::Open;
+            // If it brings anything else, it will be sent again.
+            self.must_answer = true;
+        }
+        None
+    }
+
     fn receive(&mut self, segment: &Segment, now: u64) -> Option<Vec<u8>> {
+        if self.state == State::Requesting {
+            return self.receive_answer(segment, now);
+        }
         let (start, size) = (segment.sequence, segment.size());
         if self.state == State::Opening
             && segment.has(SYNCHRONIZE)
@@ -488,11 +563,11 @@ impl Connection {
             return None;
         }
         if self.is_aborted {
-            return Some(self.reset());
+            return self.reset();
         }
         if self.timer.is_some_and(|time| time <= now) {
             if self.repeats == MAX_REPEATS {
-                return Some(self.reset());
+                return self.reset();
             }
             self.repeats += 1;
             self.wait = (self.wait * 2).min(MAX_WAIT_MS);
@@ -504,7 +579,7 @@ impl Connection {
             self.next = self.acknowledged;
             (self.timer, self.timed, self.duplicates) = (None, None, 0);
         }
-        if self.state == State::Opening {
+        if matches!(self.state, State::Requesting | State::Opening) {
             if self.next != self.acknowledged {
                 return None;
             }
@@ -569,7 +644,10 @@ impl Connection {
             .range(offset..offset + size)
             .copied()
             .collect();
-        let mut flags = flags | ACKNOWLEDGE;
+        let mut flags = flags;
+        if self.state != State::Requesting {
+            flags |= ACKNOWLEDGE;
+        }
         if size > 0 {
             flags |= PUSH;
         }
@@ -611,48 +689,129 @@ impl Connection {
     }
 }
 
-/// Connections to a port.
-pub struct Listener {
-    port: u16,
-    random: fn() -> u64,
-    connections: Vec<Connection>,
+/// Connection opened from here.
+struct Requested {
+    id: u64,
+    connection: Connection,
+    /// Nobody is going to use it any more.
+    is_released: bool,
 }
 
-impl Listener {
+impl Requested {
+    fn is_needed(&self) -> bool {
+        !self.is_released || self.connection.state != State::Closed
+    }
+}
+
+/// All the connections: those opened from here, and those that others open to a port.
+pub struct Connections {
+    port: u16,
+    random: fn() -> u64,
+    accepted: Vec<Connection>,
+    requested: Vec<Requested>,
+}
+
+impl Connections {
     pub fn new(port: u16, random: fn() -> u64) -> Self {
         Self {
             port,
             random,
-            connections: Vec::new(),
+            accepted: Vec::new(),
+            requested: Vec::new(),
         }
     }
 
-    pub fn connections(&mut self) -> &mut [Connection] {
-        &mut self.connections
+    /// Those opened by others.
+    pub fn accepted(&mut self) -> &mut [Connection] {
+        &mut self.accepted
+    }
+
+    /// One opened from here. Returns `None` if it has been forgotten.
+    pub fn requested(&mut self, id: u64) -> Option<&mut Connection> {
+        let mut requested = self.requested.iter_mut();
+        let found = requested.find(|requested| requested.id == id)?;
+        Some(&mut found.connection)
+    }
+
+    /// Asks `remote` to open a connection, which will be called `id`: it must not be in use.
+    /// It is kept until `release` is called. Returns `false` if there are too many.
+    pub fn open(&mut self, id: u64, remote: (Ipv4Addr, u16), now: u64) -> bool {
+        /// From here on they are free to use.
+        const FIRST_PORT: u16 = 0xC000;
+        if self.requested.len() == MAX_REQUESTED {
+            let requested = self.requested.iter().enumerate();
+            let finished = requested.filter(|(_, requested)| {
+                requested.is_released && requested.connection.state == State::Finished
+            });
+            let oldest = finished.min_by_key(|(_, requested)| requested.connection.ends_at);
+            let Some((oldest, _)) = oldest else {
+                return false;
+            };
+            self.requested.swap_remove(oldest);
+        }
+        let number = (self.random)();
+        let mut port = FIRST_PORT | number as u16;
+        while self
+            .requested
+            .iter()
+            .any(|requested| requested.connection.port == port)
+        {
+            port = FIRST_PORT | port.wrapping_add(1);
+        }
+        self.requested.push(Requested {
+            id,
+            connection: Connection::request(remote, port, (number >> 32) as u32, now),
+            is_released: false,
+        });
+        true
+    }
+
+    /// Ends a connection opened from here, once everything has been sent.
+    pub fn release(&mut self, id: u64) {
+        let mut requested = self.requested.iter_mut();
+        let Some(requested) = requested.find(|requested| requested.id == id) else {
+            return;
+        };
+        requested.is_released = true;
+        match requested.connection.state {
+            State::Requesting => requested.connection.abort(),
+            _ => requested.connection.close(),
+        }
     }
 
     /// Forgets all the connections, without telling the other ends.
     pub fn clear(&mut self) {
-        self.connections.clear();
+        self.accepted.clear();
+        self.requested.clear();
     }
 
     /// When `poll` must be called again.
     pub fn deadline(&self) -> u64 {
-        let deadlines = self.connections.iter().map(Connection::deadline);
-        deadlines.min().unwrap_or(u64::MAX)
+        let accepted = self.accepted.iter().map(Connection::deadline);
+        let requested = self.requested.iter();
+        let requested = requested.map(|requested| requested.connection.deadline());
+        accepted.chain(requested).min().unwrap_or(u64::MAX)
     }
 
     /// Handles a segment, whose checksum must be correct. Returns the answer to those that
     /// do not belong to any connection.
     pub fn receive(&mut self, source: Ipv4Addr, segment: &[u8], now: u64) -> Option<Vec<u8>> {
         let segment = Segment::parse(segment)?;
+        let mut requested = self.requested.iter_mut();
+        let known = requested.find(|requested| {
+            let connection = &requested.connection;
+            connection.is_for(source, &segment) && connection.state != State::Closed
+        });
+        if let Some(requested) = known {
+            return requested.connection.receive(&segment, now);
+        }
+
         let is_request =
             segment.flags & (SYNCHRONIZE | ACKNOWLEDGE | RESET | FINISH) == SYNCHRONIZE;
-        let known = self.connections.iter().position(|connection| {
-            connection.remote == (source, segment.source) && connection.port == segment.destination
-        });
+        let mut accepted = self.accepted.iter();
+        let known = accepted.position(|connection| connection.is_for(source, &segment));
         if let Some(index) = known {
-            let connection = &mut self.connections[index];
+            let connection = &mut self.accepted[index];
             // The other end may use the same port again for a new connection.
             let is_new = is_request
                 && connection.state == State::Finished
@@ -660,33 +819,37 @@ impl Listener {
             if !is_new {
                 return connection.receive(&segment, now);
             }
-            self.connections.swap_remove(index);
+            self.accepted.swap_remove(index);
         }
         if !is_request || segment.destination != self.port {
             return segment.refuse();
         }
-        if self.connections.len() == MAX_CONNECTIONS {
+        if self.accepted.len() == MAX_ACCEPTED {
             // Without room it is not answered: the other end will try again.
-            let finished = self.connections.iter().enumerate();
+            let finished = self.accepted.iter().enumerate();
             let (oldest, _) = finished
                 .filter(|(_, connection)| connection.state == State::Finished)
                 .min_by_key(|(_, connection)| connection.ends_at)?;
-            self.connections.swap_remove(oldest);
+            self.accepted.swap_remove(oldest);
         }
         let first = (self.random)() as u32;
-        self.connections
-            .push(Connection::new(source, &segment, first, now));
+        self.accepted
+            .push(Connection::accept(source, &segment, first, now));
         None
     }
 
     /// Next segment due at time `now`, and who it is for.
     pub fn poll(&mut self, now: u64) -> Option<(Ipv4Addr, Vec<u8>)> {
-        let next = self.connections.iter_mut().find_map(|connection| {
+        let requested = self.requested.iter_mut();
+        let requested = requested.map(|requested| &mut requested.connection);
+        let mut connections = requested.chain(&mut self.accepted);
+        let next = connections.find_map(|connection| {
             let segment = connection.poll(now)?;
             Some((connection.remote.0, segment))
         });
-        self.connections
+        self.accepted
             .retain(|connection| connection.state != State::Closed);
+        self.requested.retain(Requested::is_needed);
         next
     }
 }

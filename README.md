@@ -68,6 +68,7 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/wifi.rs`      | Commands to the firmware of the Wi-Fi chip                   |
 | `src/net.rs`       | Network: ARP, IPv4 and ping replies                          |
 | `src/tcp.rs`       | TCP connections                                              |
+| `src/socket.rs`    | Network connections of the programs                          |
 | `src/web.rs`       | Web server: state of the board, updates and log              |
 | `src/dns.rs`       | Looking up the address of an internet name                   |
 | `src/ntp.rs`       | Asking an internet server for the time                       |
@@ -156,12 +157,13 @@ card: the files ending in `.elf`. To choose them, add their names to `settings.t
 
 Without this line, all of them run; with nothing after the `=`, none. They run in user mode
 (EL0): each one only sees its own memory, and the kernel stops it if it tries to do anything
-else. There are four examples:
+else. There are five examples:
 
 - `hello` prints and sleeps.
 - `files` lists a directory of the microSD card and reads a file from it.
 - `primes` splits a computation among four copies of itself, one per core.
 - `intruder` tries to read the kernel's memory, and the kernel must stop it.
+- `fetch` asks an internet server, `example.com`, for a web page and shows its title.
 
 To make a new one, create `programs/src/bin/name.rs`:
 
@@ -194,9 +196,25 @@ The library, `programs`, offers:
     let result = child.wait()?;                     // Exit::Code(0) if it went well
     let text = process::arguments();                // in the other program
 
+And, to use the network:
+
+    use programs::net::{self, Connection};
+
+    let address = net::wait(60_000)?;               // until there is a network, in ms
+    let mut connection = Connection::open("example.com", 80)?; // or an IP address
+    connection.send(b"GET / HTTP/1.0\r\nHost: example.com\r\n\r\n")?;
+    let answer = connection.receive_to_end()?;      // until the other end finishes
+    let count = connection.receive(&mut buffer)?;   // or in chunks: 0 is the end
+
+`receive` waits for 30 seconds at most, or whatever `connection.timeout_ms` says. If the
+board loses the Wi-Fi, the connections are lost: they give `Error::Lost`, and new ones have to
+be opened after `net::wait`. Programs can open connections, but not accept them. Nothing is
+encrypted, so `https` pages cannot be read, and what is sent can be seen on the way.
+
 All this is done with system calls, described in `programs/src/abi.rs`. The limits are:
 
-- 255 running programs, and 16 open files, directories or programs for each of them.
+- 255 running programs, and 16 open files, directories, programs or connections for each of
+  them. All of them together, 32 connections.
 - 64 KB of stack per program.
 - All the free memory except 32 MB, which are reserved for the kernel. Each region is at most
   128 MB, and takes up a power of two.
@@ -312,8 +330,9 @@ card, and connects again if the connection is lost. To create the file, copy
     wifi.password=your-password
 
 The country determines the channels and power it may use to transmit. The password is **not
-encrypted**: anyone who has the card can read it, and so can the programs that run on it. If
-you can, use a guest network. Without `settings.txt`, it only looks for networks.
+encrypted**: anyone who has the card can read it, and so can the programs that run on it,
+which could also send it to somebody. Only put programs you trust on the card and, if you
+can, use a guest network. Without `settings.txt`, it only looks for networks.
 
 The network must accept WPA2 with a password (WPA2 or WPA2/3) and AES encryption. WPA3-only,
 open and hidden networks do not work.
@@ -343,7 +362,6 @@ for example.
 When it asks for its address, it shows up as `zeroos` in the router's list of devices. Many
 guest networks do not let devices see each other: the board gets an address there, but pings
 do not reach it. It does not answer pings larger than 1472 bytes, which arrive in pieces.
-Programs cannot use the network yet.
 
 The board has no clock of its own. Once it has an address, it asks a time server (NTP) and
 shows the date and time. It adjusts them again every 6 hours. The server and the time zone

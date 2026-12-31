@@ -1,10 +1,14 @@
-//! Network: gets an IP address, answers pings, asks for the time and accepts TCP
-//! connections.
+//! Network: gets an IP address, answers pings, asks for the time, looks up names, and opens
+//! and accepts TCP connections.
 //!
 //! It does not send or receive anything: the caller provides the time and the Ethernet
 //! frames, and sends the ones it returns.
 
-use crate::{dhcp, ntp, tcp};
+use crate::{
+    dhcp,
+    dns::{self, Lookup},
+    ntp, tcp,
+};
 use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::{fmt, mem, net::Ipv4Addr};
 
@@ -59,6 +63,35 @@ impl Config {
             self.gateway
         }
     }
+}
+
+/// UDP datagram to send.
+pub struct Request {
+    pub source_port: u16,
+    pub destination: (Ipv4Addr, u16),
+    pub content: Vec<u8>,
+}
+
+/// UDP datagram received.
+pub struct Reply<'a> {
+    pub source: (Ipv4Addr, u16),
+    pub destination_port: u16,
+    pub content: &'a [u8],
+}
+
+/// Name that a program is looking up.
+struct Search {
+    id: u64,
+    lookup: Lookup,
+    result: Option<Result<Ipv4Addr, dns::Error>>,
+}
+
+/// Why something cannot even be tried.
+#[derive(Debug, PartialEq)]
+pub enum Refusal {
+    /// There is no address yet, or no way to get there.
+    Unreachable,
+    TooMany,
 }
 
 /// Something that has happened, to be shown.
@@ -147,7 +180,8 @@ pub struct Host {
     clock: Option<ntp::Client>,
     has_time_server: bool,
     has_time_warning: bool,
-    listener: tcp::Listener,
+    searches: Vec<Search>,
+    connections: tcp::Connections,
     /// Where the last DHCP message came from: the server, or the router leading to it.
     server_mac: [u8; 6],
     received: u64,
@@ -185,7 +219,8 @@ impl Host {
             clock: None,
             has_time_server: false,
             has_time_warning: false,
-            listener: tcp::Listener::new(port, random),
+            searches: Vec::new(),
+            connections: tcp::Connections::new(port, random),
             server_mac: EVERYONE,
             received: 0,
             has_warned: false,
@@ -204,12 +239,73 @@ impl Host {
         let clock = self.clock.as_ref().map(ntp::Client::deadline);
         address
             .min(clock.unwrap_or(u64::MAX))
-            .min(self.listener.deadline())
+            .min(self.connections.deadline())
+            .min(self.search_deadline())
     }
 
-    /// TCP connections that are open or closing.
-    pub fn connections(&mut self) -> &mut [tcp::Connection] {
-        self.listener.connections()
+    fn search_deadline(&self) -> u64 {
+        let pending = self.searches.iter();
+        let pending = pending.filter(|search| search.result.is_none());
+        let deadlines = pending.map(|search| search.lookup.deadline());
+        deadlines.min().unwrap_or(u64::MAX)
+    }
+
+    /// TCP connections opened by others.
+    pub fn accepted(&mut self) -> &mut [tcp::Connection] {
+        self.connections.accepted()
+    }
+
+    /// TCP connection opened from here. Returns `None` if it has been lost with the address.
+    pub fn requested(&mut self, id: u64) -> Option<&mut tcp::Connection> {
+        self.connections.requested(id)
+    }
+
+    /// Opens a TCP connection, which will be called `id`: it must not be in use.
+    pub fn open(&mut self, id: u64, remote: (Ipv4Addr, u16), now: u64) -> Result<(), Refusal> {
+        let config = self.config().ok_or(Refusal::Unreachable)?;
+        let (address, _) = remote;
+        let is_reachable =
+            is_host(address) && address != config.address && config.next_hop(address).is_some();
+        if !is_reachable {
+            return Err(Refusal::Unreachable);
+        }
+        let is_opening = self.connections.open(id, remote, now);
+        is_opening.then_some(()).ok_or(Refusal::TooMany)
+    }
+
+    /// Ends a connection opened from here, once everything has been sent.
+    pub fn release(&mut self, id: u64) {
+        self.connections.release(id);
+    }
+
+    /// Starts looking up a name, for which `dns::is_name` must be true. The search will be
+    /// called `id`: it must not be in use.
+    pub fn search(&mut self, id: u64, name: String) -> Result<(), Refusal> {
+        let name_server = self.name_server().ok_or(Refusal::Unreachable)?;
+        self.searches.push(Search {
+            id,
+            lookup: Lookup::new(name, name_server, (self.random)()),
+            result: None,
+        });
+        Ok(())
+    }
+
+    /// Whether a search is over. If it is, it is forgotten. It is an error if it has been
+    /// lost with the address.
+    pub fn found(&mut self, id: u64) -> Option<Result<Ipv4Addr, dns::Error>> {
+        let mut searches = self.searches.iter();
+        let Some(index) = searches.position(|search| search.id == id) else {
+            return Some(Err(dns::Error::Silent));
+        };
+        let result = self.searches[index].result?;
+        self.searches.swap_remove(index);
+        Some(result)
+    }
+
+    /// Who names are asked to.
+    fn name_server(&self) -> Option<Ipv4Addr> {
+        let config = self.config()?;
+        config.name_server.or(config.gateway)
     }
 
     /// Does what is due at time `now`.
@@ -252,7 +348,20 @@ impl Host {
             Some(Err(failure)) => self.receive_time(ntp::Outcome::Failed(failure)),
             None => {}
         }
-        while let Some((destination, segment)) = self.listener.poll(now) {
+        let mut requests = Vec::new();
+        for search in &mut self.searches {
+            if search.result.is_none() {
+                match search.lookup.poll(now) {
+                    Some(Ok(request)) => requests.push(request),
+                    Some(Err(error)) => search.result = Some(Err(error)),
+                    None => {}
+                }
+            }
+        }
+        for request in &requests {
+            self.send_request(request, now);
+        }
+        while let Some((destination, segment)) = self.connections.poll(now) {
             self.send_segment(destination, segment, now);
         }
     }
@@ -286,7 +395,7 @@ impl Host {
         }
     }
 
-    fn send_request(&mut self, request: &ntp::Request, now: u64) {
+    fn send_request(&mut self, request: &Request, now: u64) {
         let Some(config) = self.config() else {
             return;
         };
@@ -300,7 +409,7 @@ impl Host {
 
     /// Sends a packet towards `destination`, directly or through the gateway.
     fn route(&mut self, config: Config, destination: Ipv4Addr, packet: Vec<u8>, now: u64) {
-        const MAX_WAITING: usize = 4;
+        const MAX_WAITING: usize = 8;
         let Some(hop) = config.next_hop(destination) else {
             return;
         };
@@ -389,7 +498,8 @@ impl Host {
         self.notices.pop_front()
     }
 
-    fn address(&self) -> Option<Ipv4Addr> {
+    /// Own address, if there is one yet.
+    pub fn address(&self) -> Option<Ipv4Addr> {
         self.config().map(|config| config.address)
     }
 
@@ -415,7 +525,8 @@ impl Host {
         self.neighbors.clear();
         self.waiting.clear();
         self.clock = None;
-        self.listener.clear();
+        self.searches.clear();
+        self.connections.clear();
         let Some(config) = self.config() else {
             return self.notices.push_back(Notice::AddressLost);
         };
@@ -425,7 +536,7 @@ impl Host {
             Addressing::Automatic(_) => Notice::Address(config),
             Addressing::Fixed { .. } => Notice::FixedAddress(config),
         });
-        let name_server = config.name_server.or(config.gateway);
+        let name_server = self.name_server();
         self.clock = Some(ntp::Client::new(
             self.time_server.clone(),
             name_server,
@@ -502,7 +613,7 @@ impl Host {
                 if sum != 0 || !is_host(source) || source == packet.destination {
                     return;
                 }
-                if let Some(answer) = self.listener.receive(source, segment, now) {
+                if let Some(answer) = self.connections.receive(source, segment, now) {
                     self.send_segment(source, answer, now);
                 }
             }
@@ -512,7 +623,7 @@ impl Host {
                 };
                 if (from, to) != (dhcp::SERVER_PORT, dhcp::CLIENT_PORT) {
                     if is_own && self.address() == Some(packet.destination) {
-                        let reply = ntp::Reply {
+                        let reply = Reply {
                             source: (packet.source, from),
                             destination_port: to,
                             content,
@@ -537,7 +648,12 @@ impl Host {
         }
     }
 
-    fn receive_reply(&mut self, reply: &ntp::Reply, now: u64) {
+    fn receive_reply(&mut self, reply: &Reply, now: u64) {
+        for search in &mut self.searches {
+            if search.result.is_none() {
+                search.result = search.lookup.receive(reply);
+            }
+        }
         let clock = self.clock.as_mut();
         if let Some(outcome) = clock.and_then(|clock| clock.receive(reply, now)) {
             self.receive_time(outcome);

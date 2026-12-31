@@ -70,6 +70,7 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/wifi.rs`      | Ordres al firmware del xip Wi-Fi                              |
 | `src/net.rs`       | Xarxa: ARP, IPv4 i resposta als pings                         |
 | `src/tcp.rs`       | Connexions TCP                                                |
+| `src/socket.rs`    | Connexions de xarxa dels programes                            |
 | `src/web.rs`       | Servidor web: estat de la placa, actualitzacions i registre   |
 | `src/dns.rs`       | Cerca de l'adreça d'un nom d'internet                         |
 | `src/ntp.rs`       | Petició de l'hora a un servidor d'internet                    |
@@ -158,12 +159,13 @@ els fitxers acabats en `.elf`. Per triar-los, posa'n els noms al `settings.txt`:
 
 Sense aquesta línia, els executa tots; sense res després del `=`, cap. S'executen en mode
 usuari (EL0): cadascun només veu la seva memòria, i el kernel l'atura si prova de fer res
-més. N'hi ha quatre d'exemple:
+més. N'hi ha cinc d'exemple:
 
 - `hello` escriu i dorm.
 - `files` llista una carpeta de la microSD i en llegeix un fitxer.
 - `primes` reparteix un càlcul entre quatre còpies d'ell mateix, una per nucli.
 - `intruder` prova de llegir la memòria del kernel, que l'ha d'aturar.
+- `fetch` demana una pàgina web a un servidor d'internet, `example.com`, i en mostra el títol.
 
 Per fer-ne un de nou, crea `programs/src/bin/nom.rs`:
 
@@ -196,9 +198,25 @@ La biblioteca, `programs`, ofereix:
     let resultat = fill.wait()?;                      // Exit::Code(0) si ha anat bé
     let text = process::arguments();                  // a l'altre programa
 
+I, per fer servir la xarxa:
+
+    use programs::net::{self, Connection};
+
+    let adreca = net::wait(60_000)?;                  // fins que hi hagi xarxa, en ms
+    let mut connexio = Connection::open("example.com", 80)?; // o una adreça IP
+    connexio.send(b"GET / HTTP/1.0\r\nHost: example.com\r\n\r\n")?;
+    let resposta = connexio.receive_to_end()?;        // fins que l'altre acabi
+    let rebuts = connexio.receive(&mut buffer)?;      // o a trossos: 0 és el final
+
+`receive` espera 30 segons com a màxim, o el que digui `connexio.timeout_ms`. Si la placa
+perd la Wi-Fi, les connexions es perden: donen `Error::Lost`, i se n'han d'obrir de noves
+després de `net::wait`. Els programes poden obrir connexions, però no acceptar-ne. Res no va
+xifrat: no es poden llegir pàgines `https`, i el que s'envia es pot veure pel camí.
+
 Tot això es fa amb crides al kernel, descrites a `programs/src/abi.rs`. Els límits són:
 
-- 255 programes en marxa, i 16 fitxers, carpetes o programes oberts per cadascun.
+- 255 programes en marxa, i 16 fitxers, carpetes, programes o connexions oberts per
+  cadascun. Entre tots, 32 connexions.
 - 64 KB de pila per programa.
 - Tota la memòria lliure menys 32 MB, que queden reservats per al kernel. Cada zona fa
   com a molt 128 MB, i ocupa una potència de dos.
@@ -315,8 +333,9 @@ s'hi torna a connectar si es talla. Per crear el fitxer, copia
 
 El país (`wifi.country`) decideix els canals i la potència amb què pot emetre. La
 contrasenya queda **sense xifrar**: la pot llegir qui tingui la targeta, i també els
-programes que s'hi executin. Si pots, fes servir una xarxa de convidats. Sense
-`settings.txt`, només es busquen xarxes.
+programes que s'hi executin, que a més la podrien enviar a algú. Posa a la targeta només
+programes de confiança i, si pots, fes servir una xarxa de convidats. Sense `settings.txt`,
+només es busquen xarxes.
 
 La xarxa ha d'acceptar WPA2 amb contrasenya (WPA2 o WPA2/3) i xifratge AES. No funciona
 amb les que són només WPA3, les obertes ni les de nom ocult.
@@ -347,7 +366,7 @@ pregunta al gateway; si vols un altre servidor, afegeix-hi `net.dns=1.1.1.1`, pe
 Quan demana l'adreça, a la llista d'aparells del router surt amb el nom `zeroos`. Moltes
 xarxes de convidats no deixen que els aparells es vegin entre ells: la placa hi té adreça,
 però el ping no li arriba. No respon als pings de més de 1472 bytes, que arriben a
-trossos. Els programes encara no poden fer servir la xarxa.
+trossos.
 
 La placa no té rellotge propi. Quan té adreça, demana l'hora a un servidor (NTP) i mostra la
 data i l'hora. S'hi torna a ajustar cada 6 hores. El servidor i la zona horària es poden

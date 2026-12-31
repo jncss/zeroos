@@ -1,9 +1,13 @@
 //! Internet names: asks for the address of a name (RFC 1035).
 
+use crate::net::{self, Reply, Request};
 use alloc::{string::String, vec::Vec};
 use core::net::Ipv4Addr;
 
-pub const PORT: u16 = 53;
+const PORT: u16 = 53;
+
+const MAX_ATTEMPTS: u32 = 4;
+const ANSWER_WAIT_MS: u64 = 3_000;
 
 const HEADER: usize = 12;
 const FLAG_RESPONSE: u8 = 1 << 7;
@@ -13,12 +17,14 @@ const NAME_NOT_FOUND: u8 = 3;
 const KIND_ADDRESS: u16 = 1;
 const CLASS_INTERNET: u16 = 1;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Error {
     /// The name does not exist, or has no IPv4 address.
     NotFound,
     /// The server cannot answer, with this code.
     Refused(u8),
+    /// The server does not answer.
+    Silent,
 }
 
 /// Whether it can be the name of a server.
@@ -37,20 +43,82 @@ pub fn is_name(name: &str) -> bool {
         && !name.rsplit('.').next().is_some_and(is_number)
 }
 
-/// Query in progress.
-pub struct Query {
+/// Asks a server for the address of a name, as many times as needed.
+pub struct Lookup {
+    query: Query,
+    server: Ipv4Addr,
+    port: u16,
+    /// Messages sent, and when the next one is due.
+    attempts: u32,
+    next: u64,
+}
+
+impl Lookup {
+    /// `is_name(&name)` must be true, and `number` random.
+    pub fn new(name: String, server: Ipv4Addr, number: u64) -> Self {
+        Self {
+            query: Query::new(name, (number >> 32) as u16),
+            server,
+            port: net::random_port(number),
+            attempts: 0,
+            next: 0,
+        }
+    }
+
+    pub fn server(&self) -> Ipv4Addr {
+        self.server
+    }
+
+    /// When `poll` must be called again.
+    pub fn deadline(&self) -> u64 {
+        self.next
+    }
+
+    /// Message due at time `now`, or `Error::Silent` if there are no attempts left.
+    pub fn poll(&mut self, now: u64) -> Option<Result<Request, Error>> {
+        if now < self.next {
+            return None;
+        }
+        if self.attempts == MAX_ATTEMPTS {
+            return Some(Err(Error::Silent));
+        }
+        self.attempts += 1;
+        self.next = now + ANSWER_WAIT_MS;
+        Some(Ok(Request {
+            source_port: self.port,
+            destination: (self.server, PORT),
+            content: self.query.message(),
+        }))
+    }
+
+    /// Handles a datagram. Returns `None` if it is not the expected reply.
+    pub fn receive(&self, reply: &Reply) -> Option<Result<Ipv4Addr, Error>> {
+        let is_expected =
+            reply.source == (self.server, PORT) && reply.destination_port == self.port;
+        if !is_expected {
+            return None;
+        }
+        let address = self.query.answer(reply.content)?;
+        Some(address.and_then(|address| match net::is_host(address) {
+            true => Ok(address),
+            false => Err(Error::NotFound),
+        }))
+    }
+}
+
+struct Query {
     name: String,
     id: u16,
 }
 
 impl Query {
     /// `id` must be a random number: this makes it harder to forge the answer.
-    pub fn new(name: String, id: u16) -> Self {
+    fn new(name: String, id: u16) -> Self {
         Self { name, id }
     }
 
     /// Message to send to the server.
-    pub fn message(&self) -> Vec<u8> {
+    fn message(&self) -> Vec<u8> {
         let mut message = Vec::new();
         message.extend(self.id.to_be_bytes());
         message.extend([FLAG_RECURSE, 0]);
@@ -66,7 +134,7 @@ impl Query {
     }
 
     /// Parses an answer. Returns `None` if it is not for this query or is malformed.
-    pub fn answer(&self, message: &[u8]) -> Option<Result<Ipv4Addr, Error>> {
+    fn answer(&self, message: &[u8]) -> Option<Result<Ipv4Addr, Error>> {
         let header = message.first_chunk::<HEADER>()?;
         let question = self.message().split_off(HEADER);
         // The server repeats the question. Names are not case-sensitive.

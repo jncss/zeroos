@@ -7,8 +7,8 @@
 //! Texts are UTF-8 and are passed as two arguments: address and size. Paths start at the
 //! root of the microSD card and are separated by `/`.
 //!
-//! Files, directories and started programs are identified by a number given by the kernel,
-//! which is valid until `CLOSE` is called or the program ends.
+//! Files, directories, started programs and connections are identified by a number given by
+//! the kernel, which is valid until `CLOSE` is called or the program ends.
 
 /// Ends the program. x0: exit code, 0 if everything went well.
 pub const EXIT: usize = 0;
@@ -48,8 +48,27 @@ pub const START: usize = 11;
 /// Waits for a program to end. x0: number. Returns the exit code, of 32 bits, or
 /// `FAULTED` if the kernel stopped it.
 pub const WAIT: usize = 12;
-/// Forgets a number. x0: number. If it belongs to a program, it does not stop it.
+/// Forgets a number. x0: number. If it belongs to a program, it does not stop it. If it
+/// belongs to a connection, it ends once everything has been sent.
 pub const CLOSE: usize = 13;
+
+/// Waits until the board is connected to the network. x0: maximum wait, in milliseconds.
+/// Returns its IPv4 address: 192.168.1.50 is 0xC0A80132.
+pub const ADDRESS: usize = 14;
+/// Looks up the address of an internet name. x0, x1: name; if it is already an address, it
+/// is returned as it is.
+pub const RESOLVE: usize = 15;
+/// Opens a TCP connection, and waits until the other end accepts it. x0: address; x1: port.
+/// Returns the number.
+pub const CONNECT: usize = 16;
+/// Sends data. x0: number of a connection; x1, x2: data. Waits until there is room for a
+/// part at least, and returns how many bytes will be sent, which are never more than
+/// `MAX_READ`. They may still not arrive, if the connection is lost.
+pub const SEND: usize = 17;
+/// Waits for data to arrive. x0: number of a connection; x1, x2: where to copy it, and how
+/// many bytes; x3: maximum wait, in milliseconds. Returns the bytes received, which are
+/// never more than `MAX_READ`. 0 means that the other end will not send anything else.
+pub const RECEIVE: usize = 18;
 
 /// What is written in a single call comes out together, not mixed with anything else.
 pub const MAX_WRITE: usize = 256;
@@ -74,14 +93,21 @@ pub enum Error {
     Card,
     NoMemory,
     NotExecutable,
-    /// There are too many programs running, or too many numbers in use.
+    /// There are too many programs running, or too many numbers or connections in use.
     TooMany,
+    /// The board is not connected to the network, or there is no way to that address.
+    Unreachable,
+    Timeout,
+    /// The other end does not accept the connection, or the name server the question.
+    Refused,
+    /// The connection has been lost.
+    Lost,
 }
 
 // Each side only uses a part of it.
 #[allow(dead_code)]
 impl Error {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 12] = [
         Self::Invalid,
         Self::NotFound,
         Self::NotAFile,
@@ -90,6 +116,10 @@ impl Error {
         Self::NoMemory,
         Self::NotExecutable,
         Self::TooMany,
+        Self::Unreachable,
+        Self::Timeout,
+        Self::Refused,
+        Self::Lost,
     ];
 
     /// The value of x0 for a result.
