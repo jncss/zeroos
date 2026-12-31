@@ -3,7 +3,7 @@
   --bg: #f5f6fa; --card: #ffffff; --raised: #ffffff; --line: #e4e7ef; --soft: #eef0f6;
   --text: #171a26; --muted: #626a80; --accent: #4f46e5; --accent-soft: #eceafe; --on-accent: #ffffff;
   --good: #0f8a5f; --good-soft: #e0f5ec; --warn: #a15c07; --warn-soft: #fdf0d9;
-  --bad: #c62a3b; --bad-soft: #fde8ea; --shadow: 0 1px 2px #1418281a, 0 6px 20px #14182810;
+  --bad: #c62a3b; --bad-soft: #fde8ea; --type: #0b7285; --shadow: 0 1px 2px #1418281a, 0 6px 20px #14182810;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
 }
 :root[data-theme="dark"] {
@@ -11,7 +11,7 @@
   --bg: #0e1017; --card: #171a24; --raised: #1d212d; --line: #282d3c; --soft: #212534;
   --text: #e9ebf3; --muted: #98a0b6; --accent: #8b88ff; --accent-soft: #262650; --on-accent: #0e1017;
   --good: #4cd09c; --good-soft: #12352a; --warn: #f0b357; --warn-soft: #392a12;
-  --bad: #ff7a87; --bad-soft: #41191f; --shadow: 0 1px 2px #0006, 0 8px 28px #0005;
+  --bad: #ff7a87; --bad-soft: #41191f; --type: #5cc8e0; --shadow: 0 1px 2px #0006, 0 8px 28px #0005;
 }
 * { box-sizing: border-box; }
 html { scrollbar-gutter: stable; }
@@ -106,6 +106,17 @@ input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var
 select { height: 41px; }
 input.mono { font-family: var(--mono); }
 textarea { font-family: var(--mono); font-size: 12.5px; line-height: 1.6; resize: vertical; tab-size: 4; }
+.code { position: relative; display: grid; }
+.code pre, .code textarea { font: 12.5px/1.6 var(--mono); font-variant-ligatures: none; letter-spacing: 0; tab-size: 4; white-space: pre; padding: 9px 12px; border: 1px solid var(--line); }
+.code pre { position: absolute; inset: 0; margin: 0; overflow: hidden; border-radius: 10px; background: var(--bg); }
+.code code { display: block; width: max-content; font: inherit; }
+.code textarea { position: relative; background: none; color: transparent; caret-color: var(--text); }
+.code textarea::selection { color: transparent; background: color-mix(in srgb, var(--accent) 32%, transparent); }
+.is-comment { color: var(--muted); }
+.is-string { color: var(--good); }
+.is-number, .is-extra { color: var(--warn); }
+.is-keyword { color: var(--accent); }
+.is-type { color: var(--type); }
 .secret { position: relative; display: block; }
 .secret input { padding-right: 42px; }
 .secret button { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); }

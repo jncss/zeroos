@@ -349,6 +349,9 @@ passa a `programs` quan cal.
 nom: a la mateixa carpeta, proposa `hello-copy.elf`. La placa fa la còpia sola, sense passar per la
 xarxa. Els fitxers que la placa necessita per arrencar també es poden copiar.
 
+Els fitxers de text de fins a 1 MiB s'obren en un editor prement-ne el nom. El codi hi surt en colors:
+Rust, C, JavaScript, Python, shell, HTML, CSS, JSON, TOML i YAML, fins a 100 KiB.
+
 Si un programa s'esborra o es mou fora de `programs`, també es treu de la configuració, perquè la placa no
 provi d'engegar-lo; si canvia de nom, també hi canvia. Les tasques de "Schedule" s'hi queden, marcades
 amb "not on the card".

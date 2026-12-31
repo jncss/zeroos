@@ -352,6 +352,9 @@ pulsa "Move" arriba. Así, un programa de `examples`, o de cualquier otra carpet
 otro nombre: en la misma carpeta, propone `hello-copy.elf`. La placa hace la copia sola, sin pasar por la
 red. Los archivos que la placa necesita para arrancar también se pueden copiar.
 
+Los archivos de texto de hasta 1 MiB se abren en un editor pulsando su nombre. El código sale en colores:
+Rust, C, JavaScript, Python, shell, HTML, CSS, JSON, TOML y YAML, hasta 100 KiB.
+
 Si un programa se borra o se mueve fuera de `programs`, también se quita de la configuración, para que la
 placa no intente arrancarlo; si cambia de nombre, también cambia allí. Las tareas de "Schedule" se quedan,
 marcadas con "not on the card".

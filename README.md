@@ -346,6 +346,9 @@ moved to `programs` when it is needed.
 given another name: in the same folder, `hello-copy.elf` is suggested. The board copies it by itself, so
 it does not go through the network. The files that the board needs to start can be copied too.
 
+Text files of up to 1 MiB open in an editor by pressing their name. Code is shown in colours: Rust, C,
+JavaScript, Python, shell, HTML, CSS, JSON, TOML and YAML, up to 100 KiB.
+
 If a program is removed or moved out of `programs`, it is also taken out of the settings, so that the
 board does not try to start it; if its name changes, it changes there too. The jobs of "Schedule" stay,
 marked as "not on the card".
