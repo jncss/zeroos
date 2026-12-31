@@ -72,7 +72,7 @@ La targeta queda ordenada així:
     tryboot.txt                                      per provar un altre kernel
     settings.txt                                     la teva configuració
     programs/                                        els teus programes
-    examples/                                        programes que no s'engeguen
+    examples/                                        programes que no s'engeguen, i els seus fonts
     data/                                            el que desen els programes
     system/                                          el kernel, els seus fitxers i els registres
 
@@ -121,9 +121,10 @@ ha un de breu per a cada cosa que poden fer els programes:
 | `button`    | Entrades: avisa quan es prem un botó, al GPIO 27                      |
 | `i2c`       | I2C: busca els aparells connectats                                    |
 
-A la targeta, els exemples són a la carpeta `examples`, on no s'engeguen. Per fer-ne servir un, mou-lo
-a `programs`, a "Files" de la [pàgina d'administració](#pàgina-dadministració). `make` també els
-deixa a `build/examples`, i els pot posar amb els programes, a la targeta o a una placa:
+A la targeta, els exemples són a la carpeta `examples`, on no s'engeguen. Al costat de cadascun hi
+ha el codi font, com `web.rs`, que es pot llegir a "Files" de la
+[pàgina d'administració](#pàgina-dadministració). Per fer servir un exemple, mou des d'allà el seu
+fitxer `.elf` a `programs`. `make` també els deixa a `build/examples`, i els pot posar amb els programes, a la targeta o a una placa:
 
     make sdcard EXAMPLES="web led"
     make update EXAMPLES=web
@@ -380,8 +381,8 @@ Compila el kernel i els programes i els envia. Si el kernel ha canviat, la placa
 comprova, l'escriu a la targeta, es reinicia per provar-lo i, si l'ordinador s'hi pot tornar
 a connectar, se'l queda. Després escriu els programes que hagin canviat i, sense reiniciar la
 placa, torna a engegar els que funcionaven i els que s'engeguen amb ella. Al final escriu els
-exemples que hagin canviat a la carpeta `examples`; si n'has mogut algun a `programs`, allà no es
-canvia, si no és que el tries amb `EXAMPLES`. En total tarda menys d'un minut.
+exemples i els fonts que hagin canviat a la carpeta `examples`; si n'has mogut algun a `programs`,
+allà no es canvia, si no és que el tries amb `EXAMPLES`. En total tarda menys d'un minut.
 
 La targeta té dos kernels, `system/kernel-a.img` i `system/kernel-b.img`, d'1 MiB cadascun.
 El nou s'escriu sempre al lloc del que no es fa servir, de manera que la placa pot arrencar

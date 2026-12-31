@@ -156,24 +156,28 @@ fn find_address(board: &str) -> Option<SocketAddr> {
     addresses.find(SocketAddr::is_ipv4)
 }
 
-/// Reads programs, with their names.
-fn read_programs<'a>(paths: &[&'a str]) -> Result<Vec<(&'a str, Vec<u8>)>> {
+/// Reads programs, with their names, which must be valid.
+fn read_programs<'a>(
+    paths: &[&'a str],
+    is_valid: fn(&str) -> bool,
+) -> Result<Vec<(&'a str, Vec<u8>)>> {
     let read = |&path: &&'a str| {
         let name = Path::new(path).file_name().and_then(|name| name.to_str());
-        let name = name.filter(|name| update::is_program(name));
+        let name = name.filter(|name| is_valid(name));
         let name = name.ok_or_else(|| format!("{path}: not a valid name for a program"))?;
         Ok((name, read(path)?))
     };
     paths.iter().map(read).collect()
 }
 
-/// After the programs, `files` can have the word `examples` and the examples.
+/// After the programs, `files` can have the word `examples` and the examples, with their
+/// sources.
 fn update(board: &Board, kernel: &str, files: &[&str]) -> Result<()> {
     // Everything is read before changing anything on the board.
     let kernel = read(kernel)?;
     let mut files = files.splitn(2, |&file| file == "examples");
-    let programs = read_programs(files.next().unwrap_or_default())?;
-    let examples = read_programs(files.next().unwrap_or_default())?;
+    let programs = read_programs(files.next().unwrap_or_default(), update::is_program)?;
+    let examples = read_programs(files.next().unwrap_or_default(), update::is_example)?;
 
     // The kernel goes first: the programs may need it.
     let mut has_changed = board.update_kernel(&kernel)?;

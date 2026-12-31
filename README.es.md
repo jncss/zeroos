@@ -73,7 +73,7 @@ La tarjeta queda ordenada así:
     tryboot.txt                                      para probar otro kernel
     settings.txt                                     tu configuración
     programs/                                        tus programas
-    examples/                                        programas que no se arrancan
+    examples/                                        programas que no se arrancan, y sus fuentes
     data/                                            lo que guardan los programas
     system/                                          el kernel, sus archivos y los registros
 
@@ -122,9 +122,10 @@ uno breve para cada cosa que pueden hacer los programas:
 | `button`    | Entradas: avisa cuando se pulsa un botón, en el GPIO 27               |
 | `i2c`       | I2C: busca los aparatos conectados                                    |
 
-En la tarjeta, los ejemplos están en la carpeta `examples`, donde no se arrancan. Para usar uno,
-muévelo a `programs`, en "Files" de la [página de administración](#página-de-administración). `make`
-también los deja en `build/examples`, y los puede poner con los programas, en la tarjeta o en una
+En la tarjeta, los ejemplos están en la carpeta `examples`, donde no se arrancan. Al lado de cada uno
+está el código fuente, como `web.rs`, que se puede leer en "Files" de la
+[página de administración](#página-de-administración). Para usar un ejemplo, mueve desde ahí su archivo
+`.elf` a `programs`. `make` también los deja en `build/examples`, y los puede poner con los programas, en la tarjeta o en una
 placa:
 
     make sdcard EXAMPLES="web led"
@@ -383,8 +384,8 @@ Compila el kernel y los programas y los envía. Si el kernel ha cambiado, la pla
 comprueba, lo escribe en la tarjeta, se reinicia para probarlo y, si el ordenador puede
 volver a conectarse a ella, se lo queda. Después escribe los programas que hayan cambiado y,
 sin reiniciar la placa, vuelve a arrancar los que funcionaban y los que se arrancan con ella. Al
-final escribe los ejemplos que hayan cambiado en la carpeta `examples`; si has movido alguno a
-`programs`, allí no se cambia, a no ser que lo elijas con `EXAMPLES`. En total tarda menos de un
+final escribe los ejemplos y las fuentes que hayan cambiado en la carpeta `examples`; si has movido alguno
+a `programs`, allí no se cambia, a no ser que lo elijas con `EXAMPLES`. En total tarda menos de un
 minuto.
 
 La tarjeta tiene dos kernels, `system/kernel-a.img` y `system/kernel-b.img`, de 1 MiB cada

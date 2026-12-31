@@ -1,5 +1,5 @@
-//! Web page with a button that counts, on port 8080. To see it, open "http://192.168.1.42:8080" in
-//! a browser, with the address of the board. Anyone on the network can use it.
+//! Web page with a button that counts, on port 8080. To see it, open "http://zeroos.local:8080" in
+//! a browser. Anyone on the network can use it.
 
 #![no_std]
 #![no_main]

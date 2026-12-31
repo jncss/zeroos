@@ -10,6 +10,8 @@ PROGRAMS := $(NAMES:%=build/programs/%.elf)
 # EXAMPLES="web led" are also with the programs.
 EXAMPLE_NAMES := $(basename $(notdir $(wildcard examples/src/bin/*.rs)))
 ALL_EXAMPLES := $(EXAMPLE_NAMES:%=build/examples/%.elf)
+# Next to each one, how it is made.
+SOURCES  := $(EXAMPLE_NAMES:%=examples/src/bin/%.rs)
 CHOSEN   := $(EXAMPLES:%=build/examples/%.elf)
 SDCARD  := build/sdcard
 # Configuration of the firmware: the usual one and the one that tries the other kernel.
@@ -81,7 +83,7 @@ build/chosen.txt: FORCE
 	@mkdir -p $(@D)
 	@echo "$(EXAMPLES)" | cmp -s - $@ || echo "$(EXAMPLES)" > $@
 
-$(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS) $(ALL_EXAMPLES) $(CHOSEN) build/chosen.txt
+$(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS) $(ALL_EXAMPLES) $(SOURCES) $(CHOSEN) build/chosen.txt
 	rm -f $@
 	truncate -s 64M $@
 	echo 'start=2048, type=c' | sfdisk -q $@
@@ -92,14 +94,14 @@ $(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS) $(ALL_EXAMPLES) $(CHOSEN) 
 	mcopy -i $@@@1M $(SLOT) ::/system/kernel-b.img
 	mcopy -i $@@@1M sd/trial.txt ::/system/
 	mcopy -i $@@@1M $(PROGRAMS) $(CHOSEN) ::/programs/
-	mcopy -i $@@@1M $(ALL_EXAMPLES) ::/examples/
+	mcopy -i $@@@1M $(ALL_EXAMPLES) $(SOURCES) ::/examples/
 
 # Leaves in build/sdcard everything that has to be copied to the microSD card.
 sdcard: $(SLOT) $(CONFIGS) $(PROGRAMS) $(ALL_EXAMPLES) $(CHOSEN) $(FW) $(WIFI)
 	@mkdir -p $(SDCARD)/programs $(SDCARD)/examples $(SDCARD)/system/wifi
 	cp $(FW) $(CONFIGS) $(SDCARD)/
 	cp $(PROGRAMS) $(CHOSEN) $(SDCARD)/programs/
-	cp $(ALL_EXAMPLES) $(SDCARD)/examples/
+	cp $(ALL_EXAMPLES) $(SOURCES) $(SDCARD)/examples/
 	cp $(SLOT) $(SDCARD)/system/kernel-a.img
 	cp $(SLOT) $(SDCARD)/system/kernel-b.img
 	cp sd/trial.txt sd/settings-example.txt $(SDCARD)/system/
@@ -116,7 +118,7 @@ build/wifi/%:
 	curl -fL --no-progress-meter -o $@.tmp $(WIFI_URL)/$*
 	mv $@.tmp $@
 
-update_FILES   = $(IMG) $(PROGRAMS) $(CHOSEN) examples $(ALL_EXAMPLES)
+update_FILES   = $(IMG) $(PROGRAMS) $(CHOSEN) examples $(ALL_EXAMPLES) $(SOURCES)
 settings_FILES = $(SDCARD)/settings.txt
 logs_FILES     = build/logs
 # Make has a GET of its own, from another time.

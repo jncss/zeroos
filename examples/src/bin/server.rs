@@ -1,5 +1,5 @@
-//! Waits for connections on port 8081, and sends back whatever arrives. To try it from a computer,
-//! with the address of the board: "nc 192.168.1.42 8081".
+//! Waits for connections on port 8081, and sends back whatever arrives. To try it from a computer:
+//! "nc zeroos.local 8081".
 //!
 //! For web pages there is something easier: see "web".
 

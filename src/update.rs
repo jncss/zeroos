@@ -34,7 +34,8 @@ pub enum Action<'a> {
     Confirm,
     /// Write a program, whose file has this name.
     Program(&'a str),
-    /// The same, but in the directory of the examples, where it is not started.
+    /// The same, but in the directory of the examples, where it is not started. It can also be the
+    /// source of one.
     Example(&'a str),
     Restart,
     /// List the programs.
@@ -150,7 +151,12 @@ pub fn is_program(name: &str) -> bool {
     name.strip_suffix(".elf").is_some_and(is_program_name)
 }
 
-/// The same, without the extension.
+/// The same, for an example or its source.
+pub fn is_example(name: &str) -> bool {
+    is_program(name) || name.strip_suffix(".rs").is_some_and(is_program_name)
+}
+
+/// Whether it can be the name of a program, without the extension.
 pub fn is_program_name(name: &str) -> bool {
     let is_valid = |byte: u8| byte.is_ascii_alphanumeric() || b"-_".contains(&byte);
     (1..=32).contains(&name.len()) && name.bytes().all(is_valid)

@@ -216,7 +216,8 @@ fn parse<'a>(method: &str, path: &'a str) -> Option<Action<'a>> {
         _ => return None,
     };
     let is_valid = match action {
-        Action::Program(name) | Action::Example(name) => update::is_program(name),
+        Action::Program(name) => update::is_program(name),
+        Action::Example(name) => update::is_example(name),
         Action::Start(name) | Action::Stop(name) | Action::RemoveProgram(name) => {
             update::is_program_name(name)
         }
@@ -236,7 +237,7 @@ fn split(path: &str) -> Result<(&str, &str), String> {
         .ok_or_else(|| format!("{path}: not a valid name"))
 }
 
-/// Writes a program. Returns `false` if it was already there.
+/// Writes a program, or the source of an example. Returns `false` if it was already there.
 fn write_program(directory: &str, name: &str, content: &[u8]) -> Result<bool, String> {
     if !trial::is_idle() {
         return Err(text(trial::Error::Busy));

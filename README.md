@@ -70,7 +70,7 @@ The card is laid out like this:
     tryboot.txt                                      to try out another kernel
     settings.txt                                     your settings
     programs/                                        your programs
-    examples/                                        programs that are not started
+    examples/                                        programs that are not started, and their sources
     data/                                            what the programs save
     system/                                          the kernel, its files and the logs
 
@@ -120,9 +120,10 @@ There is only one in `programs`: `hello`, the smallest one, which prints "Hello,
 | `button`    | Inputs: tells when a button is pressed, on GPIO 27                    |
 | `i2c`       | I2C: looks for the devices that are connected                         |
 
-On the card, the examples are in the `examples` directory, where they are not started. To use one,
-move it to `programs`, in "Files" on the [administration page](#administration-page). `make` also
-leaves them in `build/examples`, and can put them with the programs, on the card or on a board:
+On the card, the examples are in the `examples` directory, where they are not started. Next to each one
+there is its source, such as `web.rs`, which can be read in "Files" on the
+[administration page](#administration-page). To use an example, move its `.elf` file to `programs` from
+there. `make` also leaves them in `build/examples`, and can put them with the programs, on the card or on a board:
 
     make sdcard EXAMPLES="web led"
     make update EXAMPLES=web
@@ -376,7 +377,7 @@ It builds the kernel and the programs and sends them. If the kernel has changed,
 checks it, writes it to the card, restarts to try it out and, if the computer can connect to
 it again, keeps it. Then it writes the programs that have changed and, without restarting the
 board, starts again those that were running and those that start with it. Last, it writes the examples
-that have changed in the `examples` directory; one that has been moved to `programs` is not changed
+and the sources that have changed in the `examples` directory; one that has been moved to `programs` is not changed
 there, unless it is chosen with `EXAMPLES`. All of it takes less than a minute.
 
 The card has two kernels, `system/kernel-a.img` and `system/kernel-b.img`, of 1 MiB each. The
