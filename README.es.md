@@ -333,7 +333,7 @@ otro puerto, del 1 al 49151, está `admin.port`. Sin usuario y contraseña no ha
 | Wi-Fi    | La conexión actual y las redes cercanas                                                   |
 | Settings | `settings.txt`, como formulario o como texto                                              |
 | Update   | Instalar un kernel y programas                                                            |
-| Console  | Lo que dice la placa, a medida que sale, como en su pantalla                              |
+| Console  | Lo que dice la placa, a medida que sale; «Screen» muestra una copia exacta de su pantalla, también sin monitor |
 | Logs     | Los mensajes de cada arranque: todos, solo los problemas o los de un solo origen          |
 
 También puede reiniciar la placa y apagarla; para volver a encenderla, desenchúfala y enchúfala.

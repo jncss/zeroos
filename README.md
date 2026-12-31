@@ -327,7 +327,7 @@ port, from 1 to 49151, there is `admin.port`. Without a user and a password ther
 | Wi-Fi    | The current connection, and the networks nearby                             |
 | Settings | `settings.txt`, as a form or as text                                        |
 | Update   | Installing a kernel and programs                                            |
-| Console  | What the board says, as it comes out, like on its screen                    |
+| Console  | What the board says, as it comes out; "Screen" shows an exact copy of its screen, also without a monitor |
 | Logs     | The messages of each start: all, only the problems or those of one origin   |
 
 It can also restart the board and turn it off; to start it again, unplug it and plug it in.

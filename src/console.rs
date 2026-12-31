@@ -339,6 +339,19 @@ pub fn messages(position: usize) -> Vec<u8> {
     [format!("{next} {lost}\n").as_bytes(), &text].concat()
 }
 
+/// What the screen shows, as in `screen::copy`, which starts with the position of the messages. If
+/// it is still `position`, nothing has changed and it is empty.
+pub fn screen(position: usize) -> Vec<u8> {
+    let mut copy = Vec::with_capacity(screen::COPY_SIZE);
+    LOCK.with(|| {
+        let now = written();
+        if now != position {
+            screen::copy(now, &mut copy);
+        }
+    });
+    copy
+}
+
 /// Errors and warnings since the start.
 pub fn problems() -> (u32, u32) {
     (ERRORS.load(Relaxed), WARNINGS.load(Relaxed))

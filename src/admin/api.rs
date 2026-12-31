@@ -11,7 +11,7 @@ use crate::{
     calendar::Date,
     clock, console, cron, fat, heap, link, log, mailbox, net, programs, restart,
     sched::{self, TaskState},
-    settings, smp, socket, timer, trial,
+    screen, settings, smp, socket, timer, trial,
     update::PIECE_SIZE,
 };
 use alloc::{format, string::String, vec::Vec};
@@ -78,6 +78,8 @@ pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
                 .ok_or("it does not exist any more".into());
         }
         "messages" => return Ok(console::messages(number(next())?)),
+        "screen" => return Ok(console::screen(number(next())?)),
+        "font" => return Ok(screen::FONT.to_vec()),
         _ => return Err("the kernel does not know how to do it".into()),
     };
     Ok(answer.into_bytes())

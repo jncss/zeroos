@@ -199,6 +199,8 @@ td .row.end { justify-content: flex-end; gap: 2px; flex-wrap: nowrap; }
 .console.live { height: max(320px, calc(100dvh - 176px)); border-radius: inherit; }
 .console.live:fullscreen { height: 100%; border-radius: 0; font-size: 15px; }
 .terminal { position: relative; }
+.screen { display: block; width: 100%; max-height: max(320px, calc(100dvh - 176px)); object-fit: contain; padding: 14px; background: #000; }
+.screen:fullscreen { max-height: none; height: 100%; padding: 0; }
 .latest { position: absolute; right: 26px; bottom: 18px; }
 .console .text b { margin-right: 1ch; text-transform: uppercase; font-size: 11px; }
 .console mark { background: #f0b35755; color: inherit; border-radius: 3px; }

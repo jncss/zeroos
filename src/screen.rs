@@ -4,8 +4,10 @@ use crate::{
     mailbox::{self, Message},
     mmio,
 };
+use alloc::vec::Vec;
 use core::{
     cell::UnsafeCell,
+    fmt::{self, Write},
     ops::Range,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
@@ -33,6 +35,17 @@ pub enum Color {
 }
 
 impl Color {
+    /// In the order of their numbers.
+    const ALL: [Self; 7] = [
+        Self::Normal,
+        Self::White,
+        Self::Gray,
+        Self::Blue,
+        Self::Green,
+        Self::Yellow,
+        Self::Red,
+    ];
+
     fn pixel(self) -> u32 {
         match self {
             Color::Normal => 0xFFD0_D0D0,
@@ -63,7 +76,7 @@ const BACKGROUND: u32 = 0xFF00_0000;
 
 /// Spleen 8x16 (see font/LICENSE): 256 Latin-1 characters of 16 bytes, one per row, with
 /// the leftmost pixel in the high bit.
-static FONT: &[u8; 256 * GLYPH_HEIGHT] = include_bytes!("../font/spleen-8x16.bin");
+pub static FONT: &[u8; 256 * GLYPH_HEIGHT] = include_bytes!("../font/spleen-8x16.bin");
 
 const EMPTY: (u8, Color) = (0, Color::Normal);
 
@@ -94,8 +107,8 @@ unsafe impl Sync for Global {}
 static SCREEN: Global = Global(UnsafeCell::new(Screen {
     base: 0,
     pitch: 0,
-    columns: 0,
-    rows: 0,
+    columns: MAX_COLUMNS,
+    rows: MAX_ROWS,
     column: 0,
     row: 0,
     margin: 0,
@@ -164,18 +177,48 @@ pub fn init() -> Option<Range<usize>> {
         screen.is_red_first = reply[28] == 1;
         screen.columns = (width / GLYPH_WIDTH).min(MAX_COLUMNS);
         screen.rows = (height / GLYPH_HEIGHT).min(MAX_ROWS);
+        // What there was before has not been drawn.
+        (screen.column, screen.row) = (0, 0);
+        screen.cells.iter_mut().for_each(|row| row.fill(EMPTY));
     });
     Some(memory)
 }
 
-/// Writes text at the cursor position. Does nothing if there is no screen. The console lock
+/// Writes text at the cursor position. Without a screen, only `cells` has it. The console lock
 /// must be held.
 pub fn write(text: &str, color: Color) {
+    with_screen(|screen| text.chars().for_each(|c| screen.put(c, color)));
+}
+
+/// Most bytes that `copy` adds.
+pub const COPY_SIZE: usize = 128 + MAX_COLUMNS * MAX_ROWS * 2;
+
+/// Adds to `copy` what the screen shows: a line with `position`, the columns, the rows and the
+/// colours, and then the character and the number of the colour of each cell. The console lock
+/// must be held.
+pub fn copy(position: usize, copy: &mut Vec<u8>) {
     with_screen(|screen| {
-        if screen.base != 0 {
-            text.chars().for_each(|c| screen.put(c, color));
+        let (columns, rows) = (screen.columns, screen.rows);
+        let _ = write!(Bytes(copy), "{position} {columns} {rows}");
+        for color in Color::ALL {
+            let _ = write!(Bytes(copy), " {:06x}", color.pixel() & 0xFF_FFFF);
+        }
+        copy.push(b'\n');
+        for row in &screen.cells[..screen.rows] {
+            let cells = row[..screen.columns].iter();
+            copy.extend(cells.flat_map(|&(c, color)| [c, color as u8]));
         }
     });
+}
+
+/// To write text in some bytes without asking for more memory.
+struct Bytes<'a>(&'a mut Vec<u8>);
+
+impl fmt::Write for Bytes<'_> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.0.extend(text.bytes());
+        Ok(())
+    }
 }
 
 /// If the line that is being written is too long, it will go on under the cursor. The console lock
@@ -226,6 +269,9 @@ impl Screen {
             return;
         }
         self.cells[row][column] = cell;
+        if self.base == 0 {
+            return;
+        }
         let (c, mut foreground) = (cell.0, cell.1.pixel());
         if self.is_red_first {
             // From ARGB to ABGR.

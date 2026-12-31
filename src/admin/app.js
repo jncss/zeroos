@@ -1595,6 +1595,39 @@ function toggle(text, onchange) {
   return element;
 }
 
+/** An exact copy of what the screen of the board shows, with its own font. */
+function screenCopy() {
+  // Twice as large, so that it stays sharp when the browser fits it to the page.
+  const SCALE = 2, GLYPH = [8, 16];
+  const canvas = h('canvas', { class: 'screen', role: 'img', 'aria-label': 'Screen of the board' });
+  let font = null, position = 0;
+  const draw = (answer) => {
+    const start = answer.indexOf(10) + 1;
+    const [now, columns, rows, ...colors] = decoder.decode(answer.subarray(0, start)).trim().split(' ');
+    position = Number(now);
+    const [width, height] = [columns * GLYPH[0], rows * GLYPH[1]];
+    const image = new ImageData(width, height), pixels = new Uint32Array(image.data.buffer).fill(0xff000000);
+    // From RGB to ABGR.
+    const inks = colors.map((color) => (0xff000000 | parseInt(color.slice(4) + color.slice(2, 4) + color.slice(0, 2), 16)) >>> 0);
+    for (let cell = 0; cell < columns * rows; cell++) {
+      const glyph = answer[start + cell * 2] * GLYPH[1], ink = inks[answer[start + cell * 2 + 1]];
+      const left = Math.floor(cell / columns) * GLYPH[1] * width + cell % columns * GLYPH[0];
+      for (let y = 0; y < GLYPH[1]; y++) for (let x = 0; x < GLYPH[0]; x++) if (font[glyph + y] & 0x80 >> x) pixels[left + y * width + x] = ink;
+    }
+    if (canvas.width !== width * SCALE) [canvas.width, canvas.height] = [width * SCALE, height * SCALE];
+    const small = h('canvas', { width, height });
+    small.getContext('2d').putImageData(image, 0, 0);
+    const context = canvas.getContext('2d');
+    context.imageSmoothingEnabled = false;
+    context.drawImage(small, 0, 0, canvas.width, canvas.height);
+  };
+  return { canvas, async read() {
+    font ??= await board.ask('font');
+    const answer = await board.ask('screen', [position]);
+    if (answer.length) draw(answer);
+  } };
+}
+
 /** The messages as they come out, like the screen of the board. */
 function terminal(view) {
   const MAX_LINES = 3000;
@@ -1648,11 +1681,21 @@ function terminal(view) {
       add(answer.slice(end + 1));
     }
   };
-  view.actions.append(toggle('Details', (isOn) => { output.classList.toggle('brief', !isOn); follow(); }),
-    button('Clear', null, () => { output.replaceChildren(); [unfinished, last, isAtEnd] = ['', null, true]; follow(); }));
-  if (document.fullscreenEnabled) view.actions.append(button('Full screen', 'full', () => attempt(() => output.requestFullscreen())));
-  view.main.append(h('section', { class: 'card terminal' }, output, toEnd));
-  view.every(300, read);
+  const copy = screenCopy();
+  copy.canvas.classList.add('hidden');
+  const details = toggle('Details', (isOn) => { output.classList.toggle('brief', !isOn); follow(); });
+  const clear = button('Clear', null, () => { output.replaceChildren(); [unfinished, last, isAtEnd] = ['', null, true]; follow(); });
+  const screen = toggle('Screen', async (isOn) => {
+    if (isOn && !await attempt(copy.read)) return screen.setAttribute('aria-pressed', 'false');
+    copy.canvas.classList.toggle('hidden', !isOn);
+    for (const element of [output, details, clear]) element.classList.toggle('hidden', isOn);
+    follow();
+    if (isOn) toEnd.classList.add('hidden');
+  });
+  view.actions.append(details, clear, screen);
+  if (document.fullscreenEnabled) view.actions.append(button('Full screen', 'full', () => attempt(() => (isPressed(screen) ? copy.canvas : output).requestFullscreen())));
+  view.main.append(h('section', { class: 'card terminal' }, output, copy.canvas, toEnd));
+  view.every(300, () => isPressed(screen) ? copy.read() : read());
 }
 
 function logs(view) {

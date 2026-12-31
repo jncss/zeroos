@@ -330,7 +330,7 @@ altre port, de l'1 al 49151, hi ha `admin.port`. Sense usuari i contrasenya no h
 | Wi-Fi    | La connexió actual i les xarxes properes                                                 |
 | Settings | `settings.txt`, com a formulari o com a text                                             |
 | Update   | Instal·lar un kernel i programes                                                         |
-| Console  | El que diu la placa, a mesura que surt, com a la seva pantalla                           |
+| Console  | El que diu la placa, a mesura que surt; «Screen» mostra una còpia exacta de la seva pantalla, també sense monitor |
 | Logs     | Els missatges de cada arrencada: tots, només els problemes o els d'un sol origen         |
 
 També pot reiniciar la placa i apagar-la; per tornar-la a engegar, desendolla-la i endolla-la.
