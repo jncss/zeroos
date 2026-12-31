@@ -127,7 +127,7 @@ impl Computer {
             Action::Example(name) => written(write_program(programs::EXAMPLES, name, content)?),
             Action::Programs => done(&programs::list()?),
             Action::Start(name) => {
-                programs::start(name)?;
+                programs::start(name, "")?;
                 done("started\n")
             }
             Action::Stop(name) => {

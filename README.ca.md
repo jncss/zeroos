@@ -16,6 +16,8 @@ El codi, els missatges i la pàgina d'administració són en anglès.
 - **Pàgina d'administració.** L'estat de la placa, els programes, els fitxers, el Wi-Fi, la
   configuració, les actualitzacions i els registres, des de qualsevol navegador, amb usuari i
   contrasenya.
+- **Tasques programades.** Engega i atura programes, o es reinicia, a les hores que triïs, com el cron de
+  Linux però sense haver de saber com s'escriu.
 - **Actualitzacions per xarxa.** El kernel, els programes i la configuració es canvien sense treure la
   targeta. Un kernel nou o una configuració nova primer es proven: si la placa no torna a la xarxa,
   recupera sola els anteriors.
@@ -71,6 +73,7 @@ La targeta queda ordenada així:
     bootcode.bin, start.elf, fixup.dat, config.txt   la placa els vol aquí
     tryboot.txt                                      per provar un altre kernel
     settings.txt                                     la teva configuració
+    crontab.txt                                      el que es fa a certes hores, si hi ha res
     programs/                                        els teus programes
     examples/                                        programes que no s'engeguen, i els seus fonts
     data/                                            el que desen els programes
@@ -304,15 +307,16 @@ usuari i una contrasenya, de 8 a 64 caràcters, a `settings.txt`:
 Després obre `http://zeroos.local:88/`, o el mateix amb l'adreça de la placa. Per a un
 altre port, de l'1 al 49151, hi ha `admin.port`. Sense usuari i contrasenya no hi ha pàgina.
 
-| Apartat  | Per a què serveix                                                               |
-| -------- | ------------------------------------------------------------------------------- |
-| Overview | Estat de la placa: càrrega, memòria, temperatura, targeta, xarxa                |
-| Programs | Engegar-los, aturar-los, afegir-ne, treure'n i triar quins arrenquen sols       |
-| Files    | Pujar, baixar, editar, canviar de nom, moure i esborrar fitxers                 |
-| Wi-Fi    | La connexió actual i les xarxes properes                                        |
-| Settings | `settings.txt`, com a formulari o com a text                                    |
-| Update   | Instal·lar un kernel i programes                                                |
-| Logs     | Els missatges a mesura que surten, i els registres de la targeta                |
+| Apartat  | Per a què serveix                                                                        |
+| -------- | ---------------------------------------------------------------------------------------- |
+| Overview | Estat de la placa: càrrega, memòria, temperatura, targeta, xarxa                         |
+| Programs | Engegar-los, aturar-los, afegir-ne, treure'n i triar quins arrenquen sols                |
+| Schedule | El que la placa fa sola a certes hores: mira [Tasques programades](#tasques-programades) |
+| Files    | Pujar, baixar, editar, canviar de nom, moure i esborrar fitxers                          |
+| Wi-Fi    | La connexió actual i les xarxes properes                                                 |
+| Settings | `settings.txt`, com a formulari o com a text                                             |
+| Update   | Instal·lar un kernel i programes                                                         |
+| Logs     | Els missatges a mesura que surten, i els registres de la targeta                         |
 
 També pot reiniciar la placa i apagar-la; per tornar-la a engegar, desendolla-la i endolla-la.
 
@@ -322,7 +326,7 @@ minuts. Si canvia l'adreça o el port, la pàgina dona l'enllaç nou, on has d'e
 Els programes que arrenquen sols es desen sense reiniciar.
 
 El que la placa necessita per arrencar es pot llegir però no canviar a "Files": la carpeta `system`,
-els fitxers del firmware i `settings.txt`, que es canvia a "Settings".
+els fitxers del firmware, `settings.txt`, que es canvia a "Settings", i `crontab.txt`, a "Schedule".
 
 Per moure una cosa a una altra carpeta, prem "Move" al costat, o marca'n unes quantes en una pantalla
 ampla i prem "Move" a dalt. Així, un programa de `examples`, o de qualsevol altra carpeta, es
@@ -351,6 +355,47 @@ així:
 - Sense HTTPS, el navegador no pot saber si algú de la xarxa ha canviat la pàgina abans d'arribar-hi.
   Fes-la servir només en una xarxa de confiança, i no obris el port a internet.
 - Qui tingui la targeta pot llegir la contrasenya, com la de la Wi-Fi.
+
+## Tasques programades
+
+La placa pot engegar i aturar programes, o reiniciar-se, a certes hores. A "Schedule", a la
+[pàgina d'administració](#pàgina-dadministració), prem "Add job" i tria quan i què: cada tants minuts o
+hores, cada dia, alguns dies de la setmana o un cop al mes. Abans de desar-ho es veuen les properes
+vegades. Cada tasca es pot apagar sense treure-la, o fer-la a l'instant per provar-la, i la taula diu com
+va anar l'última vegada.
+
+Les tasques són a `crontab.txt`, a l'arrel de la targeta, amb el format del cron de Linux. A "Text" es
+pot editar tot el fitxer:
+
+    # minute hour day month weekday  what
+    0 8 * * 1-5       start lights on
+    0 23 * * *        stop lights
+    */15 9-17 * * *   start storage
+    # 0 4 * * 0       reboot
+
+Els camps són minut, hora, dia, mes i dia de la setmana. Cadascun pot ser `*`, un número, un interval com
+`1-5`, una llista com `1,15`, o passos com `*/15` i `8-20/2`. Els mesos i els dies de la setmana també poden
+ser `jan` o `mon`, en anglès, i el diumenge és 0 o 7. Si es trien alhora el dia del mes i el de la setmana,
+n'hi ha prou amb un dels dos. També serveixen `@hourly`, `@daily`, `@weekly`, `@monthly` i `@yearly`. Una
+línia amb `#` al davant és un comentari o, si sense el `#` seria una tasca, una tasca apagada.
+
+El que es pot fer és:
+
+| Ordre                            | Què fa                                              |
+| -------------------------------- | --------------------------------------------------- |
+| `start <programa> [arguments]`   | L'engega, si no està ja en marxa                    |
+| `stop <programa>`                | L'atura, si està en marxa                           |
+| `restart <programa> [arguments]` | L'engega, i abans l'atura si està en marxa          |
+| `reboot`                         | Reinicia la placa, si fa 5 minuts que està engegada |
+
+És el mateix que fer-ho a "Programs": un programa que falla es torna a engegar, sense esperar la vegada
+següent. Els arguments són un text que el programa rep amb `process::arguments()`.
+
+Les hores són les de la [zona horària](#xarxa) de la placa. Quan s'avança el rellotge, una tasca
+d'una hora que aquell dia no existeix es fa just després del canvi; quan s'endarrereix, no es fa dues
+vegades. La placa ha de saber l'hora: fins que la xarxa no la hi diu no fa res, i el que s'havia de fer
+mentre estava apagada no es fa més tard. Cada tasca feta deixa una línia al [registre](#registre). Hi pot
+haver fins a 100 tasques.
 
 ## Des de l'ordinador
 
@@ -716,6 +761,8 @@ Arrenca directament sobre el maquinari, sense cap altre sistema a sota, i no fa 
 | `src/clock.rs`     | Data i hora                                                   |
 | `src/ntp.rs`       | Petició de l'hora a un servidor d'internet                    |
 | `src/zone.rs`      | Zones horàries i horari d'estiu                               |
+| `src/cron.rs`      | El que es fa a certes hores                                   |
+| `src/cron/`        | Quan toca, com a `crontab.txt`                                |
 | `src/timezones.txt` | Regles de les zones horàries                                  |
 
 **Administració**

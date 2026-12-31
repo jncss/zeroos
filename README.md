@@ -15,6 +15,8 @@ a keyboard.
   each thing.
 - **Administration page.** The state of the board, programs, files, Wi-Fi, settings, updates and
   logs, from any browser, with a user and a password.
+- **Schedule.** It starts and stops programs, or restarts itself, at the times that you choose, like the
+  cron of Linux but without having to know how to write it.
 - **Updates over the network.** The kernel, the programs and the settings are changed without taking
   out the card. A new kernel, or new settings, are tried out first: if the board does not come back to
   the network with them, it returns to the previous ones by itself.
@@ -69,6 +71,7 @@ The card is laid out like this:
     bootcode.bin, start.elf, fixup.dat, config.txt   required here by the board
     tryboot.txt                                      to try out another kernel
     settings.txt                                     your settings
+    crontab.txt                                      what is done at certain times, if there is something
     programs/                                        your programs
     examples/                                        programs that are not started, and their sources
     data/                                            what the programs save
@@ -301,15 +304,16 @@ from 8 to 64 characters, to `settings.txt`:
 Then open `http://zeroos.local:88/`, or the same with the address of the board. For another
 port, from 1 to 49151, there is `admin.port`. Without a user and a password there is no page.
 
-| Section  | What it is for                                                                  |
-| -------- | ------------------------------------------------------------------------------- |
-| Overview | State of the board: load, memory, temperature, card, network                    |
-| Programs | Starting, stopping, adding and removing them, and which start by themselves    |
-| Files    | Uploading, downloading, editing, renaming, moving and removing files            |
-| Wi-Fi    | The current connection, and the networks nearby                                 |
-| Settings | `settings.txt`, as a form or as text                                            |
-| Update   | Installing a kernel and programs                                                |
-| Logs     | The messages as they come out, and the logs on the card                         |
+| Section  | What it is for                                                              |
+| -------- | --------------------------------------------------------------------------- |
+| Overview | State of the board: load, memory, temperature, card, network                |
+| Programs | Starting, stopping, adding and removing them, and which start by themselves |
+| Schedule | What the board does by itself at certain times: see [Schedule](#schedule)   |
+| Files    | Uploading, downloading, editing, renaming, moving and removing files        |
+| Wi-Fi    | The current connection, and the networks nearby                             |
+| Settings | `settings.txt`, as a form or as text                                        |
+| Update   | Installing a kernel and programs                                            |
+| Logs     | The messages as they come out, and the logs on the card                     |
 
 It can also restart the board and turn it off; to start it again, unplug it and plug it in.
 
@@ -319,7 +323,7 @@ after 3 minutes. If the address or the port changes, the page gives the link to 
 you have to sign in and press "Keep". Which programs start by themselves is saved without a restart.
 
 What the board needs to start can be read but not changed in "Files": the `system` directory, the
-files of the firmware and `settings.txt`, which is changed in "Settings".
+files of the firmware, `settings.txt`, which is changed in "Settings", and `crontab.txt`, in "Schedule".
 
 To move something to another folder, press "Move" next to it, or mark several things on a wide
 screen and press "Move" above. This way, a program of `examples`, or of any other folder, is
@@ -347,6 +351,47 @@ for 30 seconds, and a session ends after 10 minutes without use. Even so:
 - Without HTTPS, the browser cannot know whether somebody on the network has changed the page before
   it arrives. Use it only on a network that you trust, and do not open the port to the internet.
 - Whoever has the card can read the password, like the one of the Wi-Fi.
+
+## Schedule
+
+The board can start and stop programs, or restart itself, at certain times. In "Schedule", on the
+[administration page](#administration-page), press "Add job" and choose when and what: every few
+minutes or hours, every day, on some days of the week, or once a month. The next times are shown
+before saving it. Each job can be switched off without removing it, or done at once to try it out, and
+the table tells how it went the last time.
+
+The jobs are in `crontab.txt`, in the root of the card, with the format of the cron of Linux. In "Text"
+the whole file can be edited:
+
+    # minute hour day month weekday  what
+    0 8 * * 1-5       start lights on
+    0 23 * * *        stop lights
+    */15 9-17 * * *   start storage
+    # 0 4 * * 0       reboot
+
+Each field can be `*`, a number, a range such as `1-5`, a list such as `1,15`, or steps such as `*/15` and
+`8-20/2`. Months and weekdays can also be `jan` or `mon`, and Sunday is 0 or 7. If both the day of the
+month and the weekday are chosen, either of them is enough. `@hourly`, `@daily`, `@weekly`, `@monthly` and
+`@yearly` can be used too. A line with a `#` in front is a comment or, if it would be a job without it,
+one that is switched off.
+
+What can be done is:
+
+| Command                         | What it does                                        |
+| ------------------------------- | --------------------------------------------------- |
+| `start <program> [arguments]`   | Starts it, unless it is already running             |
+| `stop <program>`                | Stops it, if it is running                          |
+| `restart <program> [arguments]` | Starts it, stopping it first if it is running       |
+| `reboot`                        | Restarts the board, if it has been on for 5 minutes |
+
+It is the same as doing it in "Programs": a program that fails is started again, without waiting for the
+next time. The arguments are a text that the program gets with `process::arguments()`.
+
+The times are those of the [time zone](#network) of the board. When the clocks go forward, a job
+at a time that does not exist that day is done right after the change; when they go back, it is not done
+twice. The board needs to know the time: until the network tells it, nothing is done, and what should have
+been done while the board was off is not done later. Each job that is done leaves a line in the
+[log](#log). There can be up to 100 jobs.
 
 ## From the computer
 
@@ -715,6 +760,8 @@ It starts on the bare hardware, with no other system below, and does not use any
 | `src/clock.rs`     | Date and time                                                |
 | `src/ntp.rs`       | Asking an internet server for the time                       |
 | `src/zone.rs`      | Time zones and daylight saving                               |
+| `src/cron.rs`      | What is done at certain times                                |
+| `src/cron/`        | When it is due, as in `crontab.txt`                          |
 | `src/timezones.txt` | Rules of the time zones                                      |
 
 **Management**

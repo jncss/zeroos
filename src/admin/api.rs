@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     calendar::Date,
-    clock, console, fat, heap, link, log, mailbox, net, println, programs, restart,
+    clock, console, cron, fat, heap, link, log, mailbox, net, println, programs, restart,
     sched::{self, TaskState},
     settings, smp, socket, timer, trial,
     update::PIECE_SIZE,
@@ -33,7 +33,7 @@ pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
         "storage" => storage()?,
 
         "programs" => list_programs()?,
-        "start" => log_order("started", next(), programs::start).map(done)?,
+        "start" => log_order("started", next(), |name| programs::start(name, "")).map(done)?,
         "stop" => log_order("stopped", next(), programs::stop).map(done)?,
 
         "files" => files::list(next())?,
@@ -44,6 +44,11 @@ pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
         "mkdir" => files::create_directory(next()).map(done)?,
         "remove" => files::remove(next()).map(done)?,
         "remove-program" => programs::remove(next()).map(|_| ()).map(done)?,
+
+        "cron" => list_jobs(),
+        "cron-times" => next_times(next())?,
+        "save-cron" => cron::save(content).map(done)?,
+        "run-job" => cron::run_now(content).map(done)?,
 
         "networks" => networks(next() == "scan")?,
 
@@ -232,6 +237,52 @@ fn list_programs() -> Result<String, String> {
         .raw("programs", &list)
         .raw("tasks", &tasks)
         .end())
+}
+
+/// The table of what is done at certain times. The times are those that the clocks around show.
+fn list_jobs() -> String {
+    let (text, jobs) = cron::table();
+    let jobs = jobs.iter().map(|job| {
+        let object = Object::new()
+            .number("number", job.number)
+            .text("line", &job.line)
+            .number("on", job.is_on);
+        let object = match &job.content {
+            Ok((expression, command)) => {
+                let (action, program, arguments) = command.parts();
+                let next = cron::next(expression, 1).first().copied();
+                object
+                    .text("when", cron::expression_of(&job.line))
+                    .text("action", action)
+                    .text("program", program)
+                    .text("arguments", arguments)
+                    .option("next", next.filter(|_| job.is_on).map(clock::to_local))
+            }
+            Err(error) => object.text("error", error),
+        };
+        let last = job.last.as_ref().map(|last| {
+            Object::new()
+                .option("time", last.time.map(clock::to_local))
+                .text("error", last.error.as_deref().unwrap_or_default())
+                .end()
+        });
+        object.raw("last", last.as_deref().unwrap_or("null")).end()
+    });
+    Object::new()
+        .text("text", &text)
+        .option("now", clock::local_time())
+        .raw("jobs", &json::list(jobs))
+        .end()
+}
+
+/// The next times of an expression, to check that it is what was meant.
+fn next_times(expression: &str) -> Result<String, String> {
+    const COUNT: usize = 4;
+    let times = cron::next(&cron::Expression::parse(expression)?, COUNT);
+    let times = times
+        .into_iter()
+        .map(|time| format!("{}", clock::to_local(time)));
+    Ok(json::list(times))
 }
 
 fn networks(is_new: bool) -> Result<String, String> {

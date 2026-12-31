@@ -17,6 +17,8 @@ El código, los mensajes y la página de administración están en inglés.
 - **Página de administración.** El estado de la placa, los programas, los archivos, el Wi-Fi, la
   configuración, las actualizaciones y los registros, desde cualquier navegador, con usuario y
   contraseña.
+- **Tareas programadas.** Pone en marcha y detiene programas, o se reinicia, a las horas que elijas, como
+  el cron de Linux pero sin tener que saber cómo se escribe.
 - **Actualizaciones por red.** El kernel, los programas y la configuración se cambian sin sacar la
   tarjeta. Un kernel nuevo o una configuración nueva primero se prueban: si la placa no vuelve a la
   red, recupera sola los anteriores.
@@ -72,6 +74,7 @@ La tarjeta queda ordenada así:
     bootcode.bin, start.elf, fixup.dat, config.txt   la placa los quiere aquí
     tryboot.txt                                      para probar otro kernel
     settings.txt                                     tu configuración
+    crontab.txt                                      lo que se hace a ciertas horas, si hay algo
     programs/                                        tus programas
     examples/                                        programas que no se arrancan, y sus fuentes
     data/                                            lo que guardan los programas
@@ -307,15 +310,16 @@ usuario y una contraseña, de 8 a 64 caracteres, a `settings.txt`:
 Después abre `http://zeroos.local:88/`, o lo mismo con la dirección de la placa. Para
 otro puerto, del 1 al 49151, está `admin.port`. Sin usuario y contraseña no hay página.
 
-| Apartado | Para qué sirve                                                                  |
-| -------- | ------------------------------------------------------------------------------- |
-| Overview | Estado de la placa: carga, memoria, temperatura, tarjeta, red                   |
-| Programs | Ponerlos en marcha, pararlos, añadir, quitar y elegir cuáles arrancan solos     |
-| Files    | Subir, bajar, editar, cambiar de nombre, mover y borrar archivos                |
-| Wi-Fi    | La conexión actual y las redes cercanas                                         |
-| Settings | `settings.txt`, como formulario o como texto                                    |
-| Update   | Instalar un kernel y programas                                                  |
-| Logs     | Los mensajes a medida que salen, y los registros de la tarjeta                  |
+| Apartado | Para qué sirve                                                                            |
+| -------- | ----------------------------------------------------------------------------------------- |
+| Overview | Estado de la placa: carga, memoria, temperatura, tarjeta, red                             |
+| Programs | Ponerlos en marcha, pararlos, añadir, quitar y elegir cuáles arrancan solos               |
+| Schedule | Lo que la placa hace sola a ciertas horas: mira [Tareas programadas](#tareas-programadas) |
+| Files    | Subir, bajar, editar, cambiar de nombre, mover y borrar archivos                          |
+| Wi-Fi    | La conexión actual y las redes cercanas                                                   |
+| Settings | `settings.txt`, como formulario o como texto                                              |
+| Update   | Instalar un kernel y programas                                                            |
+| Logs     | Los mensajes a medida que salen, y los registros de la tarjeta                            |
 
 También puede reiniciar la placa y apagarla; para volver a encenderla, desenchúfala y enchúfala.
 
@@ -325,7 +329,7 @@ anteriores al cabo de 3 minutos. Si cambia la dirección o el puerto, la página
 donde tienes que entrar y pulsar "Keep". Los programas que arrancan solos se guardan sin reiniciar.
 
 Lo que la placa necesita para arrancar se puede leer pero no cambiar en "Files": la carpeta `system`,
-los archivos del firmware y `settings.txt`, que se cambia en "Settings".
+los archivos del firmware, `settings.txt`, que se cambia en "Settings", y `crontab.txt`, en "Schedule".
 
 Para mover algo a otra carpeta, pulsa "Move" a su lado, o marca varias cosas en una pantalla ancha y
 pulsa "Move" arriba. Así, un programa de `examples`, o de cualquier otra carpeta, se pasa a
@@ -354,6 +358,47 @@ que esperar 30 segundos, y una sesión termina tras 10 minutos sin usarse. Aun a
 - Sin HTTPS, el navegador no puede saber si alguien de la red ha cambiado la página antes de llegar.
   Úsala solo en una red de confianza, y no abras el puerto a internet.
 - Quien tenga la tarjeta puede leer la contraseña, como la de la Wi-Fi.
+
+## Tareas programadas
+
+La placa puede poner en marcha y detener programas, o reiniciarse, a ciertas horas. En "Schedule", en la
+[página de administración](#página-de-administración), pulsa "Add job" y elige cuándo y qué: cada tantos
+minutos u horas, cada día, algunos días de la semana o una vez al mes. Antes de guardarlo se ven las
+próximas veces. Cada tarea se puede apagar sin quitarla, o hacer al instante para probarla, y la tabla
+dice cómo fue la última vez.
+
+Las tareas están en `crontab.txt`, en la raíz de la tarjeta, con el formato del cron de Linux. En "Text" se
+puede editar todo el archivo:
+
+    # minute hour day month weekday  what
+    0 8 * * 1-5       start lights on
+    0 23 * * *        stop lights
+    */15 9-17 * * *   start storage
+    # 0 4 * * 0       reboot
+
+Los campos son minuto, hora, día, mes y día de la semana. Cada uno puede ser `*`, un número, un intervalo
+como `1-5`, una lista como `1,15`, o pasos como `*/15` y `8-20/2`. Los meses y los días de la semana también
+pueden ser `jan` o `mon`, en inglés, y el domingo es 0 o 7. Si se eligen a la vez el día del mes y el de la
+semana, basta con uno de los dos. También sirven `@hourly`, `@daily`, `@weekly`, `@monthly` y `@yearly`. Una
+línea con `#` delante es un comentario o, si sin el `#` sería una tarea, una tarea apagada.
+
+Lo que se puede hacer es:
+
+| Orden                             | Qué hace                                              |
+| --------------------------------- | ----------------------------------------------------- |
+| `start <programa> [argumentos]`   | Lo pone en marcha, si no lo está ya                   |
+| `stop <programa>`                 | Lo detiene, si está en marcha                         |
+| `restart <programa> [argumentos]` | Lo pone en marcha, y antes lo detiene si ya lo estaba |
+| `reboot`                          | Reinicia la placa, si lleva 5 minutos encendida       |
+
+Es lo mismo que hacerlo en "Programs": un programa que falla se vuelve a arrancar, sin esperar a la vez
+siguiente. Los argumentos son un texto que el programa recibe con `process::arguments()`.
+
+Las horas son las de la [zona horaria](#red) de la placa. Cuando se adelanta el reloj, una tarea de
+una hora que ese día no existe se hace justo después del cambio; cuando se atrasa, no se hace dos veces. La
+placa tiene que saber la hora: hasta que la red no se la dice no hace nada, y lo que se tenía que hacer
+mientras estaba apagada no se hace más tarde. Cada tarea hecha deja una línea en el [registro](#registro).
+Puede haber hasta 100 tareas.
 
 ## Desde el ordenador
 
@@ -726,6 +771,8 @@ Arranca directamente sobre el hardware, sin ningún otro sistema debajo, y no us
 | `src/clock.rs`     | Fecha y hora                                                 |
 | `src/ntp.rs`       | Petición de la hora a un servidor de internet                |
 | `src/zone.rs`      | Zonas horarias y horario de verano                           |
+| `src/cron.rs`      | Lo que se hace a ciertas horas                               |
+| `src/cron/`        | Cuándo toca, como en `crontab.txt`                           |
 | `src/timezones.txt` | Reglas de las zonas horarias                                 |
 
 **Administración**

@@ -13,14 +13,16 @@ use crate::{
 use alloc::{format, string::String, vec::Vec};
 
 const SYSTEM: &str = "system";
-/// In the root of the card. `settings.txt` has its own way to be changed, which checks it.
-const NEEDED: [&str; 8] = [
+/// In the root of the card. `settings.txt` and `crontab.txt` have their own way to be changed, which
+/// checks them.
+const NEEDED: [&str; 9] = [
     "bootcode.bin",
     "start.elf",
     "fixup.dat",
     "config.txt",
     "tryboot.txt",
     "settings.txt",
+    "crontab.txt",
     "programs",
     "data",
 ];

@@ -61,7 +61,7 @@ pub fn start_all() -> Result<(), fat::Error> {
         None => on_card()?,
     };
     for name in names {
-        if let Err(error) = launch(&name) {
+        if let Err(error) = launch(&name, "") {
             println!("program {name}: {error}");
         }
     }
@@ -74,11 +74,40 @@ pub fn exists(name: &str) -> Result<bool, String> {
     Ok(names.iter().any(|other| is_same(other, name)))
 }
 
-/// Starts a program that is not running.
-pub fn start(name: &str) -> Result<(), String> {
+/// Starts a program that is not running. `arguments` is a text for it.
+pub fn start(name: &str, arguments: &str) -> Result<(), String> {
     let names = on_card().map_err(|error| format!("{DIRECTORY}: {error}"))?;
     let name = names.iter().find(|other| is_same(other, name));
-    launch(name.ok_or("there is no such program on the card")?)
+    launch(
+        name.ok_or("there is no such program on the card")?,
+        arguments,
+    )
+}
+
+/// Starts a program, stopping it first if it is running.
+pub fn restart(name: &str, arguments: &str) -> Result<(), String> {
+    const MAX_WAIT_MS: u64 = 5_000;
+    const CHECK_MS: u64 = 50;
+    if !exists(name)? {
+        return Err("there is no such program on the card".into());
+    }
+    if stop(name).is_ok() {
+        let end = timer::uptime_ms() + MAX_WAIT_MS;
+        while is_active(name) {
+            if timer::uptime_ms() > end {
+                return Err("it does not stop".into());
+            }
+            sched::sleep_ms(CHECK_MS);
+        }
+    }
+    start(name, arguments)
+}
+
+fn is_active(name: &str) -> bool {
+    STARTED.with(|programs| {
+        let mut programs = programs.iter();
+        programs.any(|program| is_same(&program.name, name) && program.is_active())
+    })
 }
 
 /// Asks a program to stop, with all the ones it has started. It takes a moment.
@@ -101,7 +130,7 @@ pub fn remove(name: &str) -> Result<bool, String> {
     let name = names.iter().find(|other| is_same(other, name));
     let name = name.ok_or("there is no such program on the card")?;
     let is_other = |program: &Program| !is_same(&program.name, name);
-    if STARTED.with(|programs| programs.iter().any(|it| !is_other(it) && it.is_active())) {
+    if is_active(name) {
         return Err("it is running: stop it first".into());
     }
     let path = format!("{DIRECTORY}/{name}.elf");
@@ -197,7 +226,7 @@ fn is_same(name: &str, other: &str) -> bool {
     name.eq_ignore_ascii_case(other)
 }
 
-fn launch(name: &str) -> Result<(), String> {
+fn launch(name: &str, arguments: &str) -> Result<(), String> {
     let group = Arc::new(Group::new());
     STARTED.with(|programs| {
         let mut others = programs.iter();
@@ -216,8 +245,9 @@ fn launch(name: &str) -> Result<(), String> {
         }
         Ok(())
     })?;
-    let task_name = String::from(name);
-    if !sched::spawn("program", move || keep_running(&task_name, &group)) {
+    let (task_name, arguments) = (String::from(name), String::from(arguments));
+    let task = move || keep_running(&task_name, &arguments, &group);
+    if !sched::spawn("program", task) {
         let error = String::from("not enough memory");
         set_status(name, Status::Ended(error.clone()));
         return Err(error);
@@ -237,7 +267,7 @@ fn set_status(name: &str, status: Status) {
 
 /// Runs a program and, each time it fails, starts it again. The more it fails in a row, the
 /// longer it waits.
-fn keep_running(name: &str, group: &Arc<Group>) {
+fn keep_running(name: &str, arguments: &str, group: &Arc<Group>) {
     const MIN_WAIT_MS: u64 = 1_000;
     const MAX_WAIT_MS: u64 = 300_000;
     /// A failure after running for this long has nothing to do with the previous ones.
@@ -246,7 +276,7 @@ fn keep_running(name: &str, group: &Arc<Group>) {
     let mut wait = MIN_WAIT_MS;
     let end = loop {
         let start = timer::uptime_ms();
-        let result = Process::load(&path, String::new(), group, None).map(Process::run);
+        let result = Process::load(&path, arguments.into(), group, None).map(Process::run);
         let (end, must_repeat) = match result {
             _ if group.is_stopping() => break format!("{}", Exit::Stopped),
             Ok(exit) => (format!("{exit}"), exit.is_failure()),

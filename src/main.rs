@@ -11,6 +11,7 @@ mod calendar;
 mod chip;
 mod clock;
 mod console;
+mod cron;
 mod crypto;
 mod data;
 mod dhcp;
@@ -134,6 +135,7 @@ extern "C" fn kernel_main() -> ! {
             trial::take_settings();
             assert!(sched::spawn("log", move || log::run(sd_clock)));
             admin::start();
+            assert!(sched::spawn("cron", cron::run));
         }
         // In a separate task: programs must not wait for it.
         assert!(sched::spawn("wifi", move || start_wifi(wifi_clock)));
