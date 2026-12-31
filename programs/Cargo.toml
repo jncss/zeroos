@@ -34,3 +34,8 @@ bench = false
 name = "fetch"
 test = false
 bench = false
+
+[[bin]]
+name = "serve"
+test = false
+bench = false

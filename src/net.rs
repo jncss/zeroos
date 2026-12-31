@@ -250,14 +250,30 @@ impl Host {
         deadlines.min().unwrap_or(u64::MAX)
     }
 
-    /// TCP connections opened by others.
+    /// TCP connections opened by others to the port of the kernel.
     pub fn accepted(&mut self) -> &mut [tcp::Connection] {
         self.connections.accepted()
     }
 
-    /// TCP connection opened from here. Returns `None` if it has been lost with the address.
-    pub fn requested(&mut self, id: u64) -> Option<&mut tcp::Connection> {
-        self.connections.requested(id)
+    /// TCP connection of a program. Returns `None` if it has been lost with the address.
+    pub fn owned(&mut self, id: u64) -> Option<&mut tcp::Connection> {
+        self.connections.owned(id)
+    }
+
+    /// Accepts TCP connections to a port, which must be free, until `unlisten` is called, even
+    /// if the address changes. The listener will be called `id`: it must not be in use.
+    pub fn listen(&mut self, id: u64, port: u16) {
+        self.connections.listen(id, port);
+    }
+
+    pub fn unlisten(&mut self, id: u64) {
+        self.connections.unlisten(id);
+    }
+
+    /// Takes a connection opened to the port of a listener, which will be called `id`: it must
+    /// not be in use. Returns `false` if there is none.
+    pub fn take(&mut self, listener: u64, id: u64) -> bool {
+        self.connections.take(listener, id)
     }
 
     /// Opens a TCP connection, which will be called `id`: it must not be in use.
@@ -273,7 +289,7 @@ impl Host {
         is_opening.then_some(()).ok_or(Refusal::TooMany)
     }
 
-    /// Ends a connection opened from here, once everything has been sent.
+    /// Ends a connection of a program, once everything has been sent.
     pub fn release(&mut self, id: u64) {
         self.connections.release(id);
     }

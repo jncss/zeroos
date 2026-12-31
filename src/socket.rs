@@ -9,8 +9,8 @@ use crate::{
     lock::Mutex,
     net::{Host, Refusal},
     sched,
-    tcp::Connection,
-    timer,
+    tcp::{self, Connection},
+    timer, web,
 };
 use alloc::{string::String, vec::Vec};
 use core::{
@@ -21,25 +21,40 @@ use core::{
 /// How long the other end can take to accept a connection.
 const OPEN_WAIT_MS: u64 = 15_000;
 
-/// It is only there while the board is connected to the Wi-Fi network.
-static HOST: Mutex<Option<Host>> = Mutex::new(None);
+static NETWORK: Mutex<Network> = Mutex::new(Network {
+    host: None,
+    ports: Vec::new(),
+});
+
+struct Network {
+    /// It is only there while the board is connected to the Wi-Fi network.
+    host: Option<Host>,
+    /// Identifier of each `Listener`, and its port. They are still there without a network, so
+    /// that programs do not have to do anything when it comes back.
+    ports: Vec<(u64, u16)>,
+}
 
 /// Makes the network available to the programs.
-pub fn start(host: Host) {
-    HOST.with(|shared| *shared = Some(host));
+pub fn start(mut host: Host) {
+    NETWORK.with(|network| {
+        for &(id, port) in &network.ports {
+            host.listen(id, port);
+        }
+        network.host = Some(host);
+    });
 }
 
 /// The network is lost, with all the connections.
 pub fn stop() {
-    HOST.with(|shared| *shared = None);
+    NETWORK.with(|network| network.host = None);
 }
 
 /// Runs `f`, which must be short, unless there is no network.
 pub fn with_host<R>(f: impl FnOnce(&mut Host) -> R) -> Option<R> {
-    HOST.with(|shared| shared.as_mut().map(f))
+    NETWORK.with(|network| network.host.as_mut().map(f))
 }
 
-/// Number that has never been used for a search or a connection.
+/// Number that has never been used for a search, a connection or a listener.
 fn new_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     NEXT.fetch_add(1, Relaxed)
@@ -95,6 +110,51 @@ pub fn resolve(name: String) -> Result<Ipv4Addr, Error> {
     })
 }
 
+/// Port where a program accepts TCP connections, until it is dropped.
+pub struct Listener {
+    id: u64,
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        NETWORK.with(|network| {
+            network.ports.retain(|&(id, _)| id != self.id);
+            if let Some(host) = &mut network.host {
+                host.unlisten(self.id);
+            }
+        });
+    }
+}
+
+impl Listener {
+    /// The network is not needed yet.
+    pub fn open(port: u16) -> Result<Self, Error> {
+        if !(1..tcp::FIRST_FREE_PORT).contains(&port) {
+            return Err(Error::Invalid);
+        }
+        NETWORK.with(|network| {
+            if port == web::PORT || network.ports.iter().any(|&(_, used)| used == port) {
+                return Err(Error::InUse);
+            }
+            let id = new_id();
+            network.ports.push((id, port));
+            if let Some(host) = &mut network.host {
+                host.listen(id, port);
+            }
+            Ok(Self { id })
+        })
+    }
+
+    /// Waits until somebody connects, for `limit_ms` at most.
+    pub fn accept(&self, limit_ms: u64) -> Result<Socket, Error> {
+        let id = new_id();
+        wait(limit_ms, || {
+            let is_taken = with_host(|host| host.take(self.id, id)).unwrap_or(false);
+            is_taken.then_some(Ok(Socket { id }))
+        })
+    }
+}
+
 /// TCP connection of a program. When it is dropped, it ends once everything has been sent.
 pub struct Socket {
     id: u64,
@@ -121,6 +181,12 @@ impl Socket {
             })
         })?;
         Ok(socket)
+    }
+
+    /// Address and port of the other end.
+    pub fn remote(&self) -> Result<(Ipv4Addr, u16), Error> {
+        let remote = with_host(|host| host.owned(self.id).map(|connection| connection.remote()));
+        remote.flatten().ok_or(Error::Lost)
     }
 
     /// Waits until at least a part of `data` can be queued. Returns how much.
@@ -156,7 +222,7 @@ impl Socket {
         &self,
         f: impl FnOnce(&mut Connection) -> Option<Result<R, Error>>,
     ) -> Option<Result<R, Error>> {
-        let result = with_host(|host| host.requested(self.id).map(f)).flatten();
+        let result = with_host(|host| host.owned(self.id).map(f)).flatten();
         result.unwrap_or(Some(Err(Error::Lost)))
     }
 }

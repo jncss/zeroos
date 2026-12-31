@@ -23,10 +23,45 @@ fn to_address(number: usize) -> Ipv4Addr {
     Ipv4Addr::from_bits(number as u32)
 }
 
+/// Port where others can open connections to the board, until it is dropped. If the network is
+/// lost, it goes on when it comes back.
+pub struct Listener {
+    handle: Handle,
+}
+
+impl Listener {
+    /// `port` must be less than 49152. Port 80 is that of the kernel.
+    pub fn open(port: u16) -> Result<Self, Error> {
+        let number = call(abi::LISTEN, [port.into(), 0, 0, 0])?;
+        Ok(Self {
+            handle: Handle(number),
+        })
+    }
+
+    /// Waits until somebody connects.
+    pub fn accept(&self) -> Result<Connection, Error> {
+        loop {
+            if let Some(connection) = self.accept_within(u32::MAX)? {
+                return Ok(connection);
+            }
+        }
+    }
+
+    /// Waits until somebody connects, for `timeout_ms` at most.
+    pub fn accept_within(&self, timeout_ms: u32) -> Result<Option<Connection>, Error> {
+        match call(abi::ACCEPT, [self.handle.0, timeout_ms as usize, 0, 0]) {
+            Ok(number) => Ok(Some(Connection::new(number))),
+            Err(Error::Timeout) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
 /// TCP connection. When it is dropped, it ends once everything has been sent.
 pub struct Connection {
     handle: Handle,
-    /// How long `receive` waits before failing with `Error::Timeout`.
+    /// How long `receive` waits before failing with `Error::Timeout`. With 0 it does not wait,
+    /// which allows a program to attend to several connections at once.
     pub timeout_ms: u32,
 }
 
@@ -34,11 +69,20 @@ impl Connection {
     /// Connects to a server, given its name or its address.
     pub fn open(server: &str, port: u16) -> Result<Self, Error> {
         let address = resolve(server)?.to_bits() as usize;
-        let number = call(abi::CONNECT, [address, port.into(), 0, 0])?;
-        Ok(Self {
+        call(abi::CONNECT, [address, port.into(), 0, 0]).map(Self::new)
+    }
+
+    fn new(number: usize) -> Self {
+        Self {
             handle: Handle(number),
             timeout_ms: DEFAULT_TIMEOUT_MS,
-        })
+        }
+    }
+
+    /// Address and port of the other end.
+    pub fn remote(&self) -> Result<(Ipv4Addr, u16), Error> {
+        let number = call(abi::REMOTE, [self.handle.0, 0, 0, 0])?;
+        Ok((to_address(number), (number >> 32) as u16))
     }
 
     /// Sends all of `data`. It does not wait until it arrives.

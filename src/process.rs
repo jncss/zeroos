@@ -6,7 +6,7 @@
 
 use crate::{
     abi, console, elf, fat, heap, irq, println, sched, settings,
-    socket::{self, Socket},
+    socket::{self, Listener, Socket},
     space::{self, AddressSpace, USER},
     timer,
 };
@@ -190,6 +190,7 @@ enum Handle {
     /// has not ended yet.
     Child(Arc<AtomicUsize>),
     Connection(Socket),
+    Port(Listener),
 }
 
 const RUNNING: usize = usize::MAX;
@@ -298,11 +299,11 @@ impl Running<'_> {
 
             abi::OPEN_FILE => {
                 let path = read_path(space, a, b)?;
-                self.open(|| Ok(Handle::File(fat::open(&path)?)))
+                self.open(|_| Ok(Handle::File(fat::open(&path)?)))
             }
             abi::OPEN_DIRECTORY => {
                 let path = read_path(space, a, b)?;
-                self.open(|| Ok(Handle::Directory(encode_directory(&fat::list(&path)?)?)))
+                self.open(|_| Ok(Handle::Directory(encode_directory(&fat::list(&path)?)?)))
             }
             abi::SIZE => match self.handle(a)? {
                 Handle::File(file) => Ok(file.size),
@@ -330,7 +331,7 @@ impl Running<'_> {
             abi::START => {
                 let path = read_path(space, a, b)?;
                 let arguments = read_text(space, c, d)?;
-                self.open(|| Ok(Handle::Child(start(path, arguments)?)))
+                self.open(|_| Ok(Handle::Child(start(path, arguments)?)))
             }
             abi::WAIT => match self.handle(a)? {
                 Handle::Child(result) => loop {
@@ -358,7 +359,7 @@ impl Running<'_> {
                 let address = u32::try_from(a).map_err(|_| abi::Error::Invalid)?;
                 let port = u16::try_from(b).map_err(|_| abi::Error::Invalid)?;
                 check(port != 0)?;
-                self.open(|| {
+                self.open(|_| {
                     let socket = Socket::open(Ipv4Addr::from_bits(address), port)?;
                     Ok(Handle::Connection(socket))
                 })
@@ -376,6 +377,22 @@ impl Running<'_> {
                     .receive(c.min(abi::MAX_READ), limit_ms)?;
                 check(space.write(b, &data))?;
                 Ok(data.len())
+            }
+
+            abi::LISTEN => {
+                let port = u16::try_from(a).map_err(|_| abi::Error::Invalid)?;
+                self.open(|_| Ok(Handle::Port(Listener::open(port)?)))
+            }
+            abi::ACCEPT => self.open(|handles| match handles.get(a) {
+                Some(Some(Handle::Port(listener))) => {
+                    let limit_ms = b.min(MAX_WAIT_MS) as u64;
+                    Ok(Handle::Connection(listener.accept(limit_ms)?))
+                }
+                _ => Err(abi::Error::Invalid),
+            }),
+            abi::REMOTE => {
+                let (address, port) = self.connection(a)?.remote()?;
+                Ok(usize::from(port) << 32 | address.to_bits() as usize)
             }
             _ => Err(abi::Error::Invalid),
         }
@@ -395,10 +412,10 @@ impl Running<'_> {
         }
     }
 
-    /// Stores what `create` creates and returns its number.
+    /// Stores what `create` creates, with the ones there already are, and returns its number.
     fn open(
         &mut self,
-        create: impl FnOnce() -> Result<Handle, abi::Error>,
+        create: impl FnOnce(&[Option<Handle>]) -> Result<Handle, abi::Error>,
     ) -> Result<usize, abi::Error> {
         let number = self
             .handles
@@ -408,7 +425,7 @@ impl Running<'_> {
         if heap::is_low() {
             return Err(abi::Error::NoMemory);
         }
-        self.handles[number] = Some(create()?);
+        self.handles[number] = Some(create(self.handles)?);
         Ok(number)
     }
 }

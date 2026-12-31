@@ -213,13 +213,27 @@ I, per fer servir la xarxa:
 
 `receive` espera 30 segons com a màxim, o el que digui `connexio.timeout_ms`. Si la placa
 perd la Wi-Fi, les connexions es perden: donen `Error::Lost`, i se n'han d'obrir de noves
-després de `net::wait`. Els programes poden obrir connexions, però no acceptar-ne. Res no va
-xifrat: no es poden llegir pàgines `https`, i el que s'envia es pot veure pel camí.
+després de `net::wait`. Res no va xifrat: no es poden llegir pàgines `https`, i el que s'envia
+es pot veure pel camí.
+
+Els programes també poden ser servidors:
+
+    use programs::net::Listener;
+
+    let listener = Listener::open(8080)?;           // menys de 49152, i no el 80
+    let mut connection = listener.accept()?;        // espera que algú es connecti
+    let (address, port) = connection.remote()?;
+
+El port continua obert quan la Wi-Fi es perd i torna, i queda lliure quan el programa acaba. Fins
+a 8 connexions poden esperar que les acceptin; les següents ho han de tornar a provar. Per
+atendre'n unes quantes alhora, `accept_within(10)` espera 10 ms com a màxim, i `receive` no
+espera si `timeout_ms` és 0: `programs/src/bin/serve.rs` és un servidor web que ho fa, a
+`http://ADREÇA:8080/`. Tingueu en compte que s'hi pot connectar qualsevol de la xarxa.
 
 Tot això es fa amb crides al kernel, descrites a `programs/src/abi.rs`. Els límits són:
 
-- 255 programes en marxa, i 16 fitxers, carpetes, programes o connexions oberts per
-  cadascun. Entre tots, 32 connexions.
+- 255 programes en marxa, i 16 fitxers, carpetes, programes, connexions o ports
+  oberts per cadascun. Entre tots, 32 connexions.
 - 64 KB de pila per programa.
 - Tota la memòria lliure menys 32 MB, que queden reservats per al kernel. Cada zona fa
   com a molt 128 MB, i ocupa una potència de dos.

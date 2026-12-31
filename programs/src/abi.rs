@@ -8,8 +8,8 @@
 //! root of the microSD card and are separated by `/`. The ones that could give away the
 //! password of the Wi-Fi network cannot be used: see `Error::Forbidden`.
 //!
-//! Files, directories, started programs and connections are identified by a number given by
-//! the kernel, which is valid until `CLOSE` is called or the program ends.
+//! Files, directories, started programs, connections and ports are identified by a number given
+//! by the kernel, which is valid until `CLOSE` is called or the program ends.
 
 /// Ends the program. x0: exit code, 0 if everything went well.
 pub const EXIT: usize = 0;
@@ -50,7 +50,8 @@ pub const START: usize = 11;
 /// `FAULTED` if the kernel stopped it.
 pub const WAIT: usize = 12;
 /// Forgets a number. x0: number. If it belongs to a program, it does not stop it. If it
-/// belongs to a connection, it ends once everything has been sent.
+/// belongs to a connection, it ends once everything has been sent. If it belongs to a port, the
+/// connections that have not been accepted end too.
 pub const CLOSE: usize = 13;
 
 /// Waits until the board is connected to the network. x0: maximum wait, in milliseconds.
@@ -70,6 +71,16 @@ pub const SEND: usize = 17;
 /// many bytes; x3: maximum wait, in milliseconds. Returns the bytes received, which are
 /// never more than `MAX_READ`. 0 means that the other end will not send anything else.
 pub const RECEIVE: usize = 18;
+
+/// Lets others open TCP connections to a port of the board. x0: port, less than 49152. Returns
+/// the number. It works without a network too, and it is not lost with it.
+pub const LISTEN: usize = 19;
+/// Waits until somebody opens a connection. x0: number of a port; x1: maximum wait, in
+/// milliseconds. Returns the number of the connection.
+pub const ACCEPT: usize = 20;
+/// Returns who is at the other end of a connection. x0: number. The address is as in `ADDRESS`,
+/// and the port is in the 16 bits above it.
+pub const REMOTE: usize = 21;
 
 /// What is written in a single call comes out together, not mixed with anything else.
 pub const MAX_WRITE: usize = 256;
@@ -105,12 +116,14 @@ pub enum Error {
     Lost,
     /// Programs cannot open `system`, anything whose name starts with a dot, nor the settings.
     Forbidden,
+    /// Another program, or the kernel, already uses the port.
+    InUse,
 }
 
 // Each side only uses a part of it.
 #[allow(dead_code)]
 impl Error {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Invalid,
         Self::NotFound,
         Self::NotAFile,
@@ -124,6 +137,7 @@ impl Error {
         Self::Refused,
         Self::Lost,
         Self::Forbidden,
+        Self::InUse,
     ];
 
     /// The value of x0 for a result.

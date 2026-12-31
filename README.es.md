@@ -213,14 +213,28 @@ Y, para usar la red:
 
 `receive` espera 30 segundos como máximo, o lo que diga `conexion.timeout_ms`. Si la placa
 pierde la Wi-Fi, las conexiones se pierden: dan `Error::Lost`, y hay que abrir otras nuevas
-después de `net::wait`. Los programas pueden abrir conexiones, pero no aceptarlas. Nada va
-cifrado: no se pueden leer páginas `https`, y lo que se envía se puede ver por el camino.
+después de `net::wait`. Nada va cifrado: no se pueden leer páginas `https`, y lo que se envía se
+puede ver por el camino.
+
+Los programas también pueden ser servidores:
+
+    use programs::net::Listener;
+
+    let listener = Listener::open(8080)?;           // menos de 49152, y no el 80
+    let mut connection = listener.accept()?;        // espera a que alguien se conecte
+    let (address, port) = connection.remote()?;
+
+El puerto sigue abierto cuando la Wi-Fi se pierde y vuelve, y queda libre cuando el programa
+acaba. Hasta 8 conexiones pueden esperar a que las acepten; las siguientes tienen que volver a
+probar. Para atender varias a la vez, `accept_within(10)` espera 10 ms como máximo, y `receive`
+no espera si `timeout_ms` es 0: `programs/src/bin/serve.rs` es un servidor web que lo hace, en
+`http://DIRECCIÓN:8080/`. Tened en cuenta que puede conectarse cualquiera de la red.
 
 Todo esto se hace con llamadas al kernel, descritas en `programs/src/abi.rs`. Los límites
 son:
 
-- 255 programas en marcha, y 16 archivos, carpetas, programas o conexiones abiertos por cada
-  uno. Entre todos, 32 conexiones.
+- 255 programas en marcha, y 16 archivos, carpetas, programas, conexiones o puertos
+  abiertos por cada uno. Entre todos, 32 conexiones.
 - 64 KB de pila por programa.
 - Toda la memoria libre menos 32 MB, que quedan reservados para el kernel. Cada zona mide como
   mucho 128 MB, y ocupa una potencia de dos.

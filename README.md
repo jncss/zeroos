@@ -210,13 +210,27 @@ And, to use the network:
 
 `receive` waits for 30 seconds at most, or whatever `connection.timeout_ms` says. If the
 board loses the Wi-Fi, the connections are lost: they give `Error::Lost`, and new ones have to
-be opened after `net::wait`. Programs can open connections, but not accept them. Nothing is
-encrypted, so `https` pages cannot be read, and what is sent can be seen on the way.
+be opened after `net::wait`. Nothing is encrypted, so `https` pages cannot be read, and what is
+sent can be seen on the way.
+
+Programs can also be servers:
+
+    use programs::net::Listener;
+
+    let listener = Listener::open(8080)?;           // less than 49152, and not 80
+    let mut connection = listener.accept()?;        // waits for somebody
+    let (address, port) = connection.remote()?;
+
+The port goes on when the Wi-Fi is lost and comes back, and it is free again when the program
+ends. Up to 8 connections can wait to be accepted; the next ones have to try again. To attend to
+several at once, `accept_within(10)` waits for 10 ms at most, and `receive` does not wait if
+`timeout_ms` is 0: `programs/src/bin/serve.rs` is a web server that does so, at
+`http://ADDRESS:8080/`. Keep in mind that anyone on the network can connect to it.
 
 All this is done with system calls, described in `programs/src/abi.rs`. The limits are:
 
-- 255 running programs, and 16 open files, directories, programs or connections for each of
-  them. All of them together, 32 connections.
+- 255 running programs, and 16 open files, directories, programs, connections or ports for each
+  of them. All of them together, 32 connections.
 - 64 KB of stack per program.
 - All the free memory except 32 MB, which are reserved for the kernel. Each region is at most
   128 MB, and takes up a power of two.
