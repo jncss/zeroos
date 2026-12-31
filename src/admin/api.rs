@@ -4,7 +4,7 @@
 //! answer is JSON, unless it is the content of something.
 
 use super::{
-    Arrival, files,
+    files,
     json::{self, Object},
 };
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
 use alloc::{format, string::String, vec::Vec};
 use core::fmt::Display;
 
-pub fn run(action: &str, request: &[u8], arrival: Arrival) -> Result<Vec<u8>, String> {
+pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
     let end = request.iter().position(|&byte| byte == b'\n');
     let (line, content) = match end {
         Some(end) => (&request[..end], &request[end + 1..]),
@@ -38,8 +38,8 @@ pub fn run(action: &str, request: &[u8], arrival: Arrival) -> Result<Vec<u8>, St
 
         "files" => files::list(next())?,
         "read" => return files::read(next(), number(next())?, PIECE_SIZE),
-        "write" => files::write(next(), content, arrival).map(done)?,
-        "append" => files::append(next(), number(next())?, content, arrival).map(done)?,
+        "write" => files::write(next(), content).map(done)?,
+        "append" => files::append(next(), number(next())?, content).map(done)?,
         "rename" => files::rename(next(), next(), next() == "replace").map(done)?,
         "mkdir" => files::create_directory(next()).map(done)?,
         "remove" => files::remove(next()).map(done)?,
@@ -50,7 +50,7 @@ pub fn run(action: &str, request: &[u8], arrival: Arrival) -> Result<Vec<u8>, St
         "settings" => return trial::settings().map_err(text),
         "save-settings" => save_settings(content)?,
 
-        "install" => install(content)?,
+        "install" => Object::new().number("new", install(content)?).end(),
         "confirm" => trial::confirm(clock::local_time())
             .map_err(text)
             .map(done)?,
@@ -70,7 +70,7 @@ pub fn run(action: &str, request: &[u8], arrival: Arrival) -> Result<Vec<u8>, St
     Ok(answer.into_bytes())
 }
 
-fn text(error: impl Display) -> String {
+pub fn text(error: impl Display) -> String {
     format!("{error}")
 }
 
@@ -263,7 +263,7 @@ fn save_settings(file: &[u8]) -> Result<String, String> {
     let current = trial::settings().map_err(text)?;
     settings::check(file)?;
     // Otherwise nobody would be able to confirm them from here.
-    if settings::admin(file).map_err(text)?.is_none() {
+    if settings::access(file).map_err(text)?.account.is_none() {
         return Err("without \"admin.user\" and \"admin.password\" there would be no page".into());
     }
     let changes = settings::changes(&current, file);
@@ -283,8 +283,9 @@ fn save_settings(file: &[u8]) -> Result<String, String> {
         .end())
 }
 
-/// Installs a kernel and restarts the board to try it out.
-fn install(image: &[u8]) -> Result<String, String> {
+/// Installs a kernel and restarts the board to try it out. Returns `false` if it is already the
+/// usual one.
+pub fn install(image: &[u8]) -> Result<bool, String> {
     // Any other file would not start, and there would be nobody to restart the board.
     let mark = trial::MARK.as_bytes();
     if !image.windows(mark.len()).any(|part| part == mark) {
@@ -294,8 +295,7 @@ fn install(image: &[u8]) -> Result<String, String> {
     copy.try_reserve_exact(image.len())
         .map_err(|_| "not enough memory")?;
     copy.extend_from_slice(image);
-    let is_new = trial::install(copy).map_err(text)?;
-    Ok(Object::new().number("new", is_new).end())
+    trial::install(copy).map_err(text)
 }
 
 fn logs() -> Result<String, String> {

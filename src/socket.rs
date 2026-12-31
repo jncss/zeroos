@@ -1,6 +1,6 @@
-//! Network connections of the programs.
+//! Network connections of the programs and of whoever manages the board.
 //!
-//! The task that serves the network shares its `Host` here. The programs use it from their
+//! The task that serves the network shares its `Host` here. The others use it from their
 //! own tasks, and sleep while they wait for something to happen.
 
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
     net::{Host, Refusal},
     sched,
     tcp::{self, Connection},
-    timer, web,
+    timer,
 };
 use alloc::{string::String, vec::Vec};
 use core::{
@@ -137,7 +137,7 @@ impl Listener {
             return Err(Error::Invalid);
         }
         NETWORK.with(|network| {
-            if port == web::PORT || network.ports.iter().any(|&(_, used)| used == port) {
+            if network.ports.iter().any(|&(_, used)| used == port) {
                 return Err(Error::InUse);
             }
             let id = new_id();
@@ -174,9 +174,7 @@ impl Socket {
     /// Waits until the other end accepts it.
     pub fn open(address: Ipv4Addr, port: u16) -> Result<Self, Error> {
         let socket = Self { id: new_id() };
-        let now = timer::uptime_ms();
-        with_host(|host| host.open(socket.id, (address, port), now))
-            .ok_or(Error::Unreachable)??;
+        with_host(|host| host.open(socket.id, (address, port))).ok_or(Error::Unreachable)??;
         wait(OPEN_WAIT_MS, || {
             socket.check(|connection| match connection {
                 connection if connection.was_refused() => Some(Err(Error::Refused)),
@@ -191,12 +189,6 @@ impl Socket {
     pub fn remote(&self) -> Result<(Ipv4Addr, u16), Error> {
         let remote = with_host(|host| host.owned(self.id).map(|connection| connection.remote()));
         remote.flatten().ok_or(Error::Lost)
-    }
-
-    /// Segments that have arrived when another one was still missing before them.
-    pub fn early_count(&self) -> u32 {
-        let count = with_host(|host| host.owned(self.id).map(|own| own.early_count()));
-        count.flatten().unwrap_or(0)
     }
 
     /// Waits until at least a part of `data` can be queued. Returns how much.

@@ -217,7 +217,7 @@ Els programes també poden ser servidors:
 
     use programs::net::Listener;
 
-    let listener = Listener::open(8080)?;           // menys de 49152, i no el 80
+    let listener = Listener::open(8080)?;           // menys de 49152, i no el de la pàgina
     let mut connection = listener.accept()?;        // espera que algú es connecti
     let (address, port) = connection.remote()?;
 
@@ -300,8 +300,8 @@ usuari i una contrasenya, de 8 a 64 caràcters, a `settings.txt`:
     admin.user=admin
     admin.password=...
 
-Després obre `http://zeroos.local:88/`, o el mateix amb l'adreça de la placa. Per a un altre port, de l'1 al 49151 excepte el 80, hi ha `admin.port`. Sense usuari i
-contrasenya no hi ha pàgina.
+Després obre `http://zeroos.local:88/`, o el mateix amb l'adreça de la placa. Per a un
+altre port, de l'1 al 49151, hi ha `admin.port`. Sense usuari i contrasenya no hi ha pàgina.
 
 | Apartat  | Per a què serveix                                                               |
 | -------- | ------------------------------------------------------------------------------- |
@@ -359,7 +359,9 @@ troba pel nom, afegeix-hi `BOARD` amb el nom o l'adreça:
 
     make logs BOARD=192.168.1.50
 
-Per no escriure-ho cada vegada, `export BOARD=192.168.1.50` la deixa triada en aquell terminal.
+Per no escriure-ho cada vegada, `export BOARD=192.168.1.50` la deixa triada en aquell terminal. Les
+ordres van pel mateix port que la pàgina, encara que no n'hi hagi. Si `admin.port` no és 88, s'ha de
+dir: `BOARD=zeroos.local:8080`.
 
 ### Actualitzar
 
@@ -530,7 +532,7 @@ amb `#` són comentaris. El fitxer es pot canviar a "Settings", a la pàgina d'a
 | `update.key`       | Clau de l'ordinador                                  | Res no va des de l'ordinador  |
 | `admin.user`       | Usuari de la pàgina d'administració                  | No hi ha pàgina               |
 | `admin.password`   | La seva contrasenya, de 8 a 64 caràcters             | No hi ha pàgina               |
-| `admin.port`       | Port de la pàgina, de l'1 al 49151 menys el 80       | 88                            |
+| `admin.port`       | Port de la pàgina i de l'ordinador                   | 88                            |
 
 `admin.user` i `admin.password` van junts: amb només un dels dos, la configuració no és vàlida.
 
@@ -573,10 +575,8 @@ instal·lats amb Flatpak no poden fer servir l'Avahi: si no troben el nom, fes s
 en canvi, no busca aquests noms: els programes que es connecten a un altre aparell de la xarxa en necessiten
 l'adreça.
 
-Al navegador, `http://zeroos.local/` mostra una pàgina petita amb la
-versió, el temps que fa que la placa està engegada, l'hora i la memòria lliure. No permet
-canviar res, però la pot veure tothom qui sigui a la xarxa. Per actualitzar-la, torna-la a
-carregar.
+La placa només respon al port de la [pàgina d'administració](#pàgina-dadministració), el 88, i als que
+obren els programes. Sense usuari i contrasenya ni `update.key`, ni tan sols en aquell.
 
 Si vols que l'adreça sigui sempre la mateixa, reserva-la al router o afegeix-la al
 `settings.txt`:
@@ -721,9 +721,8 @@ Arrenca directament sobre el maquinari, sense cap altre sistema a sota, i no fa 
 
 | Fitxer             | Què fa                                                        |
 | ------------------ | ------------------------------------------------------------- |
-| `src/web.rs`       | Servidor web: estat, programes, fitxers i registre            |
-| `src/admin.rs`     | Pàgina web per administrar la placa                           |
-| `src/admin/`       | La pàgina, el que pot demanar i els seus fitxers              |
+| `src/admin.rs`     | Port per administrar la placa: la pàgina i l'ordinador        |
+| `src/admin/`       | El que poden demanar la pàgina i l'ordinador, i els fitxers   |
 | `src/update.rs`    | Signatura i xifratge de les actualitzacions                   |
 | `src/trial.rs`     | Prova d'un altre kernel o d'una altra configuració            |
 | `tools/board.rs`   | Ordinador: actualitzacions, configuració, programes, registre |

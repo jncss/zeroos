@@ -5,7 +5,8 @@ mod lines;
 use crate::{
     dns, mdns,
     net::{self, Config},
-    ntp, tcp, web,
+    ntp, tcp,
+    update::DEFAULT_PORT,
     zone::Zone,
 };
 use alloc::{format, string::String, vec::Vec};
@@ -13,7 +14,7 @@ use core::{fmt, net::Ipv4Addr};
 use lines::{find, is_comment, lines};
 
 pub const FILE: &str = "settings.txt";
-/// Name it had before.
+/// Name it had before: a card may still have one, with the password.
 pub const OLD_FILE: &str = "wifi.txt";
 /// Where it is easily left by mistake, because the example is there.
 pub const MISPLACED_FILE: &str = "system/settings.txt";
@@ -36,8 +37,8 @@ const NAMES: [&str; 14] = [
     "admin.password",
 ];
 
-/// Settings of the network, the time and the updates.
-// Without `Debug`, so that the password and the key do not end up on the screen by mistake.
+/// Settings of the network and the time.
+// Without `Debug`, so that the password does not end up on the screen by mistake.
 pub struct Settings {
     /// Two-letter code, such as ES. It determines the channels and power allowed.
     pub country: [u8; 2],
@@ -51,14 +52,19 @@ pub struct Settings {
     pub time_server: String,
     /// That of the country, if no other one is chosen.
     pub zone: Zone,
-    /// Shared with the computer that updates the board. Without it, it cannot be updated.
+}
+
+/// Who can manage the board over the network.
+// Without `Debug`, for the same reason.
+pub struct Access {
+    pub port: u16,
+    /// For the administration page. Without it, there is no page.
+    pub account: Option<Account>,
+    /// Shared with the computer that updates the board. Without it, it cannot be updated from there.
     pub update_key: Option<String>,
 }
 
-/// Access to the administration page.
-// Without `Debug`, for the same reason.
-pub struct Admin {
-    pub port: u16,
+pub struct Account {
     pub user: String,
     pub password: String,
 }
@@ -99,7 +105,7 @@ impl fmt::Display for Error {
             Error::TimeServer => "\"time.ntp\" is not valid: it must be like pool.ntp.org",
             Error::Zone => "\"time.zone\" is unknown: it must be like Europe/Madrid",
             Error::UpdateKey => "\"update.key\" must be from 16 to 64 characters",
-            Error::AdminPort => "\"admin.port\" must be a number from 1 to 49151, and not 80",
+            Error::AdminPort => "\"admin.port\" must be a number from 1 to 49151",
             Error::AdminUser => "\"admin.user\" must be from 1 to 32 characters",
             Error::AdminPassword => "\"admin.password\" must be from 8 to 64 characters",
         })
@@ -152,11 +158,7 @@ impl Settings {
             Some(name) => Zone::find(name).ok_or(Error::Zone)?,
             None => Zone::of_country(country),
         };
-        let update_key = optional("update.key");
-        if update_key.is_some_and(|key| !(16..=64).contains(&key.len())) {
-            return Err(Error::UpdateKey);
-        }
-        admin(file)?;
+        access(file)?;
         Ok(Self {
             country,
             ssid: ssid.into(),
@@ -165,7 +167,6 @@ impl Settings {
             address,
             time_server: time_server.into(),
             zone,
-            update_key: update_key.map(String::from),
         })
     }
 }
@@ -177,44 +178,51 @@ pub fn startup(file: &[u8]) -> Option<impl Iterator<Item = &str>> {
     Some(names.map(str::trim).filter(|name| !name.is_empty()))
 }
 
-/// Access to the administration page, or `None` if there is no user or password: then there is no
-/// page. It does not depend on whether the rest is correct.
-pub fn admin(file: &[u8]) -> Result<Option<Admin>, Error> {
-    const DEFAULT_PORT: u16 = 88;
+/// Who can manage the board. It does not depend on whether the rest is correct.
+pub fn access(file: &[u8]) -> Result<Access, Error> {
     let text = str::from_utf8(file).map_err(|_| Error::NotText)?;
     let optional = |key| find(text, key).filter(|value| !value.is_empty());
     let port = match optional("admin.port") {
         Some(port) => port.parse().map_err(|_| Error::AdminPort)?,
         None => DEFAULT_PORT,
     };
-    if !(1..tcp::FIRST_FREE_PORT).contains(&port) || port == web::PORT {
+    if !(1..tcp::FIRST_FREE_PORT).contains(&port) {
         return Err(Error::AdminPort);
     }
-    let (user, password) = match (optional("admin.user"), optional("admin.password")) {
-        (None, None) => return Ok(None),
+    let account = match (optional("admin.user"), optional("admin.password")) {
+        (None, None) => None,
         (None, _) => return Err(Error::AdminUser),
         (_, None) => return Err(Error::AdminPassword),
-        (Some(user), Some(password)) => (user, password),
+        (Some(user), Some(password)) => Some((user, password)),
     };
-    if user.chars().count() > 32 {
-        return Err(Error::AdminUser);
+    if let Some((user, password)) = account {
+        if user.chars().count() > 32 {
+            return Err(Error::AdminUser);
+        }
+        if !(8..=64).contains(&password.chars().count()) {
+            return Err(Error::AdminPassword);
+        }
     }
-    if !(8..=64).contains(&password.chars().count()) {
-        return Err(Error::AdminPassword);
+    let update_key = optional("update.key");
+    if update_key.is_some_and(|key| !(16..=64).contains(&key.len())) {
+        return Err(Error::UpdateKey);
     }
-    Ok(Some(Admin {
+    Ok(Access {
         port,
-        user: user.into(),
-        password: password.into(),
-    }))
+        account: account.map(|(user, password)| Account {
+            user: user.into(),
+            password: password.into(),
+        }),
+        update_key: update_key.map(String::from),
+    })
 }
 
 /// Whether the board can use a file, and every line of it. Otherwise, returns the reason.
-pub fn check(file: &[u8]) -> Result<Settings, String> {
-    let settings = Settings::parse(file).map_err(|error| format!("{error}"))?;
+pub fn check(file: &[u8]) -> Result<(), String> {
+    Settings::parse(file).map_err(|error| format!("{error}"))?;
     let unknown = unknown_lines(file);
     match unknown.is_empty() {
-        true => Ok(settings),
+        true => Ok(()),
         false => Err(format!("these lines are not settings: {unknown:?}")),
     }
 }

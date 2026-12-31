@@ -105,8 +105,6 @@ pub enum Notice {
     AddressLost,
     /// Nobody gives an address. Holds the number of frames received.
     NoAddress(u64),
-    /// First ping since it has had the address.
-    Ping(Ipv4Addr),
     /// First time server found.
     TimeServer(String, Ipv4Addr),
     /// Milliseconds from 1970 until the board was started.
@@ -134,7 +132,6 @@ impl fmt::Display for Notice {
                 f,
                 "nobody gives me an IP address ({frames} frames received); still trying"
             ),
-            Notice::Ping(source) => write!(f, "first ping, from {source}"),
             Notice::TimeServer(name, server) => write!(f, "{name} is {server}"),
             Notice::BootTime(time) => write!(f, "started {time} ms after 1970"),
             Notice::NoTime(failure) => {
@@ -195,21 +192,18 @@ pub struct Host {
     server_mac: [u8; 6],
     received: u64,
     has_warned: bool,
-    has_been_pinged: bool,
     outgoing: VecDeque<Vec<u8>>,
     notices: VecDeque<Notice>,
 }
 
 impl Host {
     /// `name` is the one for the board, for which `mdns::is_name` must be true. Without a fixed
-    /// address, it asks the router for one. `time_server` can be a name or an address. It accepts
-    /// TCP connections to `port`. `random` must give random numbers.
+    /// address, it asks the router for one. `time_server` can be a name or an address. `random` must give random numbers.
     pub fn new(
         mac: [u8; 6],
         name: String,
         fixed: Option<Config>,
         time_server: String,
-        port: u16,
         random: fn() -> u64,
     ) -> Self {
         Self {
@@ -235,11 +229,10 @@ impl Host {
             has_time_server: false,
             has_time_warning: false,
             searches: Vec::new(),
-            connections: tcp::Connections::new(port, random),
+            connections: tcp::Connections::new(random),
             server_mac: EVERYONE,
             received: 0,
             has_warned: false,
-            has_been_pinged: false,
             outgoing: VecDeque::new(),
             notices: VecDeque::new(),
         }
@@ -267,11 +260,6 @@ impl Host {
         deadlines.min().unwrap_or(u64::MAX)
     }
 
-    /// TCP connections opened by others to the port of the kernel.
-    pub fn accepted(&mut self) -> &mut [tcp::Connection] {
-        self.connections.accepted()
-    }
-
     /// TCP connection of a program. Returns `None` if it has been lost with the address.
     pub fn owned(&mut self, id: u64) -> Option<&mut tcp::Connection> {
         self.connections.owned(id)
@@ -294,7 +282,7 @@ impl Host {
     }
 
     /// Opens a TCP connection, which will be called `id`: it must not be in use.
-    pub fn open(&mut self, id: u64, remote: (Ipv4Addr, u16), now: u64) -> Result<(), Refusal> {
+    pub fn open(&mut self, id: u64, remote: (Ipv4Addr, u16)) -> Result<(), Refusal> {
         let config = self.config().ok_or(Refusal::Unreachable)?;
         let (address, _) = remote;
         let is_reachable =
@@ -302,7 +290,7 @@ impl Host {
         if !is_reachable {
             return Err(Refusal::Unreachable);
         }
-        let is_opening = self.connections.open(id, remote, now);
+        let is_opening = self.connections.open(id, remote);
         is_opening.then_some(()).ok_or(Refusal::TooMany)
     }
 
@@ -574,7 +562,6 @@ impl Host {
             return;
         }
         self.has_warned = false;
-        self.has_been_pinged = false;
         self.neighbors.clear();
         self.waiting.clear();
         self.clock = None;
@@ -763,10 +750,6 @@ impl Host {
         let reply = ipv4(PROTOCOL_ICMP, packet.destination, source, &reply);
         // The same way it came.
         self.send(source_mac, KIND_IPV4, &reply);
-        if !self.has_been_pinged {
-            self.has_been_pinged = true;
-            self.notices.push_back(Notice::Ping(source));
-        }
     }
 
     fn send(&mut self, destination: [u8; 6], kind: [u8; 2], content: &[u8]) {

@@ -43,7 +43,7 @@ struct Visitor {
 }
 
 impl Server {
-    /// Port 80 is that of the kernel.
+    /// The one in `admin.port`, which is normally 88, is that of the kernel.
     pub fn open(port: u16) -> Result<Self, Error> {
         Ok(Self {
             listener: Listener::open(port)?,

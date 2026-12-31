@@ -219,7 +219,7 @@ Los programas también pueden ser servidores:
 
     use programs::net::Listener;
 
-    let listener = Listener::open(8080)?;           // menos de 49152, y no el 80
+    let listener = Listener::open(8080)?;           // menos de 49152, y no el de la página
     let mut connection = listener.accept()?;        // espera a que alguien se conecte
     let (address, port) = connection.remote()?;
 
@@ -303,8 +303,8 @@ usuario y una contraseña, de 8 a 64 caracteres, a `settings.txt`:
     admin.user=admin
     admin.password=...
 
-Después abre `http://zeroos.local:88/`, o lo mismo con la dirección de la placa. Para otro puerto, del 1 al 49151 excepto el 80, está `admin.port`. Sin usuario y
-contraseña no hay página.
+Después abre `http://zeroos.local:88/`, o lo mismo con la dirección de la placa. Para
+otro puerto, del 1 al 49151, está `admin.port`. Sin usuario y contraseña no hay página.
 
 | Apartado | Para qué sirve                                                                  |
 | -------- | ------------------------------------------------------------------------------- |
@@ -362,7 +362,9 @@ no la encuentra por el nombre, añade `BOARD` con el nombre o la dirección:
 
     make logs BOARD=192.168.1.50
 
-Para no escribirlo cada vez, `export BOARD=192.168.1.50` la deja elegida en ese terminal.
+Para no escribirlo cada vez, `export BOARD=192.168.1.50` la deja elegida en ese terminal. Las órdenes
+van por el mismo puerto que la página, aunque no la haya. Si `admin.port` no es 88, hay que decirlo:
+`BOARD=zeroos.local:8080`.
 
 ### Actualizar
 
@@ -539,7 +541,7 @@ con `#` son comentarios. El archivo se puede cambiar en "Settings", en la págin
 | `update.key`       | Clave del ordenador                                  | Nada va desde el ordenador    |
 | `admin.user`       | Usuario de la página de administración               | No hay página                 |
 | `admin.password`   | Su contraseña, de 8 a 64 caracteres                  | No hay página                 |
-| `admin.port`       | Puerto de la página, del 1 al 49151 menos el 80      | 88                            |
+| `admin.port`       | Puerto de la página y del ordenador                  | 88                            |
 
 `admin.user` y `admin.password` van juntos: con solo uno de los dos, la configuración no es válida.
 
@@ -582,10 +584,8 @@ activado. Los navegadores instalados con Flatpak no pueden usar Avahi: si no enc
 dirección. La placa, en cambio, no busca estos nombres: los programas que se conectan a otro aparato de
 la red necesitan su dirección.
 
-En el navegador, `http://zeroos.local/` muestra una página pequeña con la
-versión, el tiempo que lleva encendida la placa, la hora y la memoria libre. No permite
-cambiar nada, pero la puede ver cualquiera que esté en la red. Para actualizarla, vuelve a
-cargarla.
+La placa solo responde en el puerto de la [página de administración](#página-de-administración), el 88, y en
+los que abren los programas. Sin usuario y contraseña ni `update.key`, ni siquiera en ese.
 
 Si quieres que la dirección sea siempre la misma, resérvala en el router o añádela al
 `settings.txt`:
@@ -731,9 +731,8 @@ Arranca directamente sobre el hardware, sin ningún otro sistema debajo, y no us
 
 | Archivo            | Qué hace                                                     |
 | ------------------ | ------------------------------------------------------------ |
-| `src/web.rs`       | Servidor web: estado, programas, archivos y registro         |
-| `src/admin.rs`     | Página web para administrar la placa                         |
-| `src/admin/`       | La página, lo que puede pedir y sus archivos                 |
+| `src/admin.rs`     | Puerto para administrar la placa: la página y el ordenador   |
+| `src/admin/`       | Lo que pueden pedir la página y el ordenador, y los archivos |
 | `src/update.rs`    | Firma y cifrado de las actualizaciones                       |
 | `src/trial.rs`     | Prueba de otro kernel o de otra configuración                |
 | `tools/board.rs`   | Ordenador: actualización, configuración, programas, registro |

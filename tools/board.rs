@@ -68,7 +68,7 @@ struct Status {
     /// It changes when the board restarts.
     start: String,
     number: Option<Number>,
-    /// The one for the requests that only read. Older kernels do not have it.
+    /// The one for the requests that only read.
     read_number: Option<Number>,
     state: String,
     error: Option<String>,
@@ -146,9 +146,13 @@ fn run() -> Result<()> {
     }
 }
 
-/// Address of a board, by name or address.
+/// Address of a board, by name or address, and with a port if it is not the usual one.
 fn find_address(board: &str) -> Option<SocketAddr> {
-    let mut addresses = (board, 80).to_socket_addrs().ok()?;
+    let (host, port) = match board.split_once(':') {
+        Some((host, port)) => (host, port.parse().ok()?),
+        None => (board, update::DEFAULT_PORT),
+    };
+    let mut addresses = (host, port).to_socket_addrs().ok()?;
     addresses.find(SocketAddr::is_ipv4)
 }
 
@@ -248,16 +252,25 @@ fn send_settings(board: &Board, path: &str) -> Result<()> {
         changes => println!("{changes}"),
     }
     println!("the board is restarting to try them out...");
-    // It may have another address from now on: the fixed one, or any if the router gives it.
+    // It may have another address from now on: the fixed one, or any if the router gives it. The
+    // port may be another one too.
     let find = |name| lines::find(&file, name).filter(|value| !value.is_empty());
-    let other = match find("net.address") {
+    let host = match find("net.address") {
         Some(address) => address.split('/').next().unwrap_or_default().trim().into(),
         None => {
             let name = find("net.hostname").unwrap_or("zeroos");
             format!("{}.local", name.trim_end_matches(".local"))
         }
     };
-    let (board, now) = board.wait_restart(&before, Some(&other))?;
+    let port = match find("admin.port") {
+        Some(port) => port.into(),
+        None => format!("{}", update::DEFAULT_PORT),
+    };
+    let others = [
+        format!("{}:{port}", board.address.ip()),
+        format!("{host}:{port}"),
+    ];
+    let (board, now) = board.wait_restart(&before, &others)?;
     if now.state != "trial" {
         return Err(
             "the board could not be reached with the new settings, and it has gone back to the \
@@ -265,10 +278,7 @@ fn send_settings(board: &Board, path: &str) -> Result<()> {
                 .into(),
         );
     }
-    println!(
-        "the board answers at {}; confirming them...",
-        board.address.ip()
-    );
+    println!("the board answers at {}; confirming them...", board.address);
     board.request("POST /update/confirm", Action::Confirm, &[])?;
     println!("settings updated");
     Ok(())
@@ -610,7 +620,7 @@ impl Board<'_> {
             return Ok(false);
         }
         println!("kernel: the board is writing it to the microSD card and restarting...");
-        if self.wait_restart(&before, None)?.1.state != "trial" {
+        if self.wait_restart(&before, &[])?.1.state != "trial" {
             return Err(
                 "the new kernel does not work: the board has gone back to the usual one".into(),
             );
@@ -667,7 +677,7 @@ impl Board<'_> {
     fn restart(&self) -> Result<()> {
         println!("the board is restarting...");
         let (_, before) = self.request("POST /update/restart", Action::Restart, &[])?;
-        self.wait_restart(&before, None)?;
+        self.wait_restart(&before, &[])?;
         Ok(())
     }
 
@@ -679,19 +689,18 @@ impl Board<'_> {
         }
     }
 
-    /// Waits until the board answers after having restarted. It may do so at another address or
-    /// name: returns the board with the right address.
-    fn wait_restart(&self, before: &Status, other: Option<&str>) -> Result<(Self, Status)> {
+    /// Waits until the board answers after having restarted. It may do so in one of the `others`:
+    /// returns the board with the right address.
+    fn wait_restart(&self, before: &Status, others: &[String]) -> Result<(Self, Status)> {
         let start = Instant::now();
-        let mut is_other_next = false;
+        let mut places = [None].into_iter().chain(others.iter().map(Some)).cycle();
         while start.elapsed() < MAX_WAIT {
             thread::sleep(Duration::from_secs(1));
             // A name has to be looked up each time, as its address may have just changed.
-            let address = match other {
-                Some(other) if is_other_next => find_address(other),
-                _ => Some(self.address),
+            let address = match places.next().flatten() {
+                Some(other) => find_address(other),
+                None => Some(self.address),
             };
-            is_other_next = !is_other_next;
             let Some(address) = address else { continue };
             let key = self.key;
             let board = Self { address, key };
@@ -710,7 +719,7 @@ impl Board<'_> {
 
     fn status(&self) -> Result<Status> {
         let answer = exchange(self.address, "GET /update", "", &[])
-            .map_err(|error| format!("the board does not answer: {error}"))?;
+            .map_err(|error| format!("the board does not answer at {}: {error}", self.address))?;
         match answer.code {
             200 => {}
             404 => {
@@ -744,7 +753,7 @@ impl Board<'_> {
         const ATTEMPTS: usize = 10;
         // Each request needs a new number.
         let number = |status: &Status| match action.is_read() {
-            true => status.read_number.or(status.number),
+            true => status.read_number,
             false => status.number,
         };
         let mut status = self.status()?;

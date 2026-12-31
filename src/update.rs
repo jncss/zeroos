@@ -4,7 +4,8 @@
 //! The key never travels. The board gives a number, and each request is signed with the key,
 //! that number and the content. A number is only valid for one request, so an old one cannot
 //! be repeated. Requests that only read have a number of their own, so that looking at the
-//! messages does not spoil an update that is on its way. The settings, which have the password of the Wi-Fi network, are also encrypted.
+//! messages does not spoil an update that is on its way. The settings, which have the password of
+//! the Wi-Fi network, are also encrypted.
 //!
 //! The program for the computer (`tools/board.rs`) also uses this file.
 
@@ -19,6 +20,9 @@ pub const PIECE_SIZE: usize = 256 << 10;
 
 /// Size of what goes before something encrypted.
 const START_SIZE: usize = 16;
+
+/// Port where the board listens, unless the settings choose another one.
+pub const DEFAULT_PORT: u16 = 88;
 
 pub type Number = [u8; 16];
 pub type Signature = [u8; 32];
@@ -95,6 +99,18 @@ pub fn sign(key: &str, action: Action, number: &Number, content: &[u8]) -> Signa
     crypto::hmac_sha256(key.as_bytes(), &[action.as_bytes(), number, content])
 }
 
+/// Checks a signature.
+#[allow(dead_code)] // Only the board uses it.
+pub fn is_signed(
+    key: &str,
+    action: Action,
+    number: &Number,
+    content: &[u8],
+    signature: &Signature,
+) -> bool {
+    crypto::is_equal(&sign(key, action, number, content), signature)
+}
+
 /// Encrypts something for the board. It does not tell whether it is changed on the way: it must
 /// be signed too.
 #[allow(dead_code)] // Only the computer uses it.
@@ -138,62 +154,6 @@ pub fn is_program(name: &str) -> bool {
 pub fn is_program_name(name: &str) -> bool {
     let is_valid = |byte: u8| byte.is_ascii_alphanumeric() || b"-_".contains(&byte);
     (1..=32).contains(&name.len()) && name.bytes().all(is_valid)
-}
-
-pub struct Guard {
-    key: String,
-    random: fn() -> Option<Number>,
-    /// Different each time the board starts, so that whoever is updating it can tell.
-    start: Number,
-    /// The one that the next request must use. Without it, no request is accepted.
-    number: Option<Number>,
-    /// The same, for the requests that only read.
-    read_number: Option<Number>,
-}
-
-impl Guard {
-    /// Returns `None` if there are no random numbers: without them it would not be secure.
-    pub fn new(key: &str, random: fn() -> Option<Number>) -> Option<Self> {
-        Some(Self {
-            key: key.into(),
-            random,
-            start: random()?,
-            number: random(),
-            read_number: random(),
-        })
-    }
-
-    /// Lines that tell how to make the next request.
-    pub fn status(&self) -> String {
-        let hex = |number: Option<Number>| number.map(|number| to_hex(&number));
-        format!(
-            "start={}\nnumber={}\nread_number={}\n",
-            to_hex(&self.start),
-            hex(self.number).unwrap_or_default(),
-            hex(self.read_number).unwrap_or_default()
-        )
-    }
-
-    /// Checks a request. If it is correct, the number cannot be used again.
-    pub fn check(&mut self, action: Action, content: &[u8], signature: &Signature) -> bool {
-        let current = match action.is_read() {
-            true => &mut self.read_number,
-            false => &mut self.number,
-        };
-        let Some(number) = current else {
-            return false;
-        };
-        let expected = sign(&self.key, action, number, content);
-        let is_valid = crypto::is_equal(&expected, signature);
-        if is_valid {
-            *current = (self.random)();
-        }
-        is_valid
-    }
-
-    pub fn decrypt(&self, encrypted: &[u8]) -> Vec<u8> {
-        decrypt(&self.key, encrypted)
-    }
 }
 
 pub fn to_hex(bytes: &[u8]) -> String {

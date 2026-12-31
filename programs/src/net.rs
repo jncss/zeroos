@@ -30,7 +30,8 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// `port` must be less than 49152. Port 80 is that of the kernel.
+    /// `port` must be less than 49152. The one in `admin.port`, which is normally 88, is that of the
+    /// kernel.
     pub fn open(port: u16) -> Result<Self, Error> {
         let number = call(abi::LISTEN, [port.into(), 0, 0, 0])?;
         Ok(Self {

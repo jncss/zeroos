@@ -35,5 +35,5 @@ wifi.password=your-password
 # from 8 to 64 characters. Without them, there is no page.
 #admin.user=admin
 #admin.password=
-# Also optional: another port, from 1 to 49151 except 80.
+# Also optional: another port, from 1 to 49151. The updates go through it too.
 #admin.port=88

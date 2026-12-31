@@ -53,12 +53,11 @@ mod timer;
 mod trial;
 mod uart;
 mod update;
-mod web;
 mod wifi;
 mod wpa;
 mod zone;
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, vec::Vec};
 use clock::Moment;
 use core::{
     arch::{asm, global_asm},
@@ -67,8 +66,6 @@ use core::{
 };
 use net::Notice;
 use settings::Settings;
-use update::Guard;
-use web::Site;
 use wifi::Wifi;
 use zone::Zone;
 
@@ -106,7 +103,7 @@ extern "C" fn kernel_main() -> ! {
         (false, true) => "restarted by itself",
         (false, false) => "plugged in",
     };
-    println!("start: {cause} ({:#x})", restart::status());
+    println!("start: {cause}");
     if framebuffer.is_none() {
         println!("screen: not available");
     }
@@ -202,10 +199,6 @@ fn read_settings() -> Option<Settings> {
         Ok(file) => file,
         Err(error) => {
             println!("wifi: {}: {error}; only scanning", settings::FILE);
-            if fat::open(settings::OLD_FILE).is_ok() {
-                let (old, new) = (settings::OLD_FILE, settings::FILE);
-                println!("wifi: {old} is now called {new}: rename it");
-            }
             if fat::open(settings::MISPLACED_FILE).is_ok() {
                 let file = settings::MISPLACED_FILE;
                 println!("wifi: found {file}: move it out of system, next to config.txt");
@@ -249,12 +242,6 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
     let mut wait = MIN_WAIT_MS;
     let mut rejections = 0;
     let mut has_shown_networks = false;
-    let key = settings.update_key.as_deref();
-    let guard = key.and_then(|key| Guard::new(key, random::bytes));
-    if key.is_some() && guard.is_none() {
-        println!("update: not available: there are no random numbers");
-    }
-    let mut server = web::Server::new(guard);
     loop {
         println!("wifi: connecting to {}...", settings.ssid);
         let error = match wifi.connect(settings) {
@@ -265,7 +252,7 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
                 );
                 (wait, rejections) = (MIN_WAIT_MS, 0);
                 link::connected(&network, wifi.mac_address());
-                let result = serve_network(&mut wifi, settings, &mut server);
+                let result = serve_network(&mut wifi, settings);
                 link::disconnected();
                 match result {
                     Ok(()) => return,
@@ -294,20 +281,15 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
 }
 
 /// Makes the network available until the connection is lost or the board is about to restart.
-fn serve_network(
-    wifi: &mut Wifi,
-    settings: &Settings,
-    server: &mut web::Server,
-) -> Result<(), wifi::Error> {
+fn serve_network(wifi: &mut Wifi, settings: &Settings) -> Result<(), wifi::Error> {
     socket::start(net::Host::new(
         wifi.mac_address(),
         settings.hostname.clone(),
         settings.address,
         settings.time_server.clone(),
-        web::PORT,
         random_number,
     ));
-    let result = attend_network(wifi, settings.zone, server);
+    let result = attend_network(wifi, settings.zone);
     socket::stop();
     if result.is_ok() {
         wifi.leave();
@@ -315,38 +297,24 @@ fn serve_network(
     result
 }
 
-/// Takes an IP address, or asks for one, and a name, answers pings, sets the clock, shows a web page,
-/// receives updates and handles the connections of the programs.
-fn attend_network(
-    wifi: &mut Wifi,
-    zone: Zone,
-    server: &mut web::Server,
-) -> Result<(), wifi::Error> {
+/// Takes an IP address, or asks for one, and a name, answers pings, sets the clock and handles the
+/// connections of the programs and of whoever manages the board.
+fn attend_network(wifi: &mut Wifi, zone: Zone) -> Result<(), wifi::Error> {
     /// How often it checks whether the programs want something, or the board is about to
     /// restart.
     const CHECK_MS: u64 = 10;
-    let mut board = Board { zone };
-    let mut has_visitors = false;
     while !restart::is_coming() {
         let now = timer::uptime_ms();
         // Programs cannot use the network meanwhile: nothing here waits for the chip.
         let work = socket::with_host(|host| {
-            let visitor = server.serve(host.accepted(), now, &mut board);
             host.poll(now);
             let frames: Vec<_> = iter::from_fn(|| host.next_outgoing()).collect();
             let notices: Vec<_> = iter::from_fn(|| host.next_notice()).collect();
-            let deadline = host.deadline().min(server.deadline(host.accepted()));
-            (visitor, frames, notices, deadline)
+            (frames, notices, host.deadline())
         });
-        let Some((visitor, frames, notices, deadline)) = work else {
+        let Some((frames, notices, deadline)) = work else {
             return Ok(());
         };
-        if let Some(visitor) = visitor
-            && !has_visitors
-        {
-            has_visitors = true;
-            println!("web: first visit, from {visitor}");
-        }
         for frame in &frames {
             wifi.send_frame(frame)?;
         }
@@ -354,13 +322,13 @@ fn attend_network(
             match notice {
                 Notice::BootTime(boot_time) => show_time(boot_time, zone),
                 Notice::Address(config) | Notice::FixedAddress(config) => {
-                    println!("net: {notice}\nweb: http://{}/", config.address);
+                    println!("net: {notice}");
                     if let Some(port) = admin::port() {
                         println!("admin: http://{}:{port}/", config.address);
                     }
                 }
                 Notice::Name(mdns::Event::Named(ref name)) => {
-                    println!("net: {notice}\nweb: http://{name}/");
+                    println!("net: {notice}");
                     if let Some(port) = admin::port() {
                         println!("admin: http://{name}:{port}/");
                     }
@@ -388,145 +356,6 @@ fn attend_link(wifi: &mut Wifi) {
     if is_signal_wanted && let Some(signal) = wifi.signal() {
         link::set_signal(signal);
     }
-}
-
-/// What the web server shows and does.
-struct Board {
-    zone: Zone,
-}
-
-impl Site for Board {
-    /// State of the board. Anybody on the network can see it.
-    fn page(&self) -> String {
-        let uptime = timer::uptime_ms();
-        let seconds = uptime / 1000;
-        let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
-        let time = match clock::at(uptime) {
-            Some(time) => format!("{}", Moment(time, self.zone)),
-            None => String::from("unknown"),
-        };
-        let state = |subject| match trial::is_on_trial() && trial::subject() == subject {
-            true => "on trial",
-            false => "usual",
-        };
-        web::page(&[
-            ("Version", env!("CARGO_PKG_VERSION").into()),
-            ("Kernel", state("kernel").into()),
-            ("Settings", state("settings").into()),
-            (
-                "Running for",
-                format!("{hours} h {minutes} min {} s", seconds % 60),
-            ),
-            ("Time", time),
-            (
-                "Free memory",
-                format!("{} MiB", mebibytes(heap::free_bytes())),
-            ),
-        ])
-    }
-
-    fn update_status(&self) -> String {
-        trial::status()
-    }
-
-    fn install(&mut self, kernel: Vec<u8>) -> Result<bool, String> {
-        trial::install(kernel).map_err(|error| format!("{error}"))
-    }
-
-    fn confirm(&mut self) -> Result<(), String> {
-        trial::confirm(clock::local_time()).map_err(|error| format!("{error}"))
-    }
-
-    fn try_settings(&mut self, file: &[u8]) -> Result<Option<String>, String> {
-        let current = trial::settings().map_err(|error| format!("{}: {error}", settings::FILE))?;
-        if file == current {
-            return Ok(None);
-        }
-        let new = settings::check(file)?;
-        // Whoever sends it would not be able to confirm it, nor to update the board any more.
-        let key = Settings::parse(&current)
-            .ok()
-            .and_then(|old| old.update_key);
-        if new.update_key != key {
-            return Err("\"update.key\" can only be changed on the card".into());
-        }
-        trial::install_settings(file).map_err(|error| format!("{error}"))?;
-        Ok(Some(settings::changes(&current, file)))
-    }
-
-    fn write_program(&mut self, name: &str, content: &[u8]) -> Result<bool, String> {
-        write_program(programs::DIRECTORY, name, content)
-    }
-
-    fn write_example(&mut self, name: &str, content: &[u8]) -> Result<bool, String> {
-        write_program(programs::EXAMPLES, name, content)
-    }
-
-    fn programs(&self) -> Result<String, String> {
-        programs::list()
-    }
-
-    fn start_program(&mut self, name: &str) -> Result<(), String> {
-        programs::start(name)
-    }
-
-    fn stop_program(&mut self, name: &str) -> Result<(), String> {
-        programs::stop(name)
-    }
-
-    fn remove_program(&mut self, name: &str) -> Result<bool, String> {
-        programs::remove(name)
-    }
-
-    fn restart(&mut self) -> Result<(), String> {
-        trial::restart().map_err(|error| format!("{error}"))
-    }
-
-    fn files(&self) -> Result<String, String> {
-        data::list().map_err(|error| format!("{error}"))
-    }
-
-    fn read_file(&self, program: &str, name: &str, position: usize) -> Result<Vec<u8>, String> {
-        data::read(program, name, position).map_err(|error| format!("{error}"))
-    }
-
-    fn write_file(&mut self, program: &str, name: &str, content: &[u8]) -> Result<(), String> {
-        data::write(program, name, content)
-    }
-
-    fn remove_file(&mut self, program: &str, name: &str) -> Result<(), String> {
-        data::remove(program, name).map_err(|error| format!("{error}"))
-    }
-
-    fn messages(&self, position: usize) -> Vec<u8> {
-        console::messages(position)
-    }
-
-    fn logs(&self) -> Result<Vec<(u32, usize)>, String> {
-        log::save()
-            .and_then(|()| log::list())
-            .map_err(|error| format!("{error}"))
-    }
-
-    fn log(&self, number: u32) -> Result<Option<String>, String> {
-        log::read(number).map_err(|error| format!("{error}"))
-    }
-}
-
-/// Writes a program that has arrived in an update. Returns `false` if it was already there.
-fn write_program(directory: &str, name: &str, content: &[u8]) -> Result<bool, String> {
-    if !trial::is_idle() {
-        return Err(format!("{}", trial::Error::Busy));
-    }
-    let path = format!("{directory}/{name}");
-    let result = fat::create_directory(directory)
-        .and_then(|_| fat::write(&path, content, clock::local_time()));
-    match &result {
-        Ok(true) => println!("update: {path} written, {} KiB", kibibytes(content.len())),
-        Ok(false) => {}
-        Err(error) => println!("update: {path}: {error}"),
-    }
-    result.map_err(|error| format!("{path}: {error}"))
 }
 
 /// Sets the clock and shows the time.

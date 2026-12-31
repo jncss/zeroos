@@ -1,4 +1,6 @@
-//! Web page to manage the board, on a port of its own. It is part of the kernel, not a program.
+//! Port to manage the board. It is part of the kernel, not a program. There is a web page, for
+//! whoever has the user and the password, and what the computer asks for with its key (see
+//! `computer`). What is not in the settings is not there, and without either the port is closed.
 //!
 //! There is no HTTPS, so the page does by itself what matters most. The password never travels:
 //! whoever signs in proves that they know it by answering to a number that the board gives. Each
@@ -8,6 +10,7 @@
 //! `admin/app.js` is the other end: both have to change together.
 
 mod api;
+mod computer;
 mod files;
 mod json;
 
@@ -16,12 +19,13 @@ use crate::{
     crypto,
     lock::Mutex,
     mailbox, println, random, restart, sched,
-    settings::{self, Admin},
+    settings::{self, Access, Account},
     socket::{Listener, Socket},
     timer, trial,
     update::{MAX_SIZE, from_hex, to_hex},
 };
 use alloc::{format, string::String, sync::Arc, vec::Vec};
+use computer::Computer;
 use core::{
     net::Ipv4Addr,
     sync::atomic::{
@@ -56,7 +60,8 @@ const MAX_VISITS: usize = 8;
 const IDLE_MS: u64 = 10_000;
 const MAX_REQUEST_MS: u64 = 120_000;
 const MAX_HEAD: usize = 8 << 10;
-/// Largest content, for whoever has signed in and for the others.
+/// Largest content, for whoever has signed in and for the others. A file from the computer can have
+/// `MAX_SIZE`.
 const MAX_CONTENT: usize = MAX_SIZE + (4 << 10);
 const MAX_LOGIN: usize = 1 << 10;
 
@@ -64,6 +69,12 @@ const MAX_LOGIN: usize = 1 << 10;
 static PORT: AtomicU16 = AtomicU16::new(0);
 static VISITS: AtomicUsize = AtomicUsize::new(0);
 
+struct Server {
+    page: Option<Service>,
+    computer: Option<Computer>,
+}
+
+/// The page, for whoever signs in.
 struct Service {
     user: String,
     /// Obtained from the password.
@@ -119,20 +130,6 @@ struct Request {
     /// Without the content.
     head: String,
     content: Vec<u8>,
-    arrival: Arrival,
-}
-
-/// How a request has arrived, to find out what makes the large ones slow.
-#[derive(Clone, Copy, Default)]
-struct Arrival {
-    /// Since its first bytes arrived.
-    receiving_ms: u64,
-    /// Checking its signature and decrypting it.
-    checking_ms: u64,
-    /// Times that something was taken from the connection.
-    reads: u32,
-    /// See `Socket::early_count`.
-    early: u32,
 }
 
 impl Request {
@@ -177,6 +174,10 @@ impl Reply {
         Self::new(status, "text/plain", content)
     }
 
+    fn not_found() -> Self {
+        Self::text("404 Not Found", "not found")
+    }
+
     /// The page has to ask for the password again.
     fn unauthorized() -> Self {
         Self::text("401 Unauthorized", "the session has ended")
@@ -209,20 +210,22 @@ impl Reply {
     }
 }
 
-/// Starts it if the settings have a user and a password. It takes its port before any program can.
-/// The card must be mounted.
+/// Starts it if the settings have a user and a password, or a key. It takes its port before any
+/// program can. The card must be mounted.
 pub fn start() {
-    let admin = match settings::admin(&trial::settings().unwrap_or_default()) {
-        Ok(Some(admin)) => admin,
-        Ok(None) => return,
+    let access = match settings::access(&trial::settings().unwrap_or_default()) {
+        Ok(access) => access,
         Err(error) => return println!("admin: {}: {error}", settings::FILE),
     };
-    let port = admin.port;
+    let (port, has_page) = (access.port, access.account.is_some());
+    if !has_page && access.update_key.is_none() {
+        return;
+    }
     let listener = match Listener::open(port) {
         Ok(listener) => listener,
         Err(error) => return println!("admin: port {port}: {error}"),
     };
-    if sched::spawn("admin", move || run(&listener, admin)) {
+    if sched::spawn("admin", move || run(&listener, access)) && has_page {
         PORT.store(port, Relaxed);
     }
 }
@@ -233,12 +236,16 @@ pub fn port() -> Option<u16> {
 }
 
 /// Task: attends to the visits, each one in a task of its own.
-fn run(listener: &Listener, admin: Admin) {
+fn run(listener: &Listener, access: Access) {
     const ACCEPT_MS: u64 = 1_000;
-    let Some(service) = Service::new(admin) else {
-        return println!("admin: not available: there are no random numbers");
+    let server = Server {
+        page: access.account.and_then(Service::new),
+        computer: access.update_key.and_then(Computer::new),
     };
-    let service = Arc::new(service);
+    if server.page.is_none() && server.computer.is_none() {
+        return println!("admin: not available: there are no random numbers");
+    }
+    let server = Arc::new(server);
     while !restart::is_coming() {
         // Without room, those who come wait for their turn in the queue of the port.
         if VISITS.load(Acquire) >= MAX_VISITS {
@@ -249,9 +256,9 @@ fn run(listener: &Listener, admin: Admin) {
             continue;
         };
         VISITS.fetch_add(1, AcqRel);
-        let service = service.clone();
+        let server = server.clone();
         let is_started = sched::spawn("admin visit", move || {
-            service.attend(&socket);
+            server.attend(&socket);
             drop(socket);
             VISITS.fetch_sub(1, AcqRel);
         });
@@ -261,23 +268,7 @@ fn run(listener: &Listener, admin: Admin) {
     }
 }
 
-impl Service {
-    fn new(admin: Admin) -> Option<Self> {
-        // The same after each start, so that an open page can sign in again by itself, but
-        // different for each board.
-        let serial = mailbox::serial_number().unwrap_or(0).to_le_bytes();
-        let salt = crypto::sha256(&[b"zeroos admin\n", &serial, admin.user.as_bytes()]);
-        let salt = *salt.first_chunk()?;
-        Some(Self {
-            key: crypto::slow_key(admin.password.as_bytes(), &salt, ROUNDS),
-            user: admin.user,
-            salt,
-            secret: random::bytes()?,
-            sessions: Mutex::new(Vec::new()),
-            suspects: Mutex::new(Vec::new()),
-        })
-    }
-
+impl Server {
     fn attend(&self, socket: &Socket) {
         let Ok((address, _)) = socket.remote() else {
             return;
@@ -309,8 +300,6 @@ impl Service {
             (!data.is_empty()).then_some(data).ok_or(Error::Lost)
         };
         let mut data = Vec::new();
-        let mut started_ms = None;
-        let mut reads = 0;
         let head_end = loop {
             if let Some(end) = data.windows(4).position(|end| end == b"\r\n\r\n") {
                 break end;
@@ -325,8 +314,6 @@ impl Service {
             let Ok(more) = receive() else {
                 return Ok(None);
             };
-            started_ms.get_or_insert_with(timer::uptime_ms);
-            reads += 1;
             data.extend(more);
         };
         let bad_request = || Reply::text("400 Bad Request", "bad request");
@@ -337,9 +324,16 @@ impl Service {
             Some(size) => size.parse().map_err(|_| bad_request())?,
             None => 0,
         };
-        let limit = match self.has_session(&head) {
-            true => MAX_CONTENT,
-            false => MAX_LOGIN,
+        let has_session = self
+            .page
+            .as_ref()
+            .is_some_and(|page| page.has_session(&head));
+        // It is checked later: all the content is needed.
+        let is_signed = self.computer.is_some() && header(&head, "X-Signature").is_some();
+        let limit = match (has_session, is_signed) {
+            (true, _) => MAX_CONTENT,
+            (_, true) => MAX_SIZE,
+            _ => MAX_LOGIN,
         };
         if size > limit {
             return Err(Reply::text("413 Content Too Large", "too large"));
@@ -351,41 +345,54 @@ impl Service {
             let Ok(more) = receive() else {
                 return Ok(None);
             };
-            reads += 1;
             content.extend(more);
         }
         content.truncate(size);
-        let now = timer::uptime_ms();
-        let arrival = Arrival {
-            receiving_ms: now - started_ms.unwrap_or(now),
-            checking_ms: 0,
-            reads,
-            early: socket.early_count(),
-        };
-        Ok(Some(Request {
-            head,
-            content,
-            arrival,
-        }))
+        Ok(Some(Request { head, content }))
     }
 
     fn answer(&self, request: &Request, address: Ipv4Addr) -> Reply {
-        match (request.method(), request.path()) {
-            ("GET", "/") => Reply::new("200 OK", "text/html", INDEX),
-            ("GET", "/app.js") => Reply::new("200 OK", "text/javascript", SCRIPT),
-            ("GET", "/style.css") => Reply::new("200 OK", "text/css", STYLE),
-            ("GET", "/icon.svg") => Reply::new("200 OK", "image/svg+xml", ICON),
+        let page = self.page.as_ref();
+        let reply = page.and_then(|page| page.answer(request, address));
+        let computer = || {
+            self.computer
+                .as_ref()
+                .map(|computer| computer.answer(request))
+        };
+        reply.or_else(computer).unwrap_or_else(Reply::not_found)
+    }
+}
+
+impl Service {
+    fn new(account: Account) -> Option<Self> {
+        // The same after each start, so that an open page can sign in again by itself, but
+        // different for each board.
+        let serial = mailbox::serial_number().unwrap_or(0).to_le_bytes();
+        let salt = crypto::sha256(&[b"zeroos admin\n", &serial, account.user.as_bytes()]);
+        let salt = *salt.first_chunk()?;
+        Some(Self {
+            key: crypto::slow_key(account.password.as_bytes(), &salt, ROUNDS),
+            user: account.user,
+            salt,
+            secret: random::bytes()?,
+            sessions: Mutex::new(Vec::new()),
+            suspects: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// Answers whatever has to do with the page, or returns `None`.
+    fn answer(&self, request: &Request, address: Ipv4Addr) -> Option<Reply> {
+        let ok = |kind, content| Reply::new("200 OK", kind, content);
+        Some(match (request.method(), request.path()) {
+            ("GET", "/") => ok("text/html", INDEX),
+            ("GET", "/app.js") => ok("text/javascript", SCRIPT),
+            ("GET", "/style.css") => ok("text/css", STYLE),
+            ("GET", "/icon.svg") => ok("image/svg+xml", ICON),
             ("GET", "/api/hello") => Reply::new("200 OK", "application/json", self.hello()),
             ("POST", "/api/login") => self.login(request, address),
-            ("POST", path) if path.starts_with("/api/") => {
-                self.act(request, &path["/api/".len()..], address)
-            }
-            ("GET" | "POST", _) => Reply::text("404 Not Found", "not found"),
-            _ => Reply::text(
-                "405 Method Not Allowed\r\nAllow: GET, POST",
-                "method not allowed",
-            ),
-        }
+            ("POST", path) => self.act(request, path.strip_prefix("/api/")?, address),
+            _ => return None,
+        })
     }
 
     /// What is needed to sign in. Anybody on the network can see it.
@@ -526,7 +533,6 @@ impl Service {
 
     /// Checks a request of a session, does what it asks for and encrypts the answer.
     fn act(&self, request: &Request, action: &str, address: Ipv4Addr) -> Reply {
-        let started_ms = timer::uptime_ms();
         let header = |name| request.header(name);
         let number = header("X-Session").and_then(|number| from_hex(number.as_bytes()));
         let count = header("X-Count").and_then(|count| count.parse::<u64>().ok());
@@ -553,11 +559,6 @@ impl Service {
         }
         let mut content = request.content.clone();
         apply_mask(&encryption_key, 0, count, &mut content);
-        let arrival = Arrival {
-            checking_ms: timer::uptime_ms() - started_ms,
-            ..request.arrival
-        };
-
         let result = match action {
             "logout" => {
                 self.sessions
@@ -565,7 +566,7 @@ impl Service {
                 println!("admin: {} signs out from {address}", self.user);
                 Ok(Vec::new())
             }
-            _ => api::run(action, &content, arrival),
+            _ => api::run(action, &content),
         };
         let (code, status, mut content) = match result {
             Ok(content) => (200, "200 OK", content),

@@ -70,7 +70,7 @@ pub fn stop_watchdog() {
 }
 
 /// Cause of the last start, as the chip gives it.
-pub fn status() -> u32 {
+fn status() -> u32 {
     mmio::read(STATUS)
 }
 

@@ -215,7 +215,7 @@ Programs can also be servers:
 
     use programs::net::Listener;
 
-    let listener = Listener::open(8080)?;           // less than 49152, and not 80
+    let listener = Listener::open(8080)?;           // less than 49152, and not the one of the page
     let mut connection = listener.accept()?;        // waits for somebody
     let (address, port) = connection.remote()?;
 
@@ -297,8 +297,8 @@ from 8 to 64 characters, to `settings.txt`:
     admin.user=admin
     admin.password=...
 
-Then open `http://zeroos.local:88/`, or the same with the address of the board. For another port, from 1 to 49151 except 80, there is `admin.port`. Without a user and a
-password there is no page.
+Then open `http://zeroos.local:88/`, or the same with the address of the board. For another
+port, from 1 to 49151, there is `admin.port`. Without a user and a password there is no page.
 
 | Section  | What it is for                                                                  |
 | -------- | ------------------------------------------------------------------------------- |
@@ -355,7 +355,9 @@ the computer does not find it by name, add `BOARD` with the name or the address:
 
     make logs BOARD=192.168.1.50
 
-To avoid writing it each time, `export BOARD=192.168.1.50` leaves it chosen in that terminal.
+To avoid writing it each time, `export BOARD=192.168.1.50` leaves it chosen in that terminal. The
+orders go through the same port as the page, even if there is no page. If `admin.port` is not 88, it
+has to be said: `BOARD=zeroos.local:8080`.
 
 ### Updating
 
@@ -527,7 +529,7 @@ with `#` are comments. The file can be changed in "Settings", on the administrat
 | `update.key`       | Key of the computer                             | Nothing works from the computer |
 | `admin.user`       | User of the administration page                 | There is no page                |
 | `admin.password`   | Its password, from 8 to 64 characters           | There is no page                |
-| `admin.port`       | Port of the page, from 1 to 49151 except 80     | 88                              |
+| `admin.port`       | Port of the page and of the computer            | 88                              |
 
 `admin.user` and `admin.password` go together: with only one of them, the settings are not valid.
 
@@ -570,9 +572,8 @@ Browsers installed with Flatpak cannot use Avahi: if they do not find the name, 
 board itself does not look for these names: the programs that connect to another device of the
 network need its address.
 
-In a browser, `http://zeroos.local/` shows a small page with the version, how long the board has been
-running, the time and the free memory. It is read-only, but anybody on the network can see it. Reload
-it to update it.
+The board only answers on the port of the [administration page](#administration-page), 88, and on
+those that the programs open. Without a user and a password nor `update.key`, not even on that one.
 
 If you want the address to be always the same, reserve it on the router or add it to
 `settings.txt`:
@@ -719,9 +720,8 @@ It starts on the bare hardware, with no other system below, and does not use any
 
 | File               | What it does                                                 |
 | ------------------ | ------------------------------------------------------------ |
-| `src/web.rs`       | Web server: state, updates, programs, files and log          |
-| `src/admin.rs`     | Web page to manage the board                                 |
-| `src/admin/`       | The page, what it can ask for, and its files                 |
+| `src/admin.rs`     | Port to manage the board: the page and the computer          |
+| `src/admin/`       | What the page and the computer can ask for, and its files    |
 | `src/update.rs`    | Signature and encryption of the updates                      |
 | `src/trial.rs`     | Trying out another kernel or other settings                  |
 | `tools/board.rs`   | For the computer: updates, settings, programs, files and log |
