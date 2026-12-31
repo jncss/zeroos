@@ -193,11 +193,10 @@ impl Socket {
         remote.flatten().ok_or(Error::Lost)
     }
 
-    /// Segments that have to be sent again because another one was lost.
-    pub fn discarded(&self) -> u32 {
-        let discarded =
-            with_host(|host| host.owned(self.id).map(|connection| connection.discarded()));
-        discarded.flatten().unwrap_or(0)
+    /// Segments that have arrived when another one was still missing before them.
+    pub fn early_count(&self) -> u32 {
+        let count = with_host(|host| host.owned(self.id).map(|own| own.early_count()));
+        count.flatten().unwrap_or(0)
     }
 
     /// Waits until at least a part of `data` can be queued. Returns how much.

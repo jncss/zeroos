@@ -2,7 +2,7 @@
 //! programs, what they have saved, the messages and the log.
 
 use crate::{
-    tcp::{self, Connection},
+    tcp::Connection,
     update::{self, Action, Guard, Signature},
 };
 use alloc::{format, string::String, vec::Vec};
@@ -15,6 +15,8 @@ pub const PORT: u16 = 80;
 const MAX_VISIT_MS: u64 = 30_000;
 /// The same, if it sends a file.
 const MAX_UPLOAD_MS: u64 = 120_000;
+/// Largest request, without its content.
+const MAX_HEAD: usize = 8 << 10;
 
 /// What the server shows and does.
 pub trait Site {
@@ -148,7 +150,7 @@ impl Server {
                 let request = connection.received();
                 let end = request.windows(4).position(|end| end == b"\r\n\r\n");
                 let Some(end) = end else {
-                    return (request.len() >= tcp::WINDOW).then(Answer::too_large);
+                    return (request.len() >= MAX_HEAD).then(Answer::too_large);
                 };
                 let upload = match self.check(&request[..end], remote, site) {
                     Ok(upload) => upload,

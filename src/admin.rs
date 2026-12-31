@@ -131,8 +131,8 @@ struct Arrival {
     checking_ms: u64,
     /// Times that something was taken from the connection.
     reads: u32,
-    /// See `Socket::discarded`.
-    discarded: u32,
+    /// See `Socket::early_count`.
+    early: u32,
 }
 
 impl Request {
@@ -360,7 +360,7 @@ impl Service {
             receiving_ms: now - started_ms.unwrap_or(now),
             checking_ms: 0,
             reads,
-            discarded: socket.discarded(),
+            early: socket.early_count(),
         };
         Ok(Some(Request {
             head,

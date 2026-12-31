@@ -53,7 +53,7 @@ impl Upload {
         self.arrival.receiving_ms += arrival.receiving_ms;
         self.arrival.checking_ms += arrival.checking_ms;
         self.arrival.reads += arrival.reads;
-        self.arrival.discarded += arrival.discarded;
+        self.arrival.early += arrival.early;
         self.writing_ms += writing_ms;
         self.size += size;
     }
@@ -65,7 +65,7 @@ impl Upload {
             receiving_ms,
             checking_ms,
             reads,
-            discarded,
+            early,
         } = self.arrival;
         // The browser prepares the next piece, connects and begins to send it.
         let between = all.saturating_sub(receiving_ms + checking_ms + self.writing_ms);
@@ -79,7 +79,7 @@ impl Upload {
             seconds(self.writing_ms),
             seconds(between),
         );
-        println!("admin: {reads} reads, {discarded} segments discarded after a lost one");
+        println!("admin: {reads} reads, {early} segments after a lost one");
     }
 }
 

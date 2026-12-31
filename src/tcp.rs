@@ -23,8 +23,12 @@ const MAX_CONTENT: usize = 1460;
 const DEFAULT_CONTENT: usize = 536;
 const MIN_CONTENT: usize = 64;
 
-/// Received data that can be waiting to be read.
-pub const WINDOW: usize = 8 * 1024;
+/// Received data that can be waiting to be read: the most that fits in a segment without
+/// extensions. With less, whoever sends a lot has to stop and wait all the time.
+const WINDOW: usize = u16::MAX as usize;
+/// Segments kept while one before them is missing. They are those of a whole window, unless
+/// they are small on purpose.
+const MAX_EARLY: usize = 64;
 /// Data that a program can leave waiting to be sent.
 const MAX_WAITING: usize = 16 * 1024;
 const MAX_ACCEPTED: usize = 16;
@@ -216,8 +220,12 @@ pub struct Connection {
     promised: u32,
     must_answer: bool,
     next_answer: u64,
-    /// Segments discarded because something was missing before them.
-    discarded: u32,
+    /// Content that has arrived when something was still missing before it, with its sequence
+    /// number and in order. Without it, everything after a lost segment would have to be sent
+    /// again.
+    early: Vec<(u32, Vec<u8>)>,
+    /// How many times that has happened.
+    early_count: u32,
 }
 
 impl Connection {
@@ -256,7 +264,8 @@ impl Connection {
             promised: WINDOW as u32,
             must_answer: false,
             next_answer: 0,
-            discarded: 0,
+            early: Vec::new(),
+            early_count: 0,
         }
     }
 
@@ -319,9 +328,9 @@ impl Connection {
         &self.incoming
     }
 
-    /// Segments that have to be sent again because another one was lost.
-    pub fn discarded(&self) -> u32 {
-        self.discarded
+    /// Segments that have arrived when another one was still missing before them.
+    pub fn early_count(&self) -> u32 {
+        self.early_count
     }
 
     /// Takes the first `size` bytes received, which must be there, and makes room for more.
@@ -542,23 +551,57 @@ impl Connection {
             return;
         }
         self.must_answer = true;
-        // If something is missing before it, it is discarded: it will be sent again.
-        let is_missing = is_before(self.expected, segment.sequence);
-        self.discarded += u32::from(is_missing);
-        if self.is_finished || is_missing {
+        if self.is_finished {
             return;
         }
-        let repeated = self.expected.wrapping_sub(segment.sequence) as usize;
-        let content = segment.content.get(repeated..).unwrap_or_default();
+        if is_before(self.expected, segment.sequence) {
+            return self.keep_early(segment);
+        }
+        let is_whole = self.accept_content(segment.sequence, segment.content);
+        if segment.has(FINISH) && is_whole {
+            self.expected = self.expected.wrapping_add(1);
+            self.is_finished = true;
+            self.early = Vec::new();
+        }
+        // It may have been what was missing.
+        while let Some((start, _)) = self.early.first()
+            && !is_before(self.expected, *start)
+        {
+            let (start, content) = self.early.remove(0);
+            self.accept_content(start, &content);
+        }
+    }
+
+    /// Takes what is new of some content, which starts at `expected` or before. Returns `false`
+    /// if there is no room for all of it.
+    fn accept_content(&mut self, start: u32, content: &[u8]) -> bool {
+        let repeated = self.expected.wrapping_sub(start) as usize;
+        let content = content.get(repeated..).unwrap_or_default();
         let room = self.promised.wrapping_sub(self.expected) as usize;
         let accepted = &content[..content.len().min(room)];
         if !self.is_closing {
             self.incoming.extend(accepted);
         }
         self.expected = self.expected.wrapping_add(accepted.len() as u32);
-        if segment.has(FINISH) && accepted.len() == content.len() {
-            self.expected = self.expected.wrapping_add(1);
-            self.is_finished = true;
+        accepted.len() == content.len()
+    }
+
+    /// Keeps a segment until what is missing before it arrives. If it cannot, it will be sent
+    /// again, as will its end of the connection.
+    fn keep_early(&mut self, segment: &Segment) {
+        self.early_count += 1;
+        let start = segment.sequence;
+        let room = self.promised.wrapping_sub(start) as usize; // it starts inside the window
+        let content = &segment.content[..segment.content.len().min(room)];
+        let position = self
+            .early
+            .partition_point(|(other, _)| is_before(*other, start));
+        let is_known = self
+            .early
+            .get(position)
+            .is_some_and(|(other, known)| *other == start && known.len() >= content.len());
+        if !is_known && !content.is_empty() && self.early.len() < MAX_EARLY {
+            self.early.insert(position, (start, content.to_vec()));
         }
     }
 
