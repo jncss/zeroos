@@ -1,5 +1,5 @@
-// Entry point. The firmware leaves core 0 here in EL2, with the MMU off, interrupts masked
-// and the address of the device tree in x0 (if there is one).
+// Entry point. The firmware leaves core 0 here in EL2, with the MMU off and interrupts
+// masked.
 
 .section .text.boot, "ax"
 .global _start
@@ -8,7 +8,6 @@ _start:
     and     x1, x1, #0x3
     cbnz    x1, secondary_entry
 
-    mov     x19, x0                 // save the device tree address
     bl      init_core
 
     ldr     x1, =__stack_top
@@ -22,8 +21,7 @@ _start:
     str     xzr, [x1], #8
     b       1b
 
-2:  mov     x0, x19
-    bl      kernel_main             // never returns
+2:  bl      kernel_main             // never returns
 
 park:
     wfe

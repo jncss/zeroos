@@ -392,15 +392,12 @@ segons atura el kernel, i el missatge diu on era (`ELR`). Si cap nucli no pot fe
 watchdog del xip reinicia la placa al cap de 15 segons: llavors el registre només diu que el
 kernel no ha pogut desar per què. Un programa que no acaba mai no penja el kernel.
 
-El registre no té contrasenyes ni claus, però sí els noms de les xarxes Wi-Fi del voltant.
-Per això cal la clau per llegir-lo.
+El registre no té contrasenyes ni claus, però sí el nom de la teva xarxa Wi-Fi i, si no la
+troba, els de les xarxes del voltant. Per això cal la clau per llegir-lo.
 
 ## Wi-Fi
 
-El kernel identifica el xip, n'engega el firmware, en mostra la versió i l'adreça MAC, i
-fa una llista de les xarxes de 2,4 GHz que troba, de més forta a més fluixa. Per
-buscar-les només escolta: no emet res.
-
+El kernel identifica el xip, n'engega el firmware i en mostra la versió i l'adreça MAC.
 Després es connecta a la xarxa que digui el fitxer `settings.txt` de l'arrel de la microSD, i
 s'hi torna a connectar si es talla. Per crear el fitxer, copia
 `system/settings-example.txt` a l'arrel, al costat del `config.txt`, amb el nom
@@ -412,8 +409,10 @@ s'hi torna a connectar si es talla. Per crear el fitxer, copia
 
 El país (`wifi.country`) decideix els canals i la potència amb què pot emetre. La
 contrasenya queda **sense xifrar**: la pot llegir qui tingui la targeta, però no els
-programes. Si pots, fes servir una xarxa de convidats. Sense `settings.txt`, només es busquen
-xarxes.
+programes. Si pots, fes servir una xarxa de convidats.
+
+Si no hi ha `settings.txt`, o no troba la xarxa, fa una llista de les xarxes de 2,4 GHz que
+troba, de més forta a més fluixa. Per buscar-les només escolta: no emet res.
 
 La xarxa ha d'acceptar WPA2 amb contrasenya (WPA2 o WPA2/3) i xifratge AES. No funciona
 amb les que són només WPA3, les obertes ni les de nom ocult.

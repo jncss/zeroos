@@ -396,15 +396,12 @@ hacer ni eso, el watchdog del chip reinicia la placa a los 15 segundos: entonces
 solo dice que el kernel no ha podido guardar por qué. Un programa que no acaba nunca no cuelga
 el kernel.
 
-El registro no tiene contraseñas ni claves, pero sí los nombres de las redes Wi-Fi de
-alrededor. Por eso hace falta la clave para leerlo.
+El registro no tiene contraseñas ni claves, pero sí el nombre de tu red Wi-Fi y, si no la
+encuentra, los de las redes de alrededor. Por eso hace falta la clave para leerlo.
 
 ## Wi-Fi
 
-El kernel identifica el chip, arranca su firmware, muestra la versión y la dirección MAC, y
-hace una lista de las redes de 2,4 GHz que encuentra, de más fuerte a más débil. Para
-buscarlas solo escucha: no emite nada.
-
+El kernel identifica el chip, arranca su firmware y muestra la versión y la dirección MAC.
 Después se conecta a la red que diga el archivo `settings.txt` de la raíz de la microSD, y se
 vuelve a conectar si se corta. Para crear el archivo, copia
 `system/settings-example.txt` a la raíz, junto a `config.txt`, con el nombre
@@ -416,7 +413,10 @@ vuelve a conectar si se corta. Para crear el archivo, copia
 
 El país (`wifi.country`) decide los canales y la potencia con que puede emitir. La
 contraseña queda **sin cifrar**: la puede leer quien tenga la tarjeta, pero no los programas.
-Si puedes, usa una red de invitados. Sin `settings.txt`, solo se buscan redes.
+Si puedes, usa una red de invitados.
+
+Si no hay `settings.txt`, o no encuentra la red, hace una lista de las redes de 2,4 GHz que
+encuentra, de más fuerte a más débil. Para buscarlas solo escucha: no emite nada.
 
 La red debe aceptar WPA2 con contraseña (WPA2 o WPA2/3) y cifrado AES. No funciona con las
 que son solo WPA3, las abiertas ni las de nombre oculto.

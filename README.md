@@ -388,15 +388,12 @@ seconds stops the kernel, and the message tells where it was (`ELR`). If none of
 do even that, the watchdog of the chip restarts the board after 15 seconds: the log then only
 says that the kernel could not save why. A program that never ends does not hang the kernel.
 
-The log has no passwords or keys, but it does have the names of the Wi-Fi networks nearby.
-That is why the key is needed to read it.
+The log has no passwords or keys, but it does have the name of your Wi-Fi network, and if it
+is not found, those of the networks nearby. That is why the key is needed to read it.
 
 ## Wi-Fi
 
-The kernel identifies the chip, starts its firmware, shows its version and MAC address, and
-lists the 2.4 GHz networks it finds, from strongest to weakest. To find them it only listens:
-it does not transmit anything.
-
+The kernel identifies the chip, starts its firmware, and shows its version and MAC address.
 Then it connects to the network given in the file `settings.txt`, in the root of the microSD
 card, and connects again if the connection is lost. To create the file, copy
 `system/settings-example.txt` to the root, next to `config.txt`, with the name
@@ -408,7 +405,10 @@ card, and connects again if the connection is lost. To create the file, copy
 
 The country determines the channels and power it may use to transmit. The password is **not
 encrypted**: anyone who has the card can read it, although programs cannot. If you can, use a
-guest network. Without `settings.txt`, it only looks for networks.
+guest network.
+
+If there is no `settings.txt`, or the network is not found, it lists the 2.4 GHz networks it
+finds, from strongest to weakest. To find them it only listens: it does not transmit anything.
 
 The network must accept WPA2 with a password (WPA2 or WPA2/3) and AES encryption. WPA3-only,
 open and hidden networks do not work.

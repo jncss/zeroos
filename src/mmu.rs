@@ -24,7 +24,6 @@ use core::{
     arch::{asm, naked_asm},
     cell::UnsafeCell,
     ops::Range,
-    slice,
 };
 
 pub const PAGE: usize = 4 << 10;
@@ -336,13 +335,6 @@ pub fn sync_code(start: usize, size: usize) {
         }
         asm!("dsb ish", "ic ialluis", "dsb ish", "isb", options(nostack));
     }
-}
-
-/// Code and constants of the kernel, which are identical to the file it was loaded from.
-pub fn kernel_image() -> &'static [u8] {
-    let start = address_of!(_start);
-    // SAFETY: it is mapped as read-only.
-    unsafe { slice::from_raw_parts(start as *const u8, address_of!(__rodata_end) - start) }
 }
 
 /// Tells whether the current core has the MMU enabled.

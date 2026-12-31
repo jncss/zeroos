@@ -1,17 +1,9 @@
 //! Time, using the ARM generic counter and timer.
 
-use crate::smp;
-use core::{
-    arch::asm,
-    sync::atomic::{AtomicU64, Ordering::Relaxed},
-};
+use core::arch::asm;
 
 /// Timer interrupts per second, on each core.
 pub const TICK_HZ: u64 = 100;
-
-/// One counter per core. Each one is only written by its own core, in `on_interrupt`:
-/// that is why `load` and `store` are enough.
-static TICKS: [AtomicU64; smp::CORES] = [const { AtomicU64::new(0) }; smp::CORES];
 
 fn frequency() -> u64 {
     let hz: u64;
@@ -46,9 +38,6 @@ pub fn init() {
 
 /// Handles the timer interrupt and programs the next one.
 pub fn on_interrupt() {
-    let ticks = &TICKS[smp::core_id()];
-    ticks.store(ticks.load(Relaxed) + 1, Relaxed);
-
     // Added to the previous deadline, not to the current time, so that delay does not
     // build up. SAFETY: it only touches the EL1 physical timer; the new deadline lowers
     // the line.
@@ -63,11 +52,6 @@ pub fn on_interrupt() {
             options(nostack)
         )
     };
-}
-
-/// Timer interrupts handled by a core.
-pub fn ticks(core: usize) -> u64 {
-    TICKS[core].load(Relaxed)
 }
 
 /// Converts milliseconds to the units of `now`.

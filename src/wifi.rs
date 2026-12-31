@@ -126,6 +126,11 @@ impl Error {
         matches!(self.cause, Cause::NoWpa2 | Cause::WrongPassword(_))
     }
 
+    /// Whether the network in the settings is nowhere to be seen.
+    pub fn is_not_found(&self) -> bool {
+        matches!(self.cause, Cause::NotFound)
+    }
+
     /// Whether the chip may start if it is turned off and on again.
     pub fn is_temporary(&self) -> bool {
         !matches!(

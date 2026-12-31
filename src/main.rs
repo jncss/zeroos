@@ -50,17 +50,12 @@ mod wifi;
 mod wpa;
 mod zone;
 
-use alloc::{format, string::String, sync::Arc, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use clock::Moment;
 use core::{
     arch::{asm, global_asm},
-    hint::black_box,
     iter,
     panic::PanicInfo,
-    sync::atomic::{
-        AtomicUsize,
-        Ordering::{Acquire, Release},
-    },
 };
 use net::Notice;
 use process::Process;
@@ -77,7 +72,7 @@ const PROGRAMS: &str = "programs";
 
 /// `boot.s` jumps here with the stack and .bss ready, on core 0 and in EL1.
 #[unsafe(no_mangle)]
-extern "C" fn kernel_main(dtb: usize) -> ! {
+extern "C" fn kernel_main() -> ! {
     // First of all: if this kernel is on trial and does not work, the watchdog must already
     // be running.
     let command_line = mailbox::command_line();
@@ -101,38 +96,27 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
 
     println!();
     println!("zeroos {}", env!("CARGO_PKG_VERSION"));
-    println!("exception level: EL{}", current_el());
-    println!("device tree: {dtb:#x}");
     let cause = match (is_trial, restart::was_restarted()) {
         (true, _) => "restarted to try out this kernel",
         (false, true) => "restarted by itself",
         (false, false) => "plugged in",
     };
     println!("start: {cause} ({:#x})", restart::status());
-    if is_trial {
-        println!("command line: {command_line}");
-    }
-
-    match &framebuffer {
-        Some(memory) => println!("framebuffer: {memory:#x?}"),
-        None => println!("framebuffer: not available"),
+    if framebuffer.is_none() {
+        println!("screen: not available");
     }
 
     smp::capture();
     // After the UART and the screen, so that an error here can be seen.
     mmu::init(framebuffer);
-    println!("MMU and caches enabled");
-
     heap::init(ram_end);
-    println!("dynamic memory: {} MB", heap::free_bytes() >> 20);
+    println!("memory: {} MB free", heap::free_bytes() >> 20);
 
     irq::init();
     irq::init_core();
     timer::init();
     hang::init_core();
     irq::enable();
-    println!("timer: {} interrupts/s", timer::TICK_HZ);
-
     println!("cores running: {} of {}", smp::start(), smp::CORES);
 
     if is_trial {
@@ -141,11 +125,9 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     }
     assert!(sched::spawn("beat", hang::beat));
     assert!(sched::spawn("led", blink));
-    // assert!(sched::spawn("status", report));
-    // In this order: the self-test measures memory that nobody else must touch.
     assert!(sched::spawn("init", move || {
-        self_test();
-        let card = show_card(sd_clock, is_trial);
+        let card = sd::Card::new(sd_clock).map_err(fat::Error::from);
+        let card = card.and_then(fat::mount);
         if card.is_ok() {
             // First of all: the log needs to know whether there is something on trial.
             trial::take_settings();
@@ -168,95 +150,6 @@ fn blink() {
         gpio::led_set(false);
         sched::sleep_ms(500);
     }
-}
-
-/// Task: reports every second that the system is still alive.
-fn report() {
-    loop {
-        sched::sleep_ms(1000);
-        println!(
-            "alive: {} ms, ticks per core: {:?}",
-            timer::uptime_ms(),
-            core::array::from_fn::<_, { smp::CORES }, _>(timer::ticks)
-        );
-    }
-}
-
-/// Checks at boot that creating and ending tasks works, and that all their memory is given
-/// back.
-fn self_test() {
-    const ROUNDS: usize = 4;
-    const TASKS: usize = 250;
-
-    // The first round does not count for memory: it makes the queues and the page tables
-    // grow, and they do not shrink afterwards.
-    let mut free = 0;
-    for round in 0..ROUNDS {
-        let done = Arc::new(AtomicUsize::new(0));
-        for number in 0..TASKS {
-            let done = done.clone();
-            assert!(sched::spawn("test", move || {
-                // Fill a piece of stack, let the others run and check that nobody has
-                // touched it.
-                let pattern = round * TASKS + number;
-                let mut data = [pattern; 512];
-                black_box(&mut data);
-                sched::sleep_ms(number as u64 % 20);
-                assert!(black_box(&data).iter().all(|&word| word == pattern));
-                done.fetch_add(1, Release);
-            }));
-        }
-        while done.load(Acquire) < TASKS {
-            sched::sleep_ms(10);
-        }
-        drop(done);
-        sched::sleep_ms(50); // let the last ones be freed
-        if round == 0 {
-            free = heap::free_bytes();
-        }
-    }
-    println!(
-        "self-test: {} tasks correct, {} bytes lost",
-        ROUNDS * TASKS,
-        free as isize - heap::free_bytes() as isize
-    );
-}
-
-/// Shows the content of the microSD card and checks that it is read correctly.
-fn show_card(clock: Option<u32>, is_trial: bool) -> Result<(), fat::Error> {
-    fat::mount(sd::Card::new(clock)?)?;
-    let entries = fat::list("/")?;
-    println!("microSD: {} entries in the root", entries.len());
-    for entry in &entries {
-        match entry.is_directory {
-            true => println!("  {:>10}  {}/", "", entry.name),
-            false => println!("  {:>10}  {}", entry.size, entry.name),
-        }
-    }
-
-    if let Some(largest) = entries
-        .iter()
-        .filter(|entry| !entry.is_directory)
-        .max_by_key(|entry| entry.size)
-    {
-        let start = timer::uptime_ms();
-        let size = fat::read(&largest.name)?.len();
-        let elapsed = timer::uptime_ms() - start;
-        println!("read: {}, {} KB in {elapsed} ms", largest.name, size >> 10);
-    }
-
-    // The file the kernel was loaded from must be identical to memory.
-    match trial::kernel_path(is_trial) {
-        Ok(path) => match fat::read(&path) {
-            Ok(file) if file.starts_with(mmu::kernel_image()) => {
-                println!("{path}: matches the running kernel");
-            }
-            Ok(_) => println!("{path}: DIFFERS from the running kernel"),
-            Err(error) => println!("{path}: {error}"),
-        },
-        Err(error) => println!("{error}"),
-    }
-    Ok(())
 }
 
 /// Task: starts the Wi-Fi and keeps the connection to the network in `settings.txt`.
@@ -282,7 +175,8 @@ fn start_wifi(clock: Option<u32>) {
     }
 }
 
-/// Turns on the chip, identifies it, and starts its firmware.
+/// Turns on the chip, identifies it, and starts its firmware. Without settings, it only shows
+/// the networks it finds.
 fn start_chip(
     clock: Option<u32>,
     off_ms: u64,
@@ -293,7 +187,19 @@ fn start_chip(
         "wifi: chip {}, revision {} (SDIO {:04x}:{:04x})",
         chip.id, chip.revision, chip.vendor, chip.model
     );
-    show_wifi(chip, settings)
+    let start = timer::uptime_ms();
+    let mut wifi = Wifi::start(chip, settings.map(|settings| settings.country))?;
+    let elapsed = timer::uptime_ms() - start;
+    println!(
+        "wifi: firmware running in {elapsed} ms, {}",
+        wifi.version()?
+    );
+    let [a, b, c, d, e, f] = wifi.mac_address();
+    println!("wifi: MAC {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
+    if settings.is_none() {
+        show_networks(&mut wifi)?;
+    }
+    Ok(wifi)
 }
 
 fn read_settings() -> Option<Settings> {
@@ -321,19 +227,9 @@ fn read_settings() -> Option<Settings> {
         .ok()
 }
 
-/// Starts the firmware of the chip and shows the networks it finds.
-fn show_wifi(chip: chip::Chip, settings: Option<&Settings>) -> Result<Wifi, wifi::Error> {
+/// Shows the networks that can be found from here.
+fn show_networks(wifi: &mut Wifi) -> Result<(), wifi::Error> {
     const MAX_SHOWN: usize = 20;
-    let start = timer::uptime_ms();
-    let mut wifi = Wifi::start(chip, settings.map(|settings| settings.country))?;
-    println!(
-        "wifi: firmware running in {} ms",
-        timer::uptime_ms() - start
-    );
-    println!("wifi: {}", wifi.version()?);
-    let [a, b, c, d, e, f] = wifi.mac_address();
-    println!("wifi: MAC {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
-
     let networks = wifi.scan()?;
     println!("wifi: {} networks", networks.len());
     for network in networks.iter().take(MAX_SHOWN) {
@@ -346,7 +242,7 @@ fn show_wifi(chip: chip::Chip, settings: Option<&Settings>) -> Result<Wifi, wifi
             network.signal, network.channel, network.security
         );
     }
-    Ok(wifi)
+    Ok(())
 }
 
 /// Connects to the network, and connects again if the connection is lost.
@@ -357,6 +253,7 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
     const MAX_REJECTIONS: usize = 3;
     let mut wait = MIN_WAIT_MS;
     let mut rejections = 0;
+    let mut has_shown_networks = false;
     let key = settings.update_key.as_deref();
     let guard = key.and_then(|key| Guard::new(key, random::bytes));
     if key.is_some() && guard.is_none() {
@@ -380,6 +277,13 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
             Err(error) => error,
         };
         println!("wifi: {error}");
+        // To find out whether the name is wrong, or the signal does not arrive.
+        if error.is_not_found() && !has_shown_networks {
+            has_shown_networks = true;
+            if let Err(error) = show_networks(&mut wifi) {
+                println!("wifi: {error}");
+            }
+        }
         if error.is_settings() {
             rejections += 1;
             if rejections == MAX_REJECTIONS {
@@ -644,13 +548,6 @@ fn list_programs() -> Result<Vec<String>, fat::Error> {
         is_program.then(|| name.into())
     });
     Ok(names.collect())
-}
-
-fn current_el() -> u64 {
-    let el: u64;
-    // SAFETY: it only reads a system register.
-    unsafe { asm!("mrs {}, CurrentEL", out(reg) el, options(nomem, nostack)) };
-    el >> 2
 }
 
 /// All exceptions except IRQs end up here (see `vectors` in `boot.s`). `lr` is the return
