@@ -23,7 +23,8 @@ pub enum Error {
     Name,
     Password,
     Address,
-    Router,
+    Gateway,
+    NameServer,
 }
 
 impl fmt::Display for Error {
@@ -34,7 +35,8 @@ impl fmt::Display for Error {
             Error::Name => "falta «xarxa», d'entre 1 i 32 bytes",
             Error::Password => "falta «contrasenya», d'entre 8 i 63 caracters",
             Error::Address => "«ip» no es valida; ha de ser com ara 192.168.1.50/24",
-            Error::Router => "«router» ha de ser una altra adreca de la xarxa de «ip»",
+            Error::Gateway => "«gateway» ha de ser una altra adreca de la xarxa de «ip»",
+            Error::NameServer => "«dns» ha de ser una adreca com ara 192.168.1.1",
         })
     }
 }
@@ -70,10 +72,11 @@ impl Settings {
         }
         // Si es deixen en blanc, és com si no hi fossin.
         let optional = |key| value(key).filter(|value| !value.is_empty());
-        let address = match (optional("ip"), optional("router")) {
-            (Some(ip), router) => Some(parse_address(ip, router)?),
-            (None, Some(_)) => return Err(Error::Address),
-            (None, None) => None,
+        let (gateway, name_server) = (optional("gateway"), optional("dns"));
+        let address = match optional("ip") {
+            Some(ip) => Some(parse_address(ip, gateway, name_server)?),
+            None if gateway.is_some() || name_server.is_some() => return Err(Error::Address),
+            None => None,
         };
         Ok(Self {
             country: country.map(|letter| letter.to_ascii_uppercase()),
@@ -84,8 +87,12 @@ impl Settings {
     }
 }
 
-/// Interpreta una adreça com ara `192.168.1.50/24`, i la del router.
-fn parse_address(ip: &str, router: Option<&str>) -> Result<Config, Error> {
+/// Interpreta una adreça com ara `192.168.1.50/24`, i les del gateway i del servidor de noms.
+fn parse_address(
+    ip: &str,
+    gateway: Option<&str>,
+    name_server: Option<&str>,
+) -> Result<Config, Error> {
     /// La de gairebé totes les xarxes de casa.
     const DEFAULT_PREFIX: u32 = 24;
     let (address, prefix) = match ip.split_once('/') {
@@ -106,19 +113,27 @@ fn parse_address(ip: &str, router: Option<&str>) -> Result<Config, Error> {
     if !is_usable(address) {
         return Err(Error::Address);
     }
-    let gateway: Option<Ipv4Addr> = match router {
-        Some(router) => Some(router.parse().map_err(|_| Error::Router)?),
+    let gateway: Option<Ipv4Addr> = match gateway {
+        Some(gateway) => Some(gateway.parse().map_err(|_| Error::Gateway)?),
         None => None,
     };
     if let Some(gateway) = gateway {
         let is_near = gateway.to_bits() & !hosts == address.to_bits() & !hosts;
         if !is_usable(gateway) || !is_near || gateway == address {
-            return Err(Error::Router);
+            return Err(Error::Gateway);
         }
     }
+    let name_server = match name_server {
+        Some(server) => {
+            let server = server.parse().ok().filter(|&server| net::is_host(server));
+            Some(server.ok_or(Error::NameServer)?)
+        }
+        None => None,
+    };
     Ok(Config {
         address,
         prefix,
         gateway,
+        name_server,
     })
 }

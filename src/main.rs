@@ -6,9 +6,11 @@ extern crate alloc;
 #[path = "../programs/src/abi.rs"]
 mod abi;
 mod chip;
+mod clock;
 mod console;
 mod crypto;
 mod dhcp;
+mod dns;
 mod elf;
 mod emmc;
 mod fat;
@@ -20,6 +22,7 @@ mod mailbox;
 mod mmio;
 mod mmu;
 mod net;
+mod ntp;
 mod process;
 mod random;
 mod scan;
@@ -37,6 +40,7 @@ mod wifi;
 mod wpa;
 
 use alloc::{format, string::String, sync::Arc};
+use clock::{Moment, Zone};
 use core::{
     arch::{asm, global_asm},
     convert::Infallible,
@@ -47,6 +51,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use net::Notice;
 use process::Process;
 use settings::Settings;
 use wifi::Wifi;
@@ -284,7 +289,7 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
                     network.name, network.channel, network.signal
                 );
                 (wait, rejections) = (MIN_WAIT_MS, 0);
-                let Err(error) = serve_network(&mut wifi, settings.address);
+                let Err(error) = serve_network(&mut wifi, settings);
                 error
             }
             Err(error) => error,
@@ -301,23 +306,41 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
     }
 }
 
-/// Agafa una adreça IP, o la demana, i respon als pings. Només acaba si es talla la connexió.
-fn serve_network(wifi: &mut Wifi, address: Option<net::Config>) -> Result<Infallible, wifi::Error> {
-    // Sense números a l'atzar també va bé: només serveix per no confondre les respostes.
-    let seed = random::bytes().map_or(timer::uptime_ms() as u32, u32::from_le_bytes);
-    let mut host = net::Host::new(wifi.mac_address(), address, seed);
+/// Agafa una adreça IP, o la demana, respon als pings i es posa a l'hora. Només acaba si es
+/// talla la connexió.
+fn serve_network(wifi: &mut Wifi, settings: &Settings) -> Result<Infallible, wifi::Error> {
+    let mut host = net::Host::new(wifi.mac_address(), settings.address, random_number);
+    let zone = Zone::of_country(settings.country);
     loop {
         host.poll(timer::uptime_ms());
         while let Some(frame) = host.next_outgoing() {
             wifi.send_frame(&frame)?;
         }
         while let Some(notice) = host.next_notice() {
-            println!("xarxa: {notice}");
+            match notice {
+                Notice::BootTime(boot_time) => show_time(boot_time, zone),
+                notice => println!("xarxa: {notice}"),
+            }
         }
         if let Some(frame) = wifi.receive_frame(host.deadline())? {
             host.receive(&frame, timer::uptime_ms());
         }
     }
+}
+
+/// Posa el rellotge a l'hora i la mostra.
+fn show_time(boot_time: u64, zone: Zone) {
+    let correction = clock::set(boot_time);
+    let now = Moment((boot_time + timer::uptime_ms()) / 1000, zone);
+    match correction {
+        None => println!("hora: {now}"),
+        Some(correction) => println!("hora: {now} (ajustada {correction:+} ms)"),
+    }
+}
+
+/// Número a l'atzar, o l'hora si el xip no en dona cap.
+fn random_number() -> u64 {
+    random::bytes().map_or(timer::uptime_ms(), u64::from_le_bytes)
 }
 
 /// Engega alhora tots els programes de la carpeta `programs` de la microSD.

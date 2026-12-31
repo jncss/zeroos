@@ -56,6 +56,9 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/sdhost.rs` | Controlador de la microSD                                   |
 | `src/wifi.rs`   | Ordres al firmware del xip Wi-Fi                            |
 | `src/net.rs`    | Xarxa: ARP, IPv4 i resposta als pings                       |
+| `src/dns.rs`    | Cerca de l'adreça d'un nom d'internet                       |
+| `src/ntp.rs`    | Petició de l'hora a un servidor d'internet                  |
+| `src/clock.rs`  | Data, hora i horari d'estiu                                 |
 | `src/dhcp.rs`   | Petició i renovació de l'adreça IP                          |
 | `src/wpa.rs`    | Negociació de claus amb la xarxa Wi-Fi (WPA2)               |
 | `src/crypto.rs` | SHA-1, HMAC, PBKDF2 i AES, per a WPA2                       |
@@ -220,16 +223,24 @@ Si vols que l'adreça sigui sempre la mateixa, reserva-la al router o afegeix-la
 `wifi.txt`:
 
     ip=192.168.1.50/24
-    router=192.168.1.1
+    gateway=192.168.1.1
 
-El `/24` diu quina part de l'adreça és de la xarxa; si no hi és, val 24. Tria una adreça
-que el router no doni a ningú. Abans de fer-la servir, la placa pregunta uns segons si ja
-la té algú; si és així, no l'agafa i ho torna a mirar cada minut.
+El `/24` diu quina part de l'adreça és de la xarxa; si no hi és, val 24. El `gateway` és
+la porta d'enllaç, gairebé sempre el router. Tria una adreça que el router no doni a
+ningú. Abans de fer-la servir, la placa pregunta uns segons si ja la té algú; si és així,
+no l'agafa i ho torna a mirar cada minut. Amb una adreça fixa, els noms d'internet els
+pregunta al router; si vols un altre servidor, afegeix-hi `dns=1.1.1.1`, per exemple.
 
 Quan demana l'adreça, a la llista d'aparells del router surt amb el nom `zeroos`. Moltes
 xarxes de convidats no deixen que els aparells es vegin entre ells: la placa hi té adreça,
 però el ping no li arriba. No respon als pings de més de 1472 bytes, que arriben a
 trossos. Els programes encara no poden fer servir la xarxa.
+
+La placa no té rellotge propi. Quan té adreça, busca `pool.ntp.org`, un grup de servidors
+públics d'hora, i mostra la data i l'hora. S'hi torna a ajustar cada 6 hores. Surt en hora
+central europea, amb el canvi d'estiu, si el país de `wifi.txt` la fa servir (per a ES, la
+de la península); si no, en UTC. L'hora no va xifrada: no serveix per a res que depengui
+que sigui segura.
 
 QEMU no simula el xip, i hi surt `el xip no respon`.
 

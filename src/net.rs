@@ -1,11 +1,11 @@
-//! Xarxa: demana una adreça IP i respon als pings.
+//! Xarxa: demana una adreça IP, respon als pings i pregunta l'hora.
 //!
 //! No envia ni rep res: qui la fa servir li passa l'hora i les trames Ethernet, i envia les
 //! que retorna.
 
-use crate::dhcp;
+use crate::{dhcp, ntp};
 use alloc::{collections::VecDeque, vec::Vec};
-use core::{fmt, net::Ipv4Addr};
+use core::{fmt, mem, net::Ipv4Addr};
 
 /// Capçalera Ethernet: destí, origen i tipus.
 pub const ETHERNET_HEADER: usize = 14;
@@ -42,6 +42,20 @@ pub struct Config {
     /// Bits de l'adreça que són de la xarxa.
     pub prefix: u32,
     pub gateway: Option<Ipv4Addr>,
+    /// Servidor de noms. Si no n'hi ha, es prova amb el router, que sol fer-ne.
+    pub name_server: Option<Ipv4Addr>,
+}
+
+impl Config {
+    /// A qui s'ha d'enviar un paquet perquè arribi a `destination`.
+    fn next_hop(&self, destination: Ipv4Addr) -> Option<Ipv4Addr> {
+        let differences = self.address.to_bits() ^ destination.to_bits();
+        if differences.leading_zeros() >= self.prefix {
+            Some(destination)
+        } else {
+            self.gateway
+        }
+    }
 }
 
 /// Cosa que ha passat, per mostrar-la.
@@ -56,6 +70,11 @@ pub enum Notice {
     NoAddress(u64),
     /// Primer ping des que té l'adreça.
     Ping(Ipv4Addr),
+    /// Primer servidor d'hora trobat.
+    TimeServer(Ipv4Addr),
+    /// Mil·lisegons des del 1970 fins que s'ha engegat la placa.
+    BootTime(u64),
+    NoTime(ntp::Failure),
 }
 
 impl fmt::Display for Notice {
@@ -74,6 +93,11 @@ impl fmt::Display for Notice {
                 "ningu no em dona cap adreca IP ({frames} trames rebudes); ho continuo provant"
             ),
             Notice::Ping(source) => write!(f, "primer ping, de {source}"),
+            Notice::TimeServer(server) => write!(f, "{} es {server}", ntp::SERVER),
+            Notice::BootTime(time) => write!(f, "engegada {time} ms despres del 1970"),
+            Notice::NoTime(failure) => {
+                write!(f, "no se l'hora: {failure}; ho continuo provant")
+            }
         }
     }
 }
@@ -82,7 +106,7 @@ impl fmt::Display for Config {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{}/{}", self.address, self.prefix)?;
         match self.gateway {
-            Some(gateway) => write!(f, ", router {gateway}"),
+            Some(gateway) => write!(f, ", gateway {gateway}"),
             None => Ok(()),
         }
     }
@@ -99,9 +123,25 @@ enum Addressing {
     },
 }
 
+/// Aparell de la mateixa xarxa.
+struct Neighbor {
+    address: Ipv4Addr,
+    mac: [u8; 6],
+    expires_at: u64,
+}
+
 pub struct Host {
     mac: [u8; 6],
+    random: fn() -> u64,
     addressing: Addressing,
+    neighbors: VecDeque<Neighbor>,
+    /// Paquets que esperen saber l'adreça Ethernet d'un aparell. Si no respon, es perden:
+    /// qui els envia ja els repeteix.
+    waiting: VecDeque<(Ipv4Addr, Vec<u8>)>,
+    /// Mentre té una adreça.
+    clock: Option<ntp::Client>,
+    has_time_server: bool,
+    has_time_warning: bool,
     /// Per on ha arribat l'últim missatge DHCP: el servidor, o el router que hi porta.
     server_mac: [u8; 6],
     received: u64,
@@ -112,10 +152,11 @@ pub struct Host {
 }
 
 impl Host {
-    /// Sense adreça fixa, la demana al router. `seed` ha de ser un número a l'atzar.
-    pub fn new(mac: [u8; 6], fixed: Option<Config>, seed: u32) -> Self {
+    /// Sense adreça fixa, la demana al router. `random` ha de donar números a l'atzar.
+    pub fn new(mac: [u8; 6], fixed: Option<Config>, random: fn() -> u64) -> Self {
         Self {
             mac,
+            random,
             addressing: match fixed {
                 Some(config) => Addressing::Fixed {
                     config,
@@ -123,8 +164,13 @@ impl Host {
                     next: 0,
                     is_ready: false,
                 },
-                None => Addressing::Automatic(dhcp::Client::new(mac, seed)),
+                None => Addressing::Automatic(dhcp::Client::new(mac, random() as u32)),
             },
+            neighbors: VecDeque::new(),
+            waiting: VecDeque::new(),
+            clock: None,
+            has_time_server: false,
+            has_time_warning: false,
             server_mac: EVERYONE,
             received: 0,
             has_warned: false,
@@ -136,10 +182,12 @@ impl Host {
 
     /// Fins quan es pot esperar una trama abans de tornar a cridar `poll`.
     pub fn deadline(&self) -> u64 {
-        match &self.addressing {
+        let address = match &self.addressing {
             Addressing::Automatic(client) => client.deadline(),
             Addressing::Fixed { next, .. } => *next,
-        }
+        };
+        let clock = self.clock.as_ref().map(ntp::Client::deadline);
+        address.min(clock.unwrap_or(u64::MAX))
     }
 
     /// Fa el que toca a l'hora `now`.
@@ -176,6 +224,88 @@ impl Host {
         {
             self.has_warned = true;
             self.notices.push_back(Notice::NoAddress(self.received));
+        }
+        match self.clock.as_mut().and_then(|clock| clock.poll(now)) {
+            Some(Ok(request)) => self.send_request(&request, now),
+            Some(Err(failure)) => self.receive_time(ntp::Outcome::Failed(failure)),
+            None => {}
+        }
+    }
+
+    fn receive_time(&mut self, outcome: ntp::Outcome) {
+        match outcome {
+            ntp::Outcome::Server(server) if !self.has_time_server => {
+                self.has_time_server = true;
+                self.notices.push_back(Notice::TimeServer(server));
+            }
+            ntp::Outcome::Server(_) => {}
+            ntp::Outcome::BootTime(time) => {
+                self.has_time_warning = false;
+                self.notices.push_back(Notice::BootTime(time));
+            }
+            ntp::Outcome::Failed(failure) if !self.has_time_warning => {
+                self.has_time_warning = true;
+                self.notices.push_back(Notice::NoTime(failure));
+            }
+            ntp::Outcome::Failed(_) => {}
+        }
+    }
+
+    fn send_request(&mut self, request: &ntp::Request, now: u64) {
+        let Some(config) = self.config() else {
+            return;
+        };
+        let packet = udp(
+            (config.address, request.source_port),
+            request.destination,
+            &request.content,
+        );
+        self.route(config, request.destination.0, packet, now);
+    }
+
+    /// Envia un paquet cap a `destination`, directament o a través del router.
+    fn route(&mut self, config: Config, destination: Ipv4Addr, packet: Vec<u8>, now: u64) {
+        const MAX_WAITING: usize = 4;
+        let Some(hop) = config.next_hop(destination) else {
+            return;
+        };
+        let known = self
+            .neighbors
+            .iter()
+            .find(|neighbor| neighbor.address == hop && now < neighbor.expires_at);
+        if let Some(neighbor) = known {
+            return self.send(neighbor.mac, KIND_IPV4, &packet);
+        }
+        if self.waiting.len() == MAX_WAITING {
+            self.waiting.pop_front();
+        }
+        self.waiting.push_back((hop, packet));
+        self.send_arp(EVERYONE, ARP_REQUEST, [0; 6], hop);
+    }
+
+    /// Apunta l'adreça Ethernet d'un aparell, i li envia els paquets que l'esperaven.
+    fn learn(&mut self, address: Ipv4Addr, mac: [u8; 6], now: u64) {
+        const MAX_NEIGHBORS: usize = 16;
+        const VALID_MS: u64 = 60_000;
+        if !is_host(address) || !is_unicast(mac) {
+            return;
+        }
+        self.neighbors
+            .retain(|neighbor| neighbor.address != address);
+        if self.neighbors.len() == MAX_NEIGHBORS {
+            self.neighbors.pop_front();
+        }
+        self.neighbors.push_back(Neighbor {
+            address,
+            mac,
+            expires_at: now + VALID_MS,
+        });
+        for (hop, packet) in mem::take(&mut self.waiting) {
+            if hop == address {
+                self.send(mac, KIND_IPV4, &packet);
+            } else {
+                self.waiting.push_back((hop, packet));
+            }
         }
     }
 
@@ -247,6 +377,9 @@ impl Host {
         }
         self.has_warned = false;
         self.has_been_pinged = false;
+        self.neighbors.clear();
+        self.waiting.clear();
+        self.clock = None;
         let Some(config) = self.config() else {
             return self.notices.push_back(Notice::AddressLost);
         };
@@ -256,6 +389,10 @@ impl Host {
             Addressing::Automatic(_) => Notice::Address(config),
             Addressing::Fixed { .. } => Notice::FixedAddress(config),
         });
+        match config.name_server.or(config.gateway) {
+            Some(server) => self.clock = Some(ntp::Client::new(server, self.random)),
+            None => self.receive_time(ntp::Outcome::Failed(ntp::Failure::NoNameServer)),
+        }
     }
 
     /// Respon a qui pregunta de qui és l'adreça pròpia, i mira si l'adreça fixa ja la té algú.
@@ -289,6 +426,9 @@ impl Host {
         if is_request && self.address() == Some(target.into()) && is_unicast(sender_mac) {
             self.send_arp(sender_mac, ARP_REPLY, sender_mac, sender.into());
         }
+        if self.address() == Some(target.into()) && sender_mac != self.mac {
+            self.learn(sender.into(), sender_mac, now);
+        }
     }
 
     fn send_arp(
@@ -318,10 +458,20 @@ impl Host {
                 self.receive_ping(source_mac, &packet);
             }
             PROTOCOL_UDP => {
-                let ports = (dhcp::SERVER_PORT, dhcp::CLIENT_PORT);
-                let Some(content) = packet.udp_content(ports) else {
+                let Some((from, to, content)) = packet.datagram() else {
                     return;
                 };
+                if (from, to) != (dhcp::SERVER_PORT, dhcp::CLIENT_PORT) {
+                    if is_own && self.address() == Some(packet.destination) {
+                        let reply = ntp::Reply {
+                            source: (packet.source, from),
+                            destination_port: to,
+                            content,
+                        };
+                        self.receive_reply(&reply, now);
+                    }
+                    return;
+                }
                 self.update(|host| {
                     let Addressing::Automatic(client) = &mut host.addressing else {
                         return;
@@ -335,6 +485,13 @@ impl Host {
                 });
             }
             _ => {}
+        }
+    }
+
+    fn receive_reply(&mut self, reply: &ntp::Reply, now: u64) {
+        let clock = self.clock.as_mut();
+        if let Some(outcome) = clock.and_then(|clock| clock.receive(reply, now)) {
+            self.receive_time(outcome);
         }
     }
 
@@ -403,16 +560,18 @@ impl<'a> Packet<'a> {
         })
     }
 
-    /// Contingut d'un datagrama UDP, si va d'un port a l'altre i és vàlid.
-    fn udp_content(&self, (from, to): (u16, u16)) -> Option<&'a [u8]> {
+    /// Ports d'origen i de destí i contingut d'un datagrama UDP, si és vàlid.
+    fn datagram(&self) -> Option<(u16, u16, &'a [u8])> {
         let header = self.content.first_chunk::<UDP_HEADER>()?;
         let size = usize::from(u16::from_be_bytes([header[4], header[5]]));
         let datagram = self.content.get(..size)?;
         let has_checksum = header[6..8] != [0, 0];
-        let is_valid = header[..2] == from.to_be_bytes()
-            && header[2..4] == to.to_be_bytes()
-            && (!has_checksum || udp_checksum(self.source, self.destination, datagram) == 0);
-        is_valid.then(|| datagram.get(UDP_HEADER..))?
+        if has_checksum && udp_checksum(self.source, self.destination, datagram) != 0 {
+            return None;
+        }
+        let from = u16::from_be_bytes([header[0], header[1]]);
+        let to = u16::from_be_bytes([header[2], header[3]]);
+        Some((from, to, datagram.get(UDP_HEADER..)?))
     }
 }
 
@@ -486,6 +645,12 @@ fn checksum(parts: &[&[u8]]) -> u16 {
         sum = (sum & 0xFFFF) + (sum >> 16);
     }
     !(sum as u16)
+}
+
+/// Port d'origen per a una pregunta, a partir d'un número a l'atzar.
+pub fn random_port(number: u64) -> u16 {
+    const FIRST: u16 = 0xC000; // d'aquí en amunt són lliures
+    FIRST | number as u16
 }
 
 /// Si pot ser l'adreça d'un aparell de la xarxa.

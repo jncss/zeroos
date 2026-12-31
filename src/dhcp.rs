@@ -26,6 +26,7 @@ const REJECTED: u8 = 6;
 
 const OPTION_MASK: u8 = 1;
 const OPTION_GATEWAY: u8 = 3;
+const OPTION_NAME_SERVER: u8 = 6;
 const OPTION_HOST_NAME: u8 = 12;
 const OPTION_ADDRESS: u8 = 50;
 const OPTION_LEASE_TIME: u8 = 51;
@@ -202,7 +203,8 @@ impl Client {
         }
         content.extend([OPTION_HOST_NAME, HOST_NAME.len() as u8]);
         content.extend(HOST_NAME);
-        content.extend([OPTION_WANTED, 2, OPTION_MASK, OPTION_GATEWAY]);
+        content.extend([OPTION_WANTED, 3]);
+        content.extend([OPTION_MASK, OPTION_GATEWAY, OPTION_NAME_SERVER]);
         content.push(255);
         content.resize(content.len().max(MIN_SIZE), 0);
 
@@ -296,6 +298,7 @@ impl<'a> Reply<'a> {
                 address,
                 prefix: mask.leading_ones(),
                 gateway: address_option(self.options, OPTION_GATEWAY),
+                name_server: address_option(self.options, OPTION_NAME_SERVER),
             },
             server: self.server?,
             renew_at: at(renew),
