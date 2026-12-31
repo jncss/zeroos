@@ -1,4 +1,4 @@
-//! Temps amb el comptador i el timer genèrics de l'ARM.
+//! Time, using the ARM generic counter and timer.
 
 use crate::smp;
 use core::{
@@ -6,32 +6,32 @@ use core::{
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 
-/// Interrupcions del timer per segon, a cada nucli.
+/// Timer interrupts per second, on each core.
 pub const TICK_HZ: u64 = 100;
 
-/// Un comptador per nucli. Cadascun només l'escriu el seu nucli, a
-/// `on_interrupt`: per això n'hi ha prou amb `load` i `store`.
+/// One counter per core. Each one is only written by its own core, in `on_interrupt`:
+/// that is why `load` and `store` are enough.
 static TICKS: [AtomicU64; smp::CORES] = [const { AtomicU64::new(0) }; smp::CORES];
 
 fn frequency() -> u64 {
     let hz: u64;
-    // SAFETY: només llegeix un registre de sistema.
+    // SAFETY: it only reads a system register.
     unsafe { asm!("mrs {}, cntfrq_el0", out(reg) hz, options(nomem, nostack)) };
     hz
 }
 
-/// Valor actual del comptador, igual per a tots els nuclis.
+/// Current value of the counter, the same for all cores.
 pub fn now() -> u64 {
     let t: u64;
-    // SAFETY: només llegeix un registre de sistema; l'isb evita lectures avançades.
+    // SAFETY: it only reads a system register; the isb prevents early reads.
     unsafe { asm!("isb", "mrs {}, cntpct_el0", out(reg) t, options(nostack)) };
     t
 }
 
-/// Engega la interrupció periòdica del nucli actual.
+/// Starts the periodic interrupt of the current core.
 pub fn init() {
     let first = now() + frequency() / TICK_HZ;
-    // SAFETY: programa el timer físic d'EL1; ENABLE=1, IMASK=0.
+    // SAFETY: it programs the EL1 physical timer; ENABLE=1, IMASK=0.
     unsafe {
         asm!(
             "msr cntp_cval_el0, {}",
@@ -44,13 +44,14 @@ pub fn init() {
     };
 }
 
-/// Atén la interrupció del timer i en programa la següent.
+/// Handles the timer interrupt and programs the next one.
 pub fn on_interrupt() {
     let ticks = &TICKS[smp::core_id()];
     ticks.store(ticks.load(Relaxed) + 1, Relaxed);
 
-    // Suma a partir del termini anterior, no d'ara, perquè no s'acumuli retard.
-    // SAFETY: només toca el timer físic d'EL1; el nou termini abaixa la línia.
+    // Added to the previous deadline, not to the current time, so that delay does not
+    // build up. SAFETY: it only touches the EL1 physical timer; the new deadline lowers
+    // the line.
     unsafe {
         asm!(
             "mrs {t}, cntp_cval_el0",
@@ -64,28 +65,28 @@ pub fn on_interrupt() {
     };
 }
 
-/// Interrupcions del timer que ha atès un nucli.
+/// Timer interrupts handled by a core.
 pub fn ticks(core: usize) -> u64 {
     TICKS[core].load(Relaxed)
 }
 
-/// Passa mil·lisegons a unitats de `now`.
+/// Converts milliseconds to the units of `now`.
 pub fn from_ms(ms: u64) -> u64 {
     ms * frequency() / 1000
 }
 
-/// Mil·lisegons des que s'ha engegat el comptador.
+/// Milliseconds since the counter was started.
 pub fn uptime_ms() -> u64 {
     now() / (frequency() / 1000)
 }
 
-/// Espera activa fins que es compleix una condició. Retorna `false` si passen més de
-/// `timeout_ms` sense complir-se.
+/// Busy-waits until a condition is met. Returns `false` if more than `timeout_ms` go by
+/// without it being met.
 pub fn wait_until(timeout_ms: u64, mut condition: impl FnMut() -> bool) -> bool {
     let deadline = uptime_ms() + timeout_ms;
     loop {
-        // L'hora es mira abans que la condició: si la tasca perd el torn entremig,
-        // no es dona per esgotat un temps en què no s'ha pogut comprovar res.
+        // The time is checked before the condition: if the task is preempted in between,
+        // time in which nothing could be checked does not count as a timeout.
         let expired = uptime_ms() > deadline;
         if condition() {
             return true;
@@ -97,10 +98,10 @@ pub fn wait_until(timeout_ms: u64, mut condition: impl FnMut() -> bool) -> bool 
     }
 }
 
-/// Espera activa, per a esperes molt curtes. No necessita interrupcions.
+/// Busy wait, for very short waits. It does not need interrupts.
 pub fn delay_us(us: u64) {
     let start = now();
-    // +1: arrodoneix amunt, mai espera menys del demanat.
+    // +1: rounds up, never waits less than requested.
     let wait = us * frequency() / 1_000_000 + 1;
     while now() - start < wait {
         core::hint::spin_loop();

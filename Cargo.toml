@@ -18,4 +18,4 @@ panic = "abort"
 [profile.release]
 panic = "abort"
 lto = true
-debug = true # només a l'ELF; no arriba a kernel8.img
+debug = true # only in the ELF; it does not reach kernel8.img

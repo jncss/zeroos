@@ -7,7 +7,7 @@ const GPLEV0: usize = mmio::GPIO + 0x34;
 const GPPUD: usize = mmio::GPIO + 0x94;
 const GPPUDCLK0: usize = mmio::GPIO + 0x98;
 
-/// LED verd de la placa: GPIO 29, actiu a nivell baix (a la Zero 2 W).
+/// Green LED of the board: GPIO 29, active low (on the Zero 2 W).
 const LED: u32 = 29;
 
 #[derive(Clone, Copy)]
@@ -33,15 +33,15 @@ pub fn set_function(pin: u32, function: Function) {
     mmio::write(reg, value | (function as u32) << shift);
 }
 
-/// Funció d'un pin, amb els valors de `Function`.
+/// Function of a pin, with the values of `Function`.
 pub fn function(pin: u32) -> u32 {
     mmio::read(GPFSEL0 + (pin / 10) as usize * 4) >> ((pin % 10) * 3) & 0b111
 }
 
-/// Activa o desactiva la resistència interna d'un pin.
+/// Enables or disables the internal resistor of a pin.
 pub fn set_pull(pin: u32, pull: Pull) {
     let clock = GPPUDCLK0 + (pin / 32) as usize * 4;
-    // Seqüència del manual: cal esperar 150 cicles entre passos.
+    // Sequence from the manual: 150 cycles must pass between steps.
     mmio::write(GPPUD, pull as u32);
     timer::delay_us(5);
     mmio::write(clock, 1 << (pin % 32));
@@ -50,7 +50,7 @@ pub fn set_pull(pin: u32, pull: Pull) {
     mmio::write(clock, 0);
 }
 
-/// Posa el nivell d'un pin de sortida.
+/// Sets the level of an output pin.
 pub fn set_level(pin: u32, high: bool) {
     let register = if high { GPSET0 } else { GPCLR0 };
     mmio::write(register + (pin / 32) as usize * 4, 1 << (pin % 32));

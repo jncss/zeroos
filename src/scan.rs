@@ -1,7 +1,7 @@
-//! Xarxes Wi-Fi trobades: lectura dels avisos que en dona el firmware.
+//! Wi-Fi networks found: parsing of the firmware events that report them.
 //!
-//! El contingut ve de fora, i qualsevol el pot fer malbé a posta: no es dona per bona cap
-//! mida.
+//! The content comes from outside, and anyone can corrupt it on purpose: no size is taken
+//! for granted.
 
 use crate::wpa;
 use alloc::{string::String, vec::Vec};
@@ -9,15 +9,15 @@ use core::fmt;
 
 #[derive(Debug, PartialEq)]
 pub struct Network {
-    /// Buit si la xarxa amaga el nom.
+    /// Empty if the network hides its name.
     pub name: String,
-    /// Adreça del punt d'accés.
+    /// Address of the access point.
     pub address: [u8; 6],
     pub channel: u8,
-    /// Intensitat, en dBm: com més a prop de zero, més forta.
+    /// Strength, in dBm: the closer to zero, the stronger.
     pub signal: i16,
     pub security: Security,
-    /// Element amb els xifratges que accepta, si fa servir WPA2 o WPA3.
+    /// Element with the ciphers it accepts, if it uses WPA2 or WPA3.
     pub rsn: Option<Vec<u8>>,
 }
 
@@ -26,14 +26,14 @@ pub enum Security {
     Open,
     Wep,
     Wpa,
-    /// WPA2 o WPA3.
+    /// WPA2 or WPA3.
     Rsn,
 }
 
 impl fmt::Display for Security {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.pad(match self {
-            Security::Open => "oberta",
+            Security::Open => "open",
             Security::Wep => "WEP",
             Security::Wpa => "WPA",
             Security::Rsn => "WPA2/3",
@@ -41,7 +41,7 @@ impl fmt::Display for Security {
     }
 }
 
-/// Avís del firmware.
+/// Firmware event.
 pub struct Event {
     pub kind: u32,
     pub flags: u16,
@@ -51,8 +51,8 @@ pub struct Event {
 }
 
 impl Event {
-    /// Interpreta un paquet del canal d'avisos: una capçalera de mida variable, una trama
-    /// Ethernet de tipus propi de Broadcom, i l'avís.
+    /// Parses a packet from the event channel: a header of variable size, an Ethernet
+    /// frame of a type specific to Broadcom, and the event.
     pub fn parse(packet: &[u8]) -> Option<Self> {
         const ETHERNET_KIND: usize = 12;
         const BROADCOM: [u8; 2] = [0x88, 0x6C];
@@ -78,19 +78,18 @@ impl Event {
     }
 }
 
-/// Trama Ethernet d'un paquet d'avisos o de dades, després d'una capçalera de mida
-/// variable.
+/// Ethernet frame of an event or data packet, after a header of variable size.
 pub fn frame(packet: &[u8]) -> Option<&[u8]> {
     let start = 4 + *packet.get(3)? as usize * 4;
     packet.get(start..)
 }
 
-/// Afegeix a `networks` les xarxes d'un avís de resultats.
+/// Adds to `networks` those in an event with results.
 pub fn add_results(networks: &mut Vec<Network>, data: &[u8]) {
     const COUNT: usize = 10;
     const RECORDS: usize = 12;
     const RECORD_SIZE: usize = 4;
-    /// Si n'hi ha més, no cabrien enlloc.
+    /// If there are more, they would not fit anywhere.
     const MAX_NETWORKS: usize = 200;
 
     let count = bytes(data, COUNT).map_or(0, u16::from_le_bytes);
@@ -104,7 +103,7 @@ pub fn add_results(networks: &mut Vec<Network>, data: &[u8]) {
             return;
         };
         rest = next;
-        // Un mateix punt d'accés pot sortir més d'un cop: queda el senyal més fort.
+        // The same access point may show up more than once: the strongest signal is kept.
         let known = networks
             .iter()
             .position(|known| known.address == network.address);
@@ -132,7 +131,7 @@ fn parse_network(record: &[u8]) -> Option<Network> {
 
     let name_size = (*record.get(NAME_SIZE)? as usize).min(MAX_NAME);
     let name = record.get(NAME..)?.get(..name_size)?;
-    // Les xarxes 802.11n en diuen el canal a part.
+    // 802.11n networks tell the channel separately.
     let channel = match *record.get(CONTROL_CHANNEL)? {
         0 => *record.get(RADIO_CHANNEL)?,
         channel => channel,
@@ -153,7 +152,7 @@ fn parse_network(record: &[u8]) -> Option<Network> {
     })
 }
 
-/// El nom pot ser qualsevol cosa: se'n treu el que no es pot escriure a la pantalla.
+/// The name can be anything: whatever cannot be shown on the screen is removed.
 fn readable(name: &[u8]) -> String {
     if name.iter().all(|&byte| byte == 0) {
         return String::new();
@@ -164,7 +163,8 @@ fn readable(name: &[u8]) -> String {
         .collect()
 }
 
-/// `elements` és la llista d'elements que anuncia la xarxa. Retorna també l'element RSN.
+/// `elements` is the list of elements announced by the network. Also returns the RSN
+/// element.
 fn security(elements: &[u8], has_key: bool) -> (Security, Option<Vec<u8>>) {
     const RSN: u8 = 48;
     const WPA: [u8; 4] = [0x00, 0x50, 0xF2, 1];

@@ -1,4 +1,5 @@
-//! Data i hora. La placa no té rellotge propi: no les sap fins que li diu la xarxa.
+//! Date and time. The board has no clock of its own: it does not know them until the
+//! network tells it.
 
 use core::{
     fmt,
@@ -7,10 +8,10 @@ use core::{
 
 const DAY: u64 = 86_400;
 
-/// Mil·lisegons des del 1970 fins que s'ha engegat la placa, o 0 si no se sap.
+/// Milliseconds from 1970 until the board was started, or 0 if unknown.
 static BOOT_TIME: AtomicU64 = AtomicU64::new(0);
 
-/// Posa el rellotge a l'hora. Retorna quants mil·lisegons s'ha mogut, si ja hi estava.
+/// Sets the clock. Returns by how many milliseconds it moved, if it was already set.
 pub fn set(boot_time: u64) -> Option<i64> {
     match BOOT_TIME.swap(boot_time, Relaxed) {
         0 => None,
@@ -18,16 +19,16 @@ pub fn set(boot_time: u64) -> Option<i64> {
     }
 }
 
-/// Zona horària.
+/// Time zone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Zone {
     Utc,
-    /// La de l'Europa central, amb horari d'estiu.
+    /// Central European Time, with daylight saving.
     CentralEurope,
 }
 
 impl Zone {
-    /// Zona d'un país, si se sap. A Espanya, la de la península.
+    /// Time zone of a country, if known. For Spain, that of the mainland.
     pub fn of_country(country: [u8; 2]) -> Self {
         match &country {
             b"AD" | b"AT" | b"BE" | b"CH" | b"CZ" | b"DE" | b"DK" | b"ES" | b"FR" | b"HR"
@@ -37,13 +38,13 @@ impl Zone {
         }
     }
 
-    /// Segons d'avançament sobre l'hora universal en el moment `time`.
+    /// Seconds ahead of universal time at the moment `time`.
     fn offset(self, time: u64) -> u64 {
         const HOUR: u64 = 3_600;
         if self == Zone::Utc {
             return 0;
         }
-        // De l'últim diumenge de març al d'octubre, a la 1 de l'hora universal.
+        // From the last Sunday of March to that of October, at 1:00 universal time.
         let (year, ..) = date(time / DAY);
         let change = |month| last_sunday(year, month) * DAY + HOUR;
         if (change(3)..change(10)).contains(&time) {
@@ -54,7 +55,7 @@ impl Zone {
     }
 }
 
-/// Moment, en segons des del 1970, per mostrar-lo en una zona horària.
+/// A moment, in seconds since 1970, to be shown in a time zone.
 pub struct Moment(pub u64, pub Zone);
 
 impl fmt::Display for Moment {
@@ -66,7 +67,7 @@ impl fmt::Display for Moment {
         let (hour, minute, second) = (second / 3_600, second / 60 % 60, second % 60);
         write!(
             f,
-            "{day:02}/{month:02}/{year} {hour:02}:{minute:02}:{second:02}"
+            "{year}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}"
         )?;
         match zone {
             Zone::Utc => write!(f, " UTC"),
@@ -75,7 +76,7 @@ impl fmt::Display for Moment {
     }
 }
 
-/// Any, mes i dia, a partir dels dies des de l'1 de gener de 1970.
+/// Year, month and day, from the days since January 1, 1970.
 fn date(days: u64) -> (u64, u64, u64) {
     let (mut year, mut day) = (1970, days);
     while day >= year_days(year) {
@@ -90,12 +91,12 @@ fn date(days: u64) -> (u64, u64, u64) {
     (year, month, day + 1)
 }
 
-/// Últim diumenge d'un mes de 31 dies, en dies des del 1970.
+/// Last Sunday of a month with 31 days, in days since 1970.
 fn last_sunday(year: u64, month: u64) -> u64 {
     let years: u64 = (1970..year).map(year_days).sum();
     let months: u64 = (1..month).map(|month| month_days(year, month)).sum();
     let last = years + months + 30;
-    // El dia 0 va ser dijous: el 3 era diumenge.
+    // Day 0 was a Thursday: day 3 was a Sunday.
     last - (last + 4) % 7
 }
 

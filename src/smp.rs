@@ -1,11 +1,11 @@
-//! Arrencada i aturada dels quatre nuclis.
+//! Starting and stopping the four cores.
 //!
-//! El firmware deixa els nuclis 1-3 esperant una adreça on saltar, a la primera
-//! pàgina de la RAM. Com que la MMU no la mapeja, es fa en dos passos:
+//! The firmware leaves cores 1-3 waiting for an address to jump to, in the first page of
+//! RAM. Since the MMU does not map it, it is done in two steps:
 //!
-//! 1. `capture`, amb la MMU apagada: salten a `secondary_entry` (`boot.s`), que
-//!    els prepara i els deixa esperant dins del kernel, encara sense caches.
-//! 2. `start`, amb la MMU activa al nucli 0: activen la seva i entren a Rust.
+//! 1. `capture`, with the MMU off: they jump to `secondary_entry` (`boot.s`), which sets them
+//!    up and leaves them waiting inside the kernel, still without caches.
+//! 2. `start`, with the MMU enabled on core 0: they enable theirs and enter Rust.
 
 use crate::{irq, mmu, sched, timer};
 use core::{
@@ -18,49 +18,49 @@ use core::{
 
 pub const CORES: usize = 4;
 
-/// On l'armstub del firmware busca l'adreça de salt del nucli 0; les dels altres
-/// venen a continuació.
+/// Where the firmware's armstub looks for the jump address of core 0; those of the others
+/// follow.
 const SPIN_TABLE: usize = 0xD8;
 
 const START_TIMEOUT_MS: u64 = 500;
 
 unsafe extern "C" {
-    // Definits a boot.s.
+    // Defined in boot.s.
     fn secondary_entry();
     static secondary_release: AtomicU64;
 }
 
-/// Nuclis que ja executen Rust, sense comptar el 0.
+/// Cores already running Rust, not counting core 0.
 static ONLINE: AtomicUsize = AtomicUsize::new(0);
 
-/// Nucli que ha tingut un error fatal, més 1. 0: cap.
+/// Core that had a fatal error, plus 1. 0: none.
 static FATAL: AtomicUsize = AtomicUsize::new(0);
 
-/// Número del nucli que executa la crida (0-3).
+/// Number of the core making the call (0-3).
 pub fn core_id() -> usize {
     let mpidr: usize;
-    // SAFETY: només llegeix un registre de sistema.
+    // SAFETY: it only reads a system register.
     unsafe { asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nomem, nostack)) };
     mpidr & 0x3
 }
 
-/// Pas 1. S'ha de cridar abans de `mmu::init`.
+/// Step 1. Must be called before `mmu::init`.
 pub fn capture() {
     for core in 1..CORES {
         let slot = (SPIN_TABLE + core * size_of::<usize>()) as *mut usize;
-        // SAFETY: és l'adreça que consulta l'armstub, i amb la MMU apagada
-        // l'escriptura va directament a la RAM.
+        // SAFETY: it is the address that the armstub checks, and with the MMU off the
+        // write goes directly to RAM.
         unsafe { slot.write_volatile(secondary_entry as *const () as usize) };
     }
-    // SAFETY: només espera les escriptures i desperta els nuclis.
+    // SAFETY: it only waits for the writes and wakes up the cores.
     unsafe { asm!("dsb sy", "sev", options(nostack)) };
 }
 
-/// Pas 2. Engega els nuclis capturats, que passen a executar tasques. Retorna quants
-/// n'hi ha en marxa, comptant el 0. Cal que la MMU estigui activa.
+/// Step 2. Starts the captured cores, which go on to run tasks. Returns how many are
+/// running, counting core 0. The MMU must be enabled.
 pub fn start() -> usize {
-    // SAFETY: els nuclis que esperen només el llegeixen. Ho fan sense cache, i
-    // per això cal fer arribar el valor fins a la RAM (cvac).
+    // SAFETY: the waiting cores only read it. They do so uncached, and that is why the
+    // value must be pushed all the way to RAM (cvac).
     unsafe {
         secondary_release.store(1, Release);
         asm!(
@@ -79,7 +79,7 @@ pub fn start() -> usize {
     ONLINE.load(Acquire) + 1
 }
 
-/// Hi salten els nuclis 1-3 des de `boot.s`, amb la MMU activa i pila pròpia.
+/// Cores 1-3 jump here from `boot.s`, with the MMU enabled and their own stack.
 #[unsafe(no_mangle)]
 extern "C" fn secondary_main() -> ! {
     irq::init_core();
@@ -89,12 +89,12 @@ extern "C" fn secondary_main() -> ! {
     sched::run()
 }
 
-/// Declara un error fatal en aquest nucli i atura els altres, perquè no tapin el
-/// missatge. Retorna `false` si un altre nucli ja ho havia fet: llavors és
-/// aquest el que s'ha d'aturar.
+/// Declares a fatal error on this core and stops the others, so that they do not bury the
+/// message. Returns `false` if another core had already done so: in that case this one is
+/// the one that must stop.
 pub fn stop_others() -> bool {
     if !mmu::enabled() {
-        return true; // encara no hi ha cap altre nucli en marxa
+        return true; // no other core is running yet
     }
     let me = core_id();
     match FATAL.compare_exchange(0, me + 1, AcqRel, Relaxed) {
@@ -104,12 +104,12 @@ pub fn stop_others() -> bool {
             }
             true
         }
-        // Un segon error mentre s'informava del primer.
+        // A second error while reporting the first one.
         Err(owner) => owner == me + 1,
     }
 }
 
-/// Indica si aquest nucli està informant d'un error fatal.
+/// Tells whether this core is reporting a fatal error.
 pub fn is_fatal() -> bool {
     FATAL.load(Relaxed) == core_id() + 1
 }

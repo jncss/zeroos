@@ -1,8 +1,8 @@
-//! Accés als registres dels perifèrics del BCM2710A1 (RP3A0).
+//! Access to the peripheral registers of the BCM2710A1 (RP3A0).
 
 use core::ptr::{read_volatile, write_volatile};
 
-/// Adreça física dels perifèrics vista des dels nuclis ARM.
+/// Physical address of the peripherals as seen by the ARM cores.
 pub const PERIPHERAL_BASE: usize = 0x3F00_0000;
 
 pub const IRQ: usize = PERIPHERAL_BASE + 0xB200;
@@ -13,15 +13,15 @@ pub const RANDOM: usize = PERIPHERAL_BASE + 0x10_4000;
 pub const SDHOST: usize = PERIPHERAL_BASE + 0x20_2000;
 pub const EMMC: usize = PERIPHERAL_BASE + 0x30_0000;
 
-/// Controlador local dels nuclis ARM (fora del bloc de perifèrics).
+/// Local controller of the ARM cores (outside the peripheral block).
 pub const LOCAL: usize = 0x4000_0000;
 
 pub fn read(addr: usize) -> u32 {
-    // SAFETY: només es crida amb adreces de registres d'aquest mòdul.
+    // SAFETY: it is only called with register addresses from this module.
     unsafe { read_volatile(addr as *const u32) }
 }
 
 pub fn write(addr: usize, value: u32) {
-    // SAFETY: només es crida amb adreces de registres d'aquest mòdul.
+    // SAFETY: it is only called with register addresses from this module.
     unsafe { write_volatile(addr as *mut u32, value) }
 }

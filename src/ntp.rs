@@ -1,6 +1,6 @@
-//! Hora d'internet: busca un servidor i li demana quina hora és (SNTP, RFC 4330).
+//! Internet time: finds a server and asks it for the time (SNTP, RFC 4330).
 //!
-//! No envia ni rep res: qui el fa servir li passa l'hora i els missatges.
+//! It does not send or receive anything: the caller provides the time and the messages.
 
 use crate::{
     dns::{self, Query},
@@ -9,32 +9,32 @@ use crate::{
 use alloc::{vec, vec::Vec};
 use core::{fmt, net::Ipv4Addr};
 
-/// Servidors voluntaris de tot el món: el nom en dona uns quants de propers.
+/// Volunteer servers from all over the world: the name resolves to a few nearby ones.
 pub const SERVER: &str = "pool.ntp.org";
 const PORT: u16 = 123;
 const MESSAGE: usize = 48;
-/// Versió 4, d'un client.
+/// Version 4, from a client.
 const REQUEST: u8 = 4 << 3 | 3;
 const MODE_SERVER: u8 = 4;
 
 const MAX_ATTEMPTS: u32 = 4;
 const ANSWER_WAIT_MS: u64 = 3_000;
-/// Espera entre ajustos. El rellotge de la placa es desvia pocs segons al dia.
+/// Wait between adjustments. The board's clock drifts a few seconds a day.
 const ADJUST_WAIT_MS: u64 = 6 * 3_600_000;
 const MIN_RETRY_MS: u64 = 60_000;
 const MAX_RETRY_MS: u64 = 3_600_000;
 
-/// Segons entre el 1900, d'on compta aquest protocol, i el 1970.
+/// Seconds between 1900, where this protocol starts counting, and 1970.
 const FROM_1900_TO_1970: u64 = 2_208_988_800;
 
-/// Datagrama per enviar.
+/// Datagram to send.
 pub struct Request {
     pub source_port: u16,
     pub destination: (Ipv4Addr, u16),
     pub content: Vec<u8>,
 }
 
-/// Datagrama que ha arribat.
+/// Received datagram.
 pub struct Reply<'a> {
     pub source: (Ipv4Addr, u16),
     pub destination_port: u16,
@@ -43,16 +43,16 @@ pub struct Reply<'a> {
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
-    /// S'ha trobat un servidor.
+    /// A server has been found.
     Server(Ipv4Addr),
-    /// Mil·lisegons des del 1970 fins que s'ha engegat la placa.
+    /// Milliseconds from 1970 until the board was started.
     BootTime(u64),
     Failed(Failure),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Failure {
-    /// No se sap a qui preguntar els noms.
+    /// There is nobody to ask for names.
     NoNameServer,
     NamesSilent(Ipv4Addr),
     NameNotFound,
@@ -64,19 +64,19 @@ pub enum Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Failure::NoNameServer => write!(f, "no hi ha cap servidor de noms (DNS)"),
+            Failure::NoNameServer => write!(f, "there is no name server (DNS)"),
             Failure::NamesSilent(server) => {
-                write!(f, "el servidor de noms {server} no contesta")
+                write!(f, "name server {server} does not answer")
             }
-            Failure::NameNotFound => write!(f, "no s'ha trobat {SERVER}"),
+            Failure::NameNotFound => write!(f, "{SERVER} was not found"),
             Failure::NamesRefused(server, code) => {
-                write!(f, "el servidor de noms {server} no ho sap (codi {code})")
+                write!(f, "name server {server} cannot tell (code {code})")
             }
             Failure::TimeSilent(server) => {
-                write!(f, "el servidor d'hora {server} no contesta")
+                write!(f, "time server {server} does not answer")
             }
             Failure::TimeRefused(server) => {
-                write!(f, "el servidor d'hora {server} ara no la dona")
+                write!(f, "time server {server} cannot give it now")
             }
         }
     }
@@ -84,16 +84,16 @@ impl fmt::Display for Failure {
 
 enum State {
     Idle,
-    /// Busca l'adreça del servidor.
+    /// Looking up the address of the server.
     Naming {
         port: u16,
         query: Query,
     },
-    /// Li demana l'hora.
+    /// Asking it for the time.
     Asking {
         server: Ipv4Addr,
         port: u16,
-        /// Número a l'atzar que ha de tornar la resposta.
+        /// Random number that the reply must return.
         nonce: [u8; 8],
         sent_at: u64,
     },
@@ -103,10 +103,10 @@ pub struct Client {
     name_server: Ipv4Addr,
     random: fn() -> u64,
     state: State,
-    /// Missatges enviats en aquest estat, i quan toca el pròxim.
+    /// Messages sent in this state, and when the next one is due.
     attempts: u32,
     next: u64,
-    /// Espera després del pròxim error.
+    /// Wait after the next failure.
     retry_wait: u64,
 }
 
@@ -122,12 +122,12 @@ impl Client {
         }
     }
 
-    /// Quan s'ha de tornar a cridar `poll`.
+    /// When `poll` must be called again.
     pub fn deadline(&self) -> u64 {
         self.next
     }
 
-    /// Missatge que toca enviar a l'hora `now`, o error si ja no en queden més per provar.
+    /// Message due at time `now`, or an error if there are no attempts left.
     pub fn poll(&mut self, now: u64) -> Option<Result<Request, Failure>> {
         if now < self.next {
             return None;
@@ -163,7 +163,7 @@ impl Client {
                 nonce,
                 sent_at,
             } => {
-                // Cada intent és diferent, per saber quant ha trigat la resposta.
+                // Every attempt is different, to know how long the reply took.
                 *nonce = (self.random)().to_be_bytes();
                 *port = net::random_port((self.random)());
                 *sent_at = now;
@@ -179,7 +179,7 @@ impl Client {
         }))
     }
 
-    /// Atén un datagrama. Els que no són la resposta esperada es descarten.
+    /// Handles a datagram. Those that are not the expected reply are discarded.
     pub fn receive(&mut self, reply: &Reply, now: u64) -> Option<Outcome> {
         match &self.state {
             State::Naming { port, query }
@@ -221,7 +221,7 @@ impl Client {
                         Some(Outcome::BootTime(time.saturating_sub(now)))
                     }
                     None => {
-                        // Demana que no s'hi insisteixi.
+                        // It asks not to be insisted.
                         self.retry_wait = MAX_RETRY_MS;
                         self.fail(now);
                         Some(Outcome::Failed(Failure::TimeRefused(server)))
@@ -232,7 +232,7 @@ impl Client {
         }
     }
 
-    /// Ho deixa estar una estona, cada cop més llarga.
+    /// Gives up for a while, longer each time.
     fn fail(&mut self, now: u64) {
         self.state = State::Idle;
         (self.attempts, self.next) = (0, now + self.retry_wait);
@@ -240,33 +240,33 @@ impl Client {
     }
 }
 
-/// Mil·lisegons des del 1970, si `message` és la resposta a `nonce`, que ha trigat
-/// `elapsed` en total. Dona `Some(None)` si el servidor diu que no sap l'hora.
+/// Milliseconds since 1970, if `message` is the reply to `nonce`, which took `elapsed` in
+/// total. Returns `Some(None)` if the server says it does not know the time.
 fn read_time(message: &[u8], nonce: &[u8; 8], elapsed: u64) -> Option<Option<u64>> {
     const NOT_SYNCHRONIZED: u8 = 3;
     let message = message.first_chunk::<MESSAGE>()?;
     if message[0] & 0b111 != MODE_SERVER || message[24..32] != *nonce {
         return None;
     }
-    let distance = message[1]; // passos fins a un rellotge de referència
+    let distance = message[1]; // hops to a reference clock
     if message[0] >> 6 == NOT_SYNCHRONIZED || !(1..16).contains(&distance) {
         return Some(None);
     }
     let received = timestamp(message, 32)?;
     let answered = timestamp(message, 40)?;
-    // Es compta que l'anada i la tornada han trigat igual.
+    // Assume that both directions took the same time.
     let on_the_way = elapsed.saturating_sub(answered.saturating_sub(received));
     Some(Some(answered + on_the_way / 2))
 }
 
-/// Hora de `message`, en mil·lisegons des del 1970.
+/// Time found in `message`, in milliseconds since 1970.
 fn timestamp(message: &[u8; MESSAGE], offset: usize) -> Option<u64> {
     let word = |i| u32::from_be_bytes([message[i], message[i + 1], message[i + 2], message[i + 3]]);
     let (seconds, fraction) = (word(offset), word(offset + 4));
     if seconds == 0 {
         return None;
     }
-    // El comptador torna a començar el 2036: els números petits ja són de després.
+    // The counter wraps around in 2036: small numbers are already after that.
     let turn = if seconds < 1 << 31 { 1 << 32 } else { 0 };
     let seconds = (u64::from(seconds) + turn).checked_sub(FROM_1900_TO_1970)?;
     Some(seconds * 1000 + ((u64::from(fraction) * 1000) >> 32))

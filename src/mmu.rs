@@ -1,21 +1,21 @@
-//! MMU i caches.
+//! MMU and caches.
 //!
-//! Mapa d'identitat (adreça virtual = física), tret de les piles de les tasques:
+//! Identity map (virtual address = physical), except for the task stacks:
 //!
-//! | Adreces                   | Contingut                | Mapejat com a       |
+//! | Addresses                 | Content                  | Mapped as           |
 //! |---------------------------|--------------------------|---------------------|
-//! | 0x0000_0000 - 0x0000_0FFF | armstub, punters nuls    | res                 |
-//! | 0x0000_1000 - 0x001F_FFFF | piles i kernel           | pàgines de 4 KB     |
-//! | 0x0020_0000 - 0x1BFF_FFFF | RAM lliure               | normal, RW          |
-//! | 0x1C00_0000 - 0x3EFF_FFFF | memòria de la GPU, forats| res                 |
-//! | 0x3F00_0000 - 0x401F_FFFF | perifèrics               | dispositiu, RW      |
-//! | 0x8000_0000 - 0xBFFF_FFFF | piles de les tasques     | pàgines de 4 KB     |
-//! | 0xC000_0000 - 0xFFFF_FFFF | programa (`space.rs`)    | pàgines de 4 KB     |
+//! | 0x0000_0000 - 0x0000_0FFF | armstub, null pointers   | nothing             |
+//! | 0x0000_1000 - 0x001F_FFFF | stacks and kernel        | 4 KB pages          |
+//! | 0x0020_0000 - 0x1BFF_FFFF | free RAM                 | normal, RW          |
+//! | 0x1C00_0000 - 0x3EFF_FFFF | GPU memory, holes        | nothing             |
+//! | 0x3F00_0000 - 0x401F_FFFF | peripherals              | device, RW          |
+//! | 0x8000_0000 - 0xBFFF_FFFF | task stacks              | 4 KB pages          |
+//! | 0xC000_0000 - 0xFFFF_FFFF | program (`space.rs`)     | 4 KB pages          |
 //!
-//! Cada programa té la seva taula de nivell 1, que només es diferencia de la del
-//! kernel en l'últim GB. La resta hi és, però els programes no hi poden accedir.
+//! Each program has its own level 1 table, which only differs from that of the kernel in
+//! the last GB. The rest is there, but programs cannot access it.
 //!
-//! De la memòria de la GPU només se'n mapeja el framebuffer, sense cache.
+//! Of the GPU memory, only the framebuffer is mapped, uncached.
 
 use crate::{heap, lock::Lock, mmio, smp, space};
 use alloc::boxed::Box;
@@ -31,35 +31,34 @@ pub const PAGE: usize = 4 << 10;
 pub const BLOCK: usize = 2 << 20;
 pub const GIB: usize = 1 << 30;
 
-/// Final de la RAM de l'ARM: 512 MB menys gpu_mem de sd/config.txt.
+/// End of the ARM RAM: 512 MB minus gpu_mem in sd/config.txt.
 pub const RAM_END: usize = (512 - 64) << 20;
 
-/// Mida de la pila de cada tasca.
+/// Size of the stack of each task.
 pub const STACK_SIZE: usize = 16 << 10;
-/// Zona on es mapegen les piles de les tasques. Hi cap el doble de tota la RAM.
+/// Area where task stacks are mapped. Twice the whole RAM fits in it.
 const STACKS: usize = 0x8000_0000;
 const _: () = assert!(2 * RAM_END <= GIB);
 
-// Descriptors de les taules.
-pub const TABLE: u64 = 0b11; // nivells 1 i 2: apunta a una altra taula
-const BLOCK_ENTRY: u64 = 0b01; // nivell 2: bloc de 2 MB
-pub const PAGE_ENTRY: u64 = 0b11; // nivell 3: pàgina de 4 KB
-const USER: u64 = 1 << 6; // accessible des d'EL0
+// Table descriptors.
+pub const TABLE: u64 = 0b11; // levels 1 and 2: points to another table
+const BLOCK_ENTRY: u64 = 0b01; // level 2: 2 MB block
+pub const PAGE_ENTRY: u64 = 0b11; // level 3: 4 KB page
+const USER: u64 = 1 << 6; // accessible from EL0
 const READ_ONLY: u64 = 1 << 7;
 const INNER_SHAREABLE: u64 = 0b11 << 8;
 const ACCESSED: u64 = 1 << 10;
-/// La traducció només val per a l'ASID actiu.
+/// The translation is only valid for the active ASID.
 const NOT_GLOBAL: u64 = 1 << 11;
 const NO_EXEC_EL1: u64 = 1 << 53;
 const NO_EXEC_EL0: u64 = 1 << 54;
 
-// Tipus de memòria: índexs de MAIR_EL1 (bits 2-4 del descriptor).
+// Memory types: indexes into MAIR_EL1 (bits 2-4 of the descriptor).
 const NORMAL: u64 = 0 << 2;
 const DEVICE: u64 = 1 << 2;
 const UNCACHED: u64 = 2 << 2;
-/// 0: normal, write-back amb assignació. 1: dispositiu nGnRnE, el mateix
-/// comportament que tenien els perifèrics amb la MMU apagada. 2: normal sense
-/// cache, que agrupa les escriptures.
+/// 0: normal, write-back with allocation. 1: device nGnRnE, the same behavior that
+/// peripherals had with the MMU off. 2: normal uncached, which gathers writes.
 const MAIR: u64 = 0x44_00_FF;
 
 const CODE: u64 = NORMAL | INNER_SHAREABLE | ACCESSED | NO_EXEC_EL0 | READ_ONLY;
@@ -73,8 +72,8 @@ pub const USER_CODE: u64 =
 pub const USER_CONSTANTS: u64 = USER_CODE | NO_EXEC_EL0;
 pub const USER_DATA: u64 = USER_CONSTANTS & !READ_ONLY;
 
-/// TTBR0 amb adreces de 32 bits i pàgines de 4 KB; el recorregut de les taules
-/// passa per la cache. TTBR1 desactivat. Adreces físiques de 32 bits.
+/// TTBR0 with 32-bit addresses and 4 KB pages; table walks go through the cache. TTBR1
+/// disabled. 32-bit physical addresses.
 const TCR: u64 = 32 // T0SZ
     | 0b01 << 8 // IRGN0: write-back
     | 0b01 << 10 // ORGN0: write-back
@@ -84,15 +83,15 @@ const TCR: u64 = 32 // T0SZ
 const SCTLR_MMU: u64 = 1 << 0;
 const SCTLR_DATA_CACHE: u64 = 1 << 2;
 const SCTLR_INSTRUCTION_CACHE: u64 = 1 << 12;
-/// Res que es pugui escriure es pot executar.
+/// Nothing that can be written can be executed.
 const SCTLR_WXN: u64 = 1 << 19;
 
 #[repr(C, align(4096))]
 pub struct Table(UnsafeCell<[u64; 512]>);
 
-// SAFETY: les estàtiques les escriu `init`, abans d'engegar els altres nuclis. Les
-// de la zona de les piles, només qui té `TABLES_LOCK`, i les dels programes, només la
-// tasca que els prepara.
+// SAFETY: statics are written by `init`, before starting the other cores. Those of the
+// stack area, only by whoever holds `TABLES_LOCK`, and those of the programs, only by the
+// task that prepares them.
 unsafe impl Sync for Table {}
 
 impl Table {
@@ -100,10 +99,10 @@ impl Table {
         Self(UnsafeCell::new([0; 512]))
     }
 
-    /// Taula nova, que no mapeja res. `None` si no hi ha prou memòria.
+    /// New table, which maps nothing. `None` if there is not enough memory.
     pub fn allocate() -> Option<Box<Self>> {
-        // SAFETY: una taula plena de zeros és vàlida, i ve de l'assignador amb el
-        // `Layout` que `Box` farà servir per alliberar-la.
+        // SAFETY: a table full of zeros is valid, and it comes from the allocator with the
+        // `Layout` that `Box` will use to free it.
         unsafe {
             let table = heap::allocate_for_program(Layout::new::<Self>()).cast::<Self>();
             (!table.is_null()).then(|| Box::from_raw(table))
@@ -111,12 +110,12 @@ impl Table {
     }
 
     pub fn set(&self, index: usize, descriptor: u64) {
-        // SAFETY: vegeu `Sync`; l'accés a l'array comprova l'índex.
+        // SAFETY: see `Sync`; indexing the array checks the index.
         unsafe { (&raw mut (*self.0.get())[index]).write_volatile(descriptor) };
     }
 
     pub fn get(&self, index: usize) -> u64 {
-        // SAFETY: com a `set`.
+        // SAFETY: as in `set`.
         unsafe { (&raw const (*self.0.get())[index]).read_volatile() }
     }
 
@@ -126,20 +125,20 @@ impl Table {
 }
 
 static LEVEL1: Table = Table::new();
-/// Primer GB: RAM i perifèrics.
+/// First GB: RAM and peripherals.
 static LEVEL2_LOW: Table = Table::new();
-/// Segon GB: controlador local.
+/// Second GB: local controller.
 static LEVEL2_LOCAL: Table = Table::new();
-/// Primers 2 MB: piles i kernel.
+/// First 2 MB: stacks and kernel.
 static LEVEL3: Table = Table::new();
-/// Tercer GB: piles de les tasques.
+/// Third GB: task stacks.
 static LEVEL2_STACKS: Table = Table::new();
 
-/// Protegeix les taules de la zona de les piles.
+/// Protects the tables of the stack area.
 static TABLES_LOCK: Lock = Lock::new();
 
 unsafe extern "C" {
-    // Símbols de linker.ld: només en compta l'adreça.
+    // Symbols from linker.ld: only their address matters.
     static _start: u8;
     static __text_end: u8;
     static __rodata_end: u8;
@@ -155,13 +154,14 @@ macro_rules! address_of {
     };
 }
 
-/// Construeix les taules i activa la MMU i les caches del nucli 0. S'ha de cridar
-/// un sol cop, abans d'activar les interrupcions i d'engegar els altres nuclis. `framebuffer` és la memòria de la pantalla, si n'hi ha.
+/// Builds the tables and enables the MMU and the caches of core 0. Must be called only
+/// once, before enabling interrupts and starting the other cores. `framebuffer` is the
+/// memory of the screen, if there is one.
 pub fn init(framebuffer: Option<Range<usize>>) {
     build_tables(framebuffer);
-    // SAFETY: les taules mapegen al mateix lloc el codi, la pila i els
-    // perifèrics que ja es fan servir. Els altres nuclis encara esperen a
-    // `secondary_entry`, amb les caches apagades.
+    // SAFETY: the tables map the code, the stack and the peripherals already in use to the
+    // same place. The other cores are still waiting in `secondary_entry`, with their caches
+    // off.
     unsafe {
         invalidate_kernel_memory();
         mmu_enable();
@@ -184,8 +184,8 @@ fn build_tables(framebuffer: Option<Range<usize>>) {
         LEVEL2_LOW.set(block / BLOCK, block as u64 | PERIPHERALS | BLOCK_ENTRY);
     }
     if let Some(memory) = framebuffer {
-        // La GPU no veu les caches de l'ARM: sense cache, el que s'hi dibuixa
-        // surt a la pantalla de seguida.
+        // The GPU does not see the ARM caches: uncached, what is drawn shows up on the
+        // screen right away.
         for block in (memory.start & !(BLOCK - 1)..memory.end).step_by(BLOCK) {
             LEVEL2_LOW.set(block / BLOCK, block as u64 | FRAMEBUFFER | BLOCK_ENTRY);
         }
@@ -197,7 +197,7 @@ fn build_tables(framebuffer: Option<Range<usize>>) {
     LEVEL1.set(STACKS / GIB, LEVEL2_STACKS.address() | TABLE);
 }
 
-/// Permisos d'una pàgina dels primers 2 MB, o `None` si no s'ha de mapejar.
+/// Permissions of a page in the first 2 MB, or `None` if it must not be mapped.
 fn first_block_attributes(page: usize) -> Option<u64> {
     if page == 0 || is_stack_guard(page) {
         None
@@ -210,8 +210,8 @@ fn first_block_attributes(page: usize) -> Option<u64> {
     }
 }
 
-/// Indica si l'adreça és a la zona sense mapejar que hi ha sota la pila d'algun
-/// nucli o d'alguna tasca.
+/// Tells whether the address is in the unmapped area below the stack of some core or some
+/// task.
 pub fn is_stack_guard(address: usize) -> bool {
     let page = address & !(PAGE - 1);
     let core_guard = (0..smp::CORES)
@@ -221,13 +221,13 @@ pub fn is_stack_guard(address: usize) -> bool {
     core_guard || task_guard
 }
 
-/// Mapeja la pila d'una tasca a la zona de les piles i en retorna el límit
-/// superior, o `None` si no hi ha memòria per a la taula. `memory` és un bloc de
-/// `STACK_SIZE` bytes, alineat a la seva mida.
+/// Maps the stack of a task in the stack area and returns its upper limit, or `None` if
+/// there is no memory for the table. `memory` is a block of `STACK_SIZE` bytes, aligned
+/// to its size.
 ///
-/// L'adreça es calcula a partir de la física: a cada bloc de la RAM li'n toca el
-/// doble d'espai, i la meitat de sota queda sense mapejar. Així no cal portar cap
-/// registre de quines estan ocupades.
+/// The address is computed from the physical one: each block of RAM gets twice its space,
+/// and the lower half is left unmapped. This way there is no need to keep track of which
+/// ones are in use.
 pub fn map_stack(memory: usize) -> Option<usize> {
     let bottom = stack_bottom(memory);
     TABLES_LOCK.with(|| {
@@ -236,17 +236,17 @@ pub fn map_stack(memory: usize) -> Option<usize> {
             let physical = (memory + offset) as u64;
             table.set(page_index(bottom + offset), physical | DATA | PAGE_ENTRY);
         }
-        // SAFETY: només espera que tots els nuclis puguin veure les entrades. No
-        // cal invalidar res: les entrades no vàlides no es guarden mai a la TLB.
+        // SAFETY: it only waits until all cores can see the entries. Nothing needs to be
+        // invalidated: invalid entries are never kept in the TLB.
         unsafe { asm!("dsb ishst", "isb", options(nostack)) };
         Some(bottom + STACK_SIZE)
     })
 }
 
-/// Desfà `map_stack`.
+/// Undoes `map_stack`.
 ///
 /// # Safety
-/// Cap nucli no ha de fer servir la pila.
+/// No core must be using the stack.
 pub unsafe fn unmap_stack(memory: usize) {
     let bottom = stack_bottom(memory);
     TABLES_LOCK.with(|| {
@@ -256,9 +256,9 @@ pub unsafe fn unmap_stack(memory: usize) {
         for offset in (0..STACK_SIZE).step_by(PAGE) {
             table.set(page_index(bottom + offset), 0);
         }
-        // Tots els nuclis (`is`) n'han d'oblidar la traducció abans que la memòria
-        // es pugui tornar a fer servir.
-        // SAFETY: ja no hi accedeix ningú.
+        // All cores (`is`) must forget its translation before the memory can be used
+        // again.
+        // SAFETY: nobody accesses it anymore.
         unsafe {
             asm!("dsb ishst", options(nostack));
             for offset in (0..STACK_SIZE).step_by(PAGE) {
@@ -273,48 +273,48 @@ fn stack_bottom(memory: usize) -> usize {
     STACKS + 2 * memory + STACK_SIZE
 }
 
-/// Posició d'una adreça a la seva taula de nivell 3.
+/// Position of an address in its level 3 table.
 pub fn page_index(address: usize) -> usize {
     address / PAGE % 512
 }
 
-/// Taula de nivell 3 que correspon a una adreça de la zona de les piles. La
-/// primera vegada la crea; no s'alliberen mai. Cal tenir `TABLES_LOCK`.
+/// Level 3 table for an address in the stack area. It is created the first time; they are
+/// never freed. `TABLES_LOCK` must be held.
 fn stack_table(address: usize) -> Option<&'static Table> {
     let index = (address - STACKS) / BLOCK;
     let entry = LEVEL2_STACKS.get(index);
     if entry != 0 {
-        // SAFETY: l'ha creada aquesta mateixa funció, i no s'allibera mai.
+        // SAFETY: it was created by this same function, and is never freed.
         return Some(unsafe { &*((entry & !(PAGE as u64 - 1)) as *const Table) });
     }
     let table = Box::leak(Table::allocate()?);
-    // SAFETY: els zeros han de ser visibles abans que s'hi pugui arribar.
+    // SAFETY: the zeros must be visible before the table can be reached.
     unsafe { asm!("dsb ishst", options(nostack)) };
     LEVEL2_STACKS.set(index, table.address() | TABLE);
     Some(table)
 }
 
-/// Valor de TTBR0 per a les tasques que no executen cap programa.
+/// Value of TTBR0 for tasks that do not run any program.
 pub fn kernel_tables() -> u64 {
     LEVEL1.address()
 }
 
-/// Copia a la taula de nivell 1 d'un programa el que hi ha a la del kernel. No canvia
-/// mai després d'`init`.
+/// Copies what is in the kernel's level 1 table to that of a program. It never changes
+/// after `init`.
 pub fn copy_kernel_entries(level1: &Table) {
     for index in 0..space::USER.start / GIB {
         level1.set(index, LEVEL1.get(index));
     }
 }
 
-/// Fa que el nucli actual tradueixi les adreces amb unes altres taules.
+/// Makes the current core translate addresses with other tables.
 ///
 /// # Safety
-/// `tables` ha de ser `kernel_tables` o venir d'un `AddressSpace`, que ha de durar
-/// fins que se n'activin unes altres.
+/// `tables` must be `kernel_tables` or come from an `AddressSpace`, which must last until
+/// others are activated.
 pub unsafe fn activate(tables: u64) {
-    // SAFETY: totes les taules mapegen el kernel al mateix lloc. L'ASID, que és a la
-    // part alta del registre, canvia a la vegada que l'adreça.
+    // SAFETY: all tables map the kernel to the same place. The ASID, which is in the high
+    // part of the register, changes at the same time as the address.
     unsafe {
         let current: u64;
         asm!("mrs {}, ttbr0_el1", out(reg) current, options(nomem, nostack));
@@ -324,12 +324,12 @@ pub unsafe fn activate(tables: u64) {
     }
 }
 
-/// Fa que els quatre nuclis puguin executar el codi que s'acaba d'escriure a
-/// `start..start + size`: la cache d'instruccions no veu la de dades.
+/// Lets the four cores execute the code just written to `start..start + size`: the
+/// instruction cache does not see the data cache.
 pub fn sync_code(start: usize, size: usize) {
     const LINE: usize = 64;
-    // SAFETY: netejar les caches no canvia el contingut de la memòria. `civac` i no
-    // `cvau` per l'errata 855873 de l'A53.
+    // SAFETY: cleaning the caches does not change the content of memory. `civac` and not
+    // `cvau` because of A53 erratum 855873.
     unsafe {
         for line in (start & !(LINE - 1)..start + size).step_by(LINE) {
             asm!("dc civac, {}", in(reg) line, options(nostack));
@@ -338,33 +338,33 @@ pub fn sync_code(start: usize, size: usize) {
     }
 }
 
-/// Codi i constants del kernel, que són iguals que al fitxer d'on s'ha carregat.
+/// Code and constants of the kernel, which are identical to the file it was loaded from.
 pub fn kernel_image() -> &'static [u8] {
     let start = address_of!(_start);
-    // SAFETY: està mapejat com a només de lectura.
+    // SAFETY: it is mapped as read-only.
     unsafe { slice::from_raw_parts(start as *const u8, address_of!(__rodata_end) - start) }
 }
 
-/// Indica si el nucli actual té la MMU activa.
+/// Tells whether the current core has the MMU enabled.
 pub fn enabled() -> bool {
     let sctlr: u64;
-    // SAFETY: només llegeix un registre de sistema.
+    // SAFETY: it only reads a system register.
     unsafe { asm!("mrs {}, sctlr_el1", out(reg) sctlr, options(nomem, nostack)) };
     sctlr & SCTLR_MMU != 0
 }
 
-/// Descarta de les caches tota la memòria que fa servir el kernel. Fins ara s'ha
-/// escrit directament a la RAM, i una línia antiga ho podria tapar: cal invalidar
-/// (ivac) i no netejar, perquè la còpia bona és la de la RAM.
+/// Discards from the caches all the memory used by the kernel. Until now it has been
+/// written directly to RAM, and an old line could hide it: it must be invalidated (ivac)
+/// and not cleaned, because the good copy is the one in RAM.
 ///
 /// # Safety
-/// Cap nucli no pot tenir encara les caches activades.
+/// No core can have its caches enabled yet.
 unsafe fn invalidate_kernel_memory() {
-    // SAFETY: ho garanteix qui crida.
+    // SAFETY: guaranteed by the caller.
     unsafe {
         asm!(
             "dsb sy",
-            "mrs {line}, ctr_el0",              // DminLine: log2 de paraules
+            "mrs {line}, ctr_el0",              // DminLine: log2 of words
             "ubfx {line}, {line}, #16, #4",
             "mov {tmp}, #4",
             "lsl {line}, {tmp}, {line}",
@@ -382,17 +382,16 @@ unsafe fn invalidate_kernel_memory() {
     };
 }
 
-/// Activa la MMU i les caches del nucli actual amb les taules ja construïdes.
+/// Enables the MMU and the caches of the current core with the tables already built.
 ///
-/// La fan servir tots els nuclis. Els nuclis 1-3 la criden des de `boot.s` quan
-/// encara no tenen pila: per això és `naked` i només toca x0 i x1.
+/// It is used by all cores. Cores 1-3 call it from `boot.s` when they still have no stack:
+/// that is why it is `naked` and only touches x0 and x1.
 ///
-/// L'armstub del firmware ja ha posat el bit SMPEN a cada nucli, sense el qual
-/// l'A53 no manté la coherència de les caches.
+/// The firmware's armstub has already set the SMPEN bit on each core, without which the A53
+/// does not keep the caches coherent.
 ///
 /// # Safety
-/// Les taules han d'estar construïdes i mapejar el codi actual a la mateixa
-/// adreça.
+/// The tables must be built and map the current code to the same address.
 #[unsafe(no_mangle)]
 #[unsafe(naked)]
 unsafe extern "C" fn mmu_enable() {

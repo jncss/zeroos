@@ -1,85 +1,84 @@
-//! Crides al kernel. Aquest fitxer el fan servir tant el kernel com els programes.
+//! System calls. This file is used by both the kernel and the programs.
 //!
-//! Es fan amb `svc #0`: el número de crida va a x8 i els arguments, a partir de x0. El
-//! resultat torna a x0, i la resta de registres no canvien. Si la crida falla, el
-//! resultat és un `Error`.
+//! They are made with `svc #0`: the call number goes in x8 and the arguments, from x0
+//! onwards. The result comes back in x0, and the other registers do not change. If the call
+//! fails, the result is an `Error`.
 //!
-//! Els textos són UTF-8 i es passen amb dos arguments: adreça i mida. Els camins
-//! comencen a l'arrel de la microSD i se separen amb `/`.
+//! Texts are UTF-8 and are passed as two arguments: address and size. Paths start at the
+//! root of the microSD card and are separated by `/`.
 //!
-//! Els fitxers, les carpetes i els programes que se n'engeguen s'identifiquen amb un
-//! número que dona el kernel, i que val fins que es fa `CLOSE` o s'acaba el programa.
+//! Files, directories and started programs are identified by a number given by the kernel,
+//! which is valid until `CLOSE` is called or the program ends.
 
-/// Acaba el programa. x0: codi de sortida, 0 si tot ha anat bé.
+/// Ends the program. x0: exit code, 0 if everything went well.
 pub const EXIT: usize = 0;
-/// Escriu un text a la consola. x0, x1: text. Retorna els bytes escrits, que no són mai
-/// més de `MAX_WRITE`.
+/// Writes a text to the console. x0, x1: text. Returns the bytes written, which are never
+/// more than `MAX_WRITE`.
 pub const WRITE: usize = 1;
-/// Adorm el programa. x0: mil·lisegons.
+/// Puts the program to sleep. x0: milliseconds.
 pub const SLEEP_MS: usize = 2;
-/// Retorna els mil·lisegons que fa que la placa està engegada.
+/// Returns how many milliseconds the board has been running.
 pub const UPTIME_MS: usize = 3;
-/// Copia el text amb què s'ha engegat el programa. x0, x1: on, i quant hi cap. Retorna
-/// la mida total del text, encara que no hi càpiga sencer.
+/// Copies the text the program was started with. x0, x1: where, and how much fits. Returns
+/// the total size of the text, even if it does not fit.
 pub const ARGUMENTS: usize = 4;
 
-/// Demana memòria. x0: bytes. Retorna l'adreça, múltiple de 64 KB, d'una zona plena de
-/// zeros i arrodonida a pàgines de 4 KB.
+/// Allocates memory. x0: bytes. Returns the address, a multiple of 64 KB, of a region full
+/// of zeros and rounded up to 4 KB pages.
 pub const ALLOCATE: usize = 5;
-/// Torna una zona de memòria sencera. x0: l'adreça que havia donat `ALLOCATE`.
+/// Gives back a whole memory region. x0: the address returned by `ALLOCATE`.
 pub const FREE: usize = 6;
 
-/// Obre un fitxer. x0, x1: camí. Retorna el número.
+/// Opens a file. x0, x1: path. Returns the number.
 pub const OPEN_FILE: usize = 7;
-/// Obre una carpeta. x0, x1: camí. Retorna el número. El contingut es llegeix com si fos
-/// un fitxer, amb una entrada darrere l'altra. Cadascuna té: mida (8 bytes), 1 si és una
-/// carpeta o 0 si no (1 byte), mida del nom (2 bytes) i nom. Els números són
-/// little-endian.
+/// Opens a directory. x0, x1: path. Returns the number. The content is read as if it were
+/// a file, one entry after another. Each one has: size (8 bytes), 1 if it is a directory
+/// or 0 if not (1 byte), size of the name (2 bytes) and name. Numbers are little-endian.
 pub const OPEN_DIRECTORY: usize = 8;
-/// Retorna la mida del contingut. x0: número de fitxer o carpeta.
+/// Returns the size of the content. x0: number of a file or directory.
 pub const SIZE: usize = 9;
-/// Llegeix un tros. x0: número de fitxer o carpeta; x1: posició on comença; x2, x3: on
-/// es copia, i quants bytes. Retorna els bytes llegits, que no són mai més de
-/// `MAX_READ`. 0 vol dir que ja no n'hi ha més.
+/// Reads a chunk. x0: number of a file or directory; x1: starting position; x2, x3: where
+/// to copy it, and how many bytes. Returns the bytes read, which are never more than
+/// `MAX_READ`. 0 means that there are no more.
 pub const READ: usize = 10;
 
-/// Engega un altre programa. x0, x1: camí; x2, x3: text que rebrà amb `ARGUMENTS`.
-/// Retorna el número, sense esperar que acabi.
+/// Starts another program. x0, x1: path; x2, x3: text it will get with `ARGUMENTS`.
+/// Returns the number, without waiting for it to end.
 pub const START: usize = 11;
-/// Espera que acabi un programa. x0: número. Retorna el codi de sortida, de 32 bits, o
-/// `FAULTED` si l'ha aturat el kernel.
+/// Waits for a program to end. x0: number. Returns the exit code, of 32 bits, or
+/// `FAULTED` if the kernel stopped it.
 pub const WAIT: usize = 12;
-/// Oblida un número. x0: número. Si és d'un programa, no l'atura.
+/// Forgets a number. x0: number. If it belongs to a program, it does not stop it.
 pub const CLOSE: usize = 13;
 
-/// El que s'escriu en una sola crida surt seguit, sense barrejar-se amb res més.
+/// What is written in a single call comes out together, not mixed with anything else.
 pub const MAX_WRITE: usize = 256;
 pub const MAX_READ: usize = 32 << 10;
-/// Mida màxima dels camins i dels arguments.
+/// Maximum size of paths and arguments.
 pub const MAX_TEXT: usize = 1024;
-/// Números que pot tenir ocupats alhora un programa.
+/// Numbers a program can have in use at the same time.
 pub const MAX_HANDLES: usize = 16;
 
 pub const FAULTED: usize = 1 << 32;
 
-/// Per què ha fallat una crida. El primer es representa amb `usize::MAX`, el segon amb
-/// `usize::MAX - 1`, i així successivament.
+/// Why a call failed. The first one is represented by `usize::MAX`, the second one by
+/// `usize::MAX - 1`, and so on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Error {
-    /// La crida no existeix o algun argument és incorrecte.
+    /// The call does not exist or some argument is wrong.
     Invalid,
     NotFound,
     NotAFile,
     NotADirectory,
-    /// La microSD no es pot llegir, o té el sistema de fitxers malmès.
+    /// The microSD card cannot be read, or its file system is damaged.
     Card,
     NoMemory,
     NotExecutable,
-    /// Hi ha massa programes en marxa, o massa números ocupats.
+    /// There are too many programs running, or too many numbers in use.
     TooMany,
 }
 
-// Cada banda només en fa servir una part.
+// Each side only uses a part of it.
 #[allow(dead_code)]
 impl Error {
     const ALL: [Self; 8] = [
@@ -93,12 +92,12 @@ impl Error {
         Self::TooMany,
     ];
 
-    /// El valor de x0 que correspon a un resultat.
+    /// The value of x0 for a result.
     pub fn encode(result: Result<usize, Self>) -> usize {
         result.unwrap_or_else(|error| usize::MAX - error as usize)
     }
 
-    /// Desfà `encode`.
+    /// Undoes `encode`.
     pub fn decode(value: usize) -> Result<usize, Self> {
         match Self::ALL.get(usize::MAX - value) {
             Some(&error) => Err(error),

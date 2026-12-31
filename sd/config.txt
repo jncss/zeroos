@@ -1,19 +1,19 @@
-# Arrencada baremetal de zeroos a la Raspberry Pi Zero 2 W
+# Bare-metal boot of zeroos on the Raspberry Pi Zero 2 W
 arm_64bit=1
 kernel=kernel8.img
 
-# El firmware actual carrega els kernels de 64 bits a 0x200000 si no s'indica
-# res. Ha de coincidir amb KERNEL_ADDR de linker.ld.
+# The current firmware loads 64-bit kernels at 0x200000 unless told otherwise. Must match
+# KERNEL_ADDR in linker.ld.
 kernel_address=0x80000
 
-# Rellotge de la PL011. Ha de coincidir amb CLOCK_HZ de src/uart.rs.
+# PL011 clock. Must match CLOCK_HZ in src/uart.rs.
 enable_uart=1
 init_uart_clock=48000000
 
-# Memòria reservada a la GPU, en MB. Ha de coincidir amb RAM_END de src/mmu.rs.
+# Memory reserved for the GPU, in MB. Must match RAM_END in src/mmu.rs.
 gpu_mem=64
 
-# HDMI: activa la sortida encara que no es detecti el monitor en arrencar, i
-# sense marges negres.
+# HDMI: enables the output even if the monitor is not detected at boot, and without
+# black borders.
 hdmi_force_hotplug=1
 disable_overscan=1

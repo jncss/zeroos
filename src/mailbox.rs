@@ -1,4 +1,4 @@
-//! Peticions al firmware de la GPU (canal de propietats de la mailbox).
+//! Requests to the GPU firmware (property channel of the mailbox).
 
 use crate::{mmio, timer};
 use core::arch::asm;
@@ -13,20 +13,20 @@ const FULL: u32 = 1 << 31;
 
 const PROPERTY_CHANNEL: u32 = 8;
 const SUCCESS: u32 = 0x8000_0000;
-/// La GPU veu la RAM, sense passar per la seva cache, a partir d'aquí.
+/// The GPU sees the RAM, bypassing its cache, from here on.
 const GPU_UNCACHED: u32 = 0xC000_0000;
 const TIMEOUT_MS: u64 = 1000;
 
-/// Petició i resposta: la GPU contesta al mateix buffer. L'alineació és
-/// obligatòria: els 4 bits baixos de l'adreça porten el número de canal.
+/// Request and response: the GPU answers in the same buffer. The alignment is mandatory:
+/// the 4 low bits of the address hold the channel number.
 #[repr(C, align(16))]
 pub struct Message<const N: usize>(pub [u32; N]);
 
-/// Envia la petició i n'espera la resposta. Retorna `false` si el firmware la
-/// rebutja o no contesta.
+/// Sends the request and waits for the response. Returns `false` if the firmware rejects it
+/// or does not answer.
 ///
-/// Només es pot cridar abans de `mmu::init`: la GPU no veu les caches de l'ARM,
-/// i aquí no es netegen.
+/// It can only be called before `mmu::init`: the GPU does not see the ARM caches, and they
+/// are not cleaned here.
 pub fn call<const N: usize>(message: &mut Message<N>) -> bool {
     let pointer = message.0.as_mut_ptr();
     let request = pointer as u32 | GPU_UNCACHED | PROPERTY_CHANNEL;
@@ -46,7 +46,7 @@ pub fn call<const N: usize>(message: &mut Message<N>) -> bool {
                 return false;
             }
         }
-        // Podria quedar-hi una resposta d'una petició del firmware mateix.
+        // There could be a response left from a request made by the firmware itself.
         if mmio::read(READ) == request {
             break;
         }
@@ -55,36 +55,37 @@ pub fn call<const N: usize>(message: &mut Message<N>) -> bool {
     message.0[1] == SUCCESS
 }
 
-/// Adreça on s'acaba la RAM que el firmware deixa a l'ARM; la resta és de la GPU.
-/// Només es pot cridar abans de `mmu::init`.
+/// Address where the RAM that the firmware leaves to the ARM ends; the rest is for the GPU.
+/// It can only be called before `mmu::init`.
 pub fn arm_memory_end() -> Option<usize> {
     #[rustfmt::skip]
     let mut message = Message([
         8 * 4, 0,
-        0x10005, 8, 0, 0, 0, // resposta: adreça a 5 i mida a 6
+        0x10005, 8, 0, 0, 0, // response: address at 5 and size at 6
         0,
     ]);
     call(&mut message).then(|| message.0[5] as usize + message.0[6] as usize)
 }
 
-/// Engega la microSD i retorna la freqüència màxima, en Hz, del rellotge principal de la
-/// GPU, del qual surt el de la targeta. El firmware el pot abaixar en qualsevol moment,
-/// però mai passar-ne. Només es pot cridar abans de `mmu::init`.
+/// Powers up the microSD card and returns the maximum frequency, in Hz, of the main clock
+/// of the GPU, from which the card clock is derived. The firmware may lower it at any
+/// time, but never exceed it. It can only be called before `mmu::init`.
 pub fn sd_clock() -> Option<u32> {
     const GET_MAX_RATE: u32 = 0x30004;
     const CORE: u32 = 4;
-    // Normalment ja està engegada: tant és si el firmware no coneix la petició.
+    // Normally it is already on: it does not matter if the firmware does not know the
+    // request.
     #[rustfmt::skip]
     call(&mut Message([
         8 * 4, 0,
-        0x28001, 8, 0, 0, 0b11, // alimentació de la targeta: engega i espera
+        0x28001, 8, 0, 0, 0b11, // power of the card: turn on and wait
         0,
     ]));
     clock_rate(GET_MAX_RATE, CORE)
 }
 
-/// Engega el rellotge del controlador del Wi-Fi i en retorna la freqüència, en Hz.
-/// Només es pot cridar abans de `mmu::init`.
+/// Starts the clock of the Wi-Fi controller and returns its frequency, in Hz. It can only
+/// be called before `mmu::init`.
 pub fn wifi_clock() -> Option<u32> {
     const GET_RATE: u32 = 0x30002;
     const EMMC: u32 = 1;
@@ -101,15 +102,15 @@ fn clock_rate(request: u32, clock: u32) -> Option<u32> {
     #[rustfmt::skip]
     let mut message = Message([
         8 * 4, 0,
-        request, 8, 0, clock, 0, // resposta a 6
+        request, 8, 0, clock, 0, // response at 6
         0,
     ]);
     (call(&mut message) && message.0[6] != 0).then_some(message.0[6])
 }
 
-/// Acaba les escriptures pendents i fa saber al compilador que el contingut del
-/// buffer pot canviar.
+/// Completes pending writes and lets the compiler know that the content of the buffer may
+/// change.
 fn memory_barrier(buffer: *mut u32) {
-    // SAFETY: no executa res més que la barrera.
+    // SAFETY: it does nothing but the barrier.
     unsafe { asm!("dsb sy", "/* {} */", in(reg) buffer, options(nostack)) };
 }

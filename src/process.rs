@@ -1,8 +1,8 @@
-//! Programes en mode usuari (EL0).
+//! User mode programs (EL0).
 //!
-//! Un programa s'executa dins d'una tasca normal. Només veu la seva memòria, i per a
-//! tota la resta ha de cridar el kernel amb `svc` (vegeu programs/src/abi.rs). Si fa
-//! res que no pot fer, s'atura ell sol i el kernel continua.
+//! A program runs inside a normal task. It only sees its own memory, and for everything
+//! else it has to call the kernel with `svc` (see programs/src/abi.rs). If it does
+//! anything it is not allowed to, only that program stops and the kernel goes on.
 
 use crate::{
     abi, console, elf, fat, heap, irq, println, sched,
@@ -19,14 +19,14 @@ use core::{
     },
 };
 
-/// Més que això no es pot dormir d'una vegada: uns 49 dies.
+/// It is not possible to sleep longer than this at once: about 49 days.
 const MAX_SLEEP_MS: usize = u32::MAX as usize;
 
-/// Estat del processador a EL0: mode EL0t en AArch64, amb les IRQ activades. La
-/// resta d'excepcions asíncrones queden emmascarades, com al kernel.
+/// Processor state in EL0: EL0t mode in AArch64, with IRQs enabled. The other asynchronous
+/// exceptions stay masked, as in the kernel.
 const USER_PSTATE: u64 = 0x340;
 
-// Classes d'excepció (camp EC d'ESR_EL1).
+// Exception classes (EC field of ESR_EL1).
 const CLASS_UNKNOWN: u64 = 0x00;
 const CLASS_WAIT: u64 = 0x01;
 const CLASS_FLOATING_POINT: u64 = 0x07;
@@ -37,8 +37,8 @@ const CLASS_UNALIGNED_PC: u64 = 0x22;
 const CLASS_DATA_ABORT: u64 = 0x24;
 const CLASS_BREAKPOINT: u64 = 0x3C;
 
-/// Registres del programa mentre no s'executa. `user_run` i `user_exit` (`boot.s`)
-/// en depenen de l'ordre.
+/// Registers of the program while it is not running. `user_run` and `user_exit` (`boot.s`)
+/// depend on their order.
 #[repr(C)]
 #[derive(Default)]
 struct Registers {
@@ -46,14 +46,14 @@ struct Registers {
     stack_pointer: usize,
     program_counter: usize,
     pstate: u64,
-    /// Causa de l'última excepció.
+    /// Cause of the last exception.
     syndrome: u64,
-    /// Adreça que l'ha provocada, si és un accés a memòria.
+    /// Address that caused it, if it is a memory access.
     fault_address: usize,
 }
 
 unsafe extern "C" {
-    // Definida a boot.s.
+    // Defined in boot.s.
     fn user_run(registers: *mut Registers);
 }
 
@@ -105,21 +105,21 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
             Error::File(error) => return error.fmt(f),
-            Error::NotExecutable => "no es un executable ELF valid",
-            Error::Memory(space::Error::BadAddress) => "demana unes adreces que no pot tenir",
-            Error::Memory(space::Error::NoMemory) => "no hi ha prou memoria",
-            Error::Memory(space::Error::TooMany) => "hi ha massa programes en marxa",
+            Error::NotExecutable => "it is not a valid ELF executable",
+            Error::Memory(space::Error::BadAddress) => "it asks for addresses it cannot have",
+            Error::Memory(space::Error::NoMemory) => "not enough memory",
+            Error::Memory(space::Error::TooMany) => "too many programs running",
         })
     }
 }
 
-/// Com ha acabat un programa.
+/// How a program ended.
 pub enum Exit {
     Code(i32),
     Fault(Fault),
 }
 
-/// Error que ha aturat un programa.
+/// Error that stopped a program.
 pub struct Fault {
     syndrome: u64,
     address: usize,
@@ -129,8 +129,8 @@ pub struct Fault {
 impl fmt::Display for Exit {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Exit::Code(code) => write!(f, "acabat amb el codi {code}"),
-            Exit::Fault(fault) => write!(f, "aturat, {fault}"),
+            Exit::Code(code) => write!(f, "ended with code {code}"),
+            Exit::Fault(fault) => write!(f, "stopped, {fault}"),
         }
     }
 }
@@ -141,23 +141,23 @@ impl fmt::Display for Fault {
         let class = exception_class(self.syndrome);
         match class {
             CLASS_UNKNOWN | CLASS_WAIT | CLASS_SYSTEM_REGISTER => {
-                write!(f, "instruccio desconeguda o reservada al kernel")
+                write!(f, "instruction unknown or reserved to the kernel")
             }
-            CLASS_FLOATING_POINT => write!(f, "els registres de coma flotant no es poden usar"),
-            CLASS_INSTRUCTION_ABORT => write!(f, "execucio no permesa a {address:#x}"),
-            CLASS_UNALIGNED_PC => write!(f, "salt a una adreca mal alineada"),
+            CLASS_FLOATING_POINT => write!(f, "floating-point registers cannot be used"),
+            CLASS_INSTRUCTION_ABORT => write!(f, "execution not allowed at {address:#x}"),
+            CLASS_UNALIGNED_PC => write!(f, "jump to a misaligned address"),
             CLASS_DATA_ABORT if AddressSpace::is_stack_guard(address) => {
-                write!(f, "desbordament de pila")
+                write!(f, "stack overflow")
             }
             CLASS_DATA_ABORT => {
                 let is_write = self.syndrome & 1 << 6 != 0;
-                let action = if is_write { "escriptura" } else { "lectura" };
-                write!(f, "{action} no permesa a {address:#x}")
+                let action = if is_write { "write" } else { "read" };
+                write!(f, "{action} not allowed at {address:#x}")
             }
-            CLASS_BREAKPOINT => write!(f, "instruccio brk"),
-            _ => write!(f, "excepcio de classe {class:#04x}"),
+            CLASS_BREAKPOINT => write!(f, "brk instruction"),
+            _ => write!(f, "exception of class {class:#04x}"),
         }?;
-        write!(f, " (instruccio a {:#x})", self.program_counter)
+        write!(f, " (instruction at {:#x})", self.program_counter)
     }
 }
 
@@ -165,7 +165,7 @@ fn exception_class(syndrome: u64) -> u64 {
     syndrome >> 26 & 0x3F
 }
 
-/// Programa a la memòria, a punt per executar-se.
+/// Program in memory, ready to run.
 pub struct Process {
     space: AddressSpace,
     registers: Registers,
@@ -173,20 +173,20 @@ pub struct Process {
     handles: [Option<Handle>; abi::MAX_HANDLES],
 }
 
-/// El que un programa identifica amb un número: la posició a `Process::handles`.
+/// What a program identifies with a number: the position in `Process::handles`.
 enum Handle {
     File(fat::File),
-    /// Contingut, en el format d'`abi::OPEN_DIRECTORY`.
+    /// Content, in the format of `abi::OPEN_DIRECTORY`.
     Directory(Vec<u8>),
-    /// Resultat d'un programa que ha engegat aquest, com el retorna `abi::WAIT`.
-    /// `RUNNING` si encara no ha acabat.
+    /// Result of a program started by this one, as returned by `abi::WAIT`. `RUNNING` if it
+    /// has not ended yet.
     Child(Arc<AtomicUsize>),
 }
 
 const RUNNING: usize = usize::MAX;
 
 impl Process {
-    /// Carrega un programa de la microSD.
+    /// Loads a program from the microSD card.
     pub fn load(path: &str, arguments: String) -> Result<Self, Error> {
         let mut space = AddressSpace::new()?;
         let image = fat::read(path)?;
@@ -208,22 +208,22 @@ impl Process {
         })
     }
 
-    /// L'executa fins que acaba. S'ha de cridar des d'una tasca.
+    /// Runs it until it ends. Must be called from a task.
     pub fn run(mut self) -> Exit {
-        // SAFETY: el kernel no el fa servir. Es posa a zero perquè el programa no hi
-        // trobi el valor d'un d'anterior.
+        // SAFETY: the kernel does not use it. It is cleared so that the program does not
+        // find the value of a previous one.
         unsafe { asm!("msr tpidr_el0, xzr", options(nomem, nostack)) };
         let mut running = Running {
             registers: self.registers,
             arguments: &self.arguments,
             handles: &mut self.handles,
         };
-        // SAFETY: `run_until_exit` no substitueix l'espai d'adreces.
+        // SAFETY: `run_until_exit` does not replace the address space.
         unsafe { sched::with_space(&mut self.space, |space| running.run_until_exit(space)) }
     }
 }
 
-/// Un `Process` sense l'espai d'adreces, que és actiu mentre s'executa.
+/// A `Process` without the address space, which is active while it runs.
 struct Running<'a> {
     registers: Registers,
     arguments: &'a str,
@@ -233,8 +233,8 @@ struct Running<'a> {
 impl Running<'_> {
     fn run_until_exit(&mut self, space: &mut AddressSpace) -> Exit {
         loop {
-            // SAFETY: l'espai d'adreces del programa està actiu, i `pstate` és d'EL0: el
-            // programa no el pot canviar, tret dels bits de condició.
+            // SAFETY: the address space of the program is active, and `pstate` is that of
+            // EL0: the program cannot change it, except for the condition bits.
             unsafe { user_run(&mut self.registers) };
             irq::enable();
 
@@ -326,7 +326,7 @@ impl Running<'_> {
             abi::WAIT => match self.handle(a)? {
                 Handle::Child(result) => loop {
                     match result.load(Acquire) {
-                        RUNNING => sched::sleep_ms(1), // fins al tick següent
+                        RUNNING => sched::sleep_ms(1), // until the next tick
                         result => return Ok(result),
                     }
                 },
@@ -347,7 +347,7 @@ impl Running<'_> {
             .ok_or(abi::Error::Invalid)
     }
 
-    /// Guarda el que crea `create` i en retorna el número.
+    /// Stores what `create` creates and returns its number.
     fn open(
         &mut self,
         create: impl FnOnce() -> Result<Handle, abi::Error>,
@@ -365,12 +365,12 @@ impl Running<'_> {
     }
 }
 
-/// Resultat d'una crida que només pot anar bé o tenir algun argument incorrecte.
+/// Result of a call that can only go well or have some wrong argument.
 fn check(is_valid: bool) -> Result<usize, abi::Error> {
     is_valid.then_some(0).ok_or(abi::Error::Invalid)
 }
 
-/// Copia un text de la memòria del programa.
+/// Copies a text from the memory of the program.
 fn read_text(space: &AddressSpace, address: usize, size: usize) -> Result<String, abi::Error> {
     check(size <= abi::MAX_TEXT)?;
     let mut text = vec![0; size];
@@ -378,18 +378,18 @@ fn read_text(space: &AddressSpace, address: usize, size: usize) -> Result<String
     String::from_utf8(text).map_err(|_| abi::Error::Invalid)
 }
 
-/// Engega un programa en una tasca pròpia. Els errors en carregar-lo es veuen aquí; el
-/// resultat es posarà al valor que retorna.
+/// Starts a program in its own task. Errors while loading it are seen here; the result
+/// will be stored in the returned value.
 fn start(path: String, arguments: String) -> Result<Arc<AtomicUsize>, Error> {
     let process = Process::load(&path, arguments)?;
     let result = Arc::new(AtomicUsize::new(RUNNING));
     let child_result = result.clone();
-    let is_started = sched::spawn("programa", move || {
+    let is_started = sched::spawn("program", move || {
         let exit = process.run();
         let result = match &exit {
             Exit::Code(code) => *code as u32 as usize,
             Exit::Fault(_) => {
-                println!("programa {path}: {exit}");
+                println!("program {path}: {exit}");
                 abi::FAULTED
             }
         };
@@ -402,7 +402,7 @@ fn start(path: String, arguments: String) -> Result<Arc<AtomicUsize>, Error> {
     }
 }
 
-/// Passa el contingut d'una carpeta al format d'`abi::OPEN_DIRECTORY`.
+/// Converts the content of a directory to the format of `abi::OPEN_DIRECTORY`.
 fn encode_directory(entries: &[fat::Entry]) -> Result<Vec<u8>, fat::Error> {
     let size = entries.iter().map(|entry| 11 + entry.name.len()).sum();
     let mut content = Vec::new();
@@ -418,7 +418,7 @@ fn encode_directory(entries: &[fat::Entry]) -> Result<Vec<u8>, fat::Error> {
     Ok(content)
 }
 
-/// Bytes d'un programa, que haurien de ser UTF-8 però poden no ser-ho.
+/// Bytes from a program, which should be UTF-8 but may not be.
 struct Text<'a>(&'a [u8]);
 
 impl fmt::Display for Text<'_> {

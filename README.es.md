@@ -1,0 +1,254 @@
+# zeroos
+
+[English](README.md) · [Català](README.ca.md) · **Español**
+
+Arranque baremetal en Rust para la Raspberry Pi Zero 2 W (AArch64, sin dependencias).
+Inicializa la CPU, activa la MMU y las cachés, arranca los cuatro núcleos, reparte tareas
+entre ellos, gestiona la memoria dinámica, lee archivos de la microSD, ejecuta programas de
+la tarjeta en modo usuario, se conecta a una red Wi-Fi y escribe en la pantalla HDMI y en la
+UART.
+
+El código y los mensajes de la pantalla están en inglés.
+
+## Uso
+
+    make          # genera build/kernel8.img y los programas de build/programs
+    make qemu     # lo ejecuta en QEMU (para salir: Ctrl-A y después X en el terminal)
+    make sdcard   # prepara build/sdcard, descargando el firmware
+    make objdump  # desensambla el kernel
+
+Hace falta `rustup`; el target y las herramientas LLVM se instalan solos. `make qemu` también
+crea una microSD de prueba, `build/sd.img`, y para ello necesita `sfdisk`, `mkfs.fat`
+(paquete dosfstools) y `mcopy` (paquete mtools).
+
+## En la placa
+
+1. Formatea la primera partición de una microSD (tabla MBR) en FAT32.
+2. Copia el **contenido** de `build/sdcard/` en la raíz, con las carpetas `programs` y
+   `firmware`.
+3. Conecta el monitor al puerto mini-HDMI y alimenta la placa.
+
+Debe salir el texto en la pantalla, con la lista de archivos de la microSD, y el LED verde
+debe hacer un ciclo por segundo. Si el LED parpadea pero no sale nada, el problema está en la
+pantalla; si no parpadea, el kernel no ha arrancado.
+
+### Consola serie (opcional)
+
+El mismo texto sale por la UART a 115200 baudios. Hace falta un adaptador USB-serie **de
+3,3 V** (5 V pueden dañar la placa):
+
+| Adaptador | Raspberry Pi     |
+|-----------|------------------|
+| GND       | pin 6 (GND)      |
+| RX        | pin 8 (GPIO 14)  |
+| TX        | pin 10 (GPIO 15) |
+
+Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
+
+## Estructura
+
+| Archivo           | Qué hace                                                   |
+|-------------------|------------------------------------------------------------|
+| `src/boot.s`      | Entrada de todos los núcleos, EL2→EL1, pila, .bss, vectores |
+| `src/main.rs`     | `kernel_main`, las tareas, excepciones y panics            |
+| `src/smp.rs`      | Arranque y parada de los núcleos 1-3                       |
+| `src/heap.rs`     | Memoria dinámica                                           |
+| `src/sched.rs`    | Planificador de tareas                                     |
+| `src/lock.rs`     | Exclusión mutua entre núcleos y entre tareas               |
+| `src/sd.rs`       | Lectura de bloques de la microSD                           |
+| `src/sdhost.rs`   | Controlador de la microSD                                  |
+| `src/wifi.rs`     | Órdenes al firmware del chip Wi-Fi                         |
+| `src/net.rs`      | Red: ARP, IPv4 y respuesta a los pings                     |
+| `src/dns.rs`      | Búsqueda de la dirección de un nombre de internet          |
+| `src/ntp.rs`      | Petición de la hora a un servidor de internet              |
+| `src/clock.rs`    | Fecha, hora y horario de verano                            |
+| `src/dhcp.rs`     | Petición y renovación de la dirección IP                   |
+| `src/wpa.rs`      | Negociación de claves con la red Wi-Fi (WPA2)              |
+| `src/crypto.rs`   | SHA-1, HMAC, PBKDF2 y AES, para WPA2                       |
+| `src/random.rs`   | Generador de números aleatorios del chip                   |
+| `src/settings.rs` | Lectura de `wifi.txt`                                      |
+| `src/scan.rs`     | Lectura de las redes Wi-Fi encontradas                     |
+| `src/chip.rs`     | Identificación y arranque del chip Wi-Fi                   |
+| `src/sdio.rs`     | Comunicación con dispositivos SDIO                         |
+| `src/emmc.rs`     | Controlador del chip Wi-Fi                                 |
+| `src/fat.rs`      | Lectura de archivos y carpetas en FAT32                    |
+| `src/process.rs`  | Ejecución de programas y llamadas al kernel                |
+| `src/space.rs`    | Memoria que ve cada programa                               |
+| `src/elf.rs`      | Lectura de ejecutables ELF                                 |
+| `programs/`       | Los programas y su biblioteca                              |
+| `src/console.rs`  | `println!`, hacia la pantalla y la UART                    |
+| `src/screen.rs`   | Pantalla de texto por HDMI                                 |
+| `src/mailbox.rs`  | Peticiones al firmware de la GPU                           |
+| `src/uart.rs`     | Puerto serie PL011                                         |
+| `src/gpio.rs`     | Pines y LED                                                |
+| `src/mmu.rs`      | Tablas de páginas, permisos y cachés                       |
+| `src/irq.rs`      | Controladores de interrupciones y despacho                 |
+| `src/timer.rs`    | Interrupción periódica, esperas y tiempo encendida         |
+| `linker.ld`       | Mapa de memoria (kernel en 0x80000)                        |
+| `sd/config.txt`   | Configuración del firmware                                 |
+
+La MMU hace un mapa de identidad: código solo ejecutable, constantes solo de lectura y datos
+no ejecutables. La dirección 0 y la página de debajo de la pila no están mapeadas, de modo
+que los punteros nulos y los desbordamientos de pila provocan una excepción.
+
+Un error fatal del kernel en cualquier núcleo detiene los demás. Un error de un programa solo
+detiene ese programa.
+
+## Tareas
+
+    let nombre = String::from("mundo");
+    let creada = sched::spawn("saludo", move || {
+        for _ in 0..3 {
+            println!("hola, {nombre}");
+            sched::sleep_ms(100);
+        }
+    });
+
+Una tarea acaba cuando la función retorna, y entonces se libera su memoria. No hay ningún
+límite fijo: cada una gasta 16 KB de pila, y `spawn` devuelve `false` si no hay memoria
+suficiente. Se reparten entre los cuatro núcleos, y el timer les quita el turno cada 10 ms si
+no lo ceden antes con `sched::sleep_ms` o `sched::yield_now`.
+
+Como una tarea se puede interrumpir y continuar en otro núcleo en cualquier momento, los
+datos compartidos se deben proteger:
+
+- Con atómicos o `Lock`, si la operación es corta. Dentro de `Lock::with` no se puede dormir
+  ni ceder el turno.
+- Con `Mutex`, si es larga. Quien espera duerme, y solo sirve desde tareas.
+
+## Memoria dinámica
+
+`Box`, `Vec`, `String`, `format!` y el resto del crate `alloc` funcionan desde cualquier tarea
+y núcleo:
+
+    use alloc::{format, vec::Vec};
+
+Usa toda la RAM libre a partir de los 2 MB. Cada petición ocupa una potencia de dos, de 32
+bytes a 128 MB: pedir 5 KB gasta 8. Si no hay memoria suficiente, el kernel se detiene con un
+error; para evitarlo existe `Vec::try_reserve`.
+
+La memoria que se comparta con la GPU o el DMA (que no ven las cachés del ARM) se deberá
+limpiar o invalidar explícitamente.
+
+## Programas
+
+Al arrancar, el kernel ejecuta a la vez todos los archivos `.elf` de la carpeta `programs` de
+la microSD. Se ejecutan en modo usuario (EL0): cada uno solo ve su memoria, y el kernel lo
+detiene si intenta hacer algo más. Hay cuatro de ejemplo:
+
+- `hello` escribe y duerme.
+- `files` lista una carpeta de la microSD y lee un archivo de ella.
+- `primes` reparte un cálculo entre cuatro copias de sí mismo, una por núcleo.
+- `intruder` intenta leer la memoria del kernel, que lo debe detener.
+
+Para hacer uno nuevo, crea `programs/src/bin/nombre.rs`:
+
+    #![no_std]
+    #![no_main]
+
+    use programs::{println, sleep_ms};
+
+    programs::program!(main);
+
+    fn main() {
+        println!("buenos días");
+        sleep_ms(1000);
+    }
+
+`make sdcard` lo compila y lo deja en `build/sdcard/programs`. Para que el editor no marque
+errores falsos, añádelo también a `programs/Cargo.toml`, como los demás.
+
+La biblioteca, `programs`, ofrece:
+
+    extern crate alloc; // para usar Vec, String, format!...
+    use programs::{file, process};
+
+    let datos = file::read("/config.txt")?;              // todo el archivo
+    let mut archivo = file::File::open("/grande.bin")?;  // o a trozos
+    let leidos = archivo.read(&mut buffer)?;
+    for entrada in file::list("/programs")? { /* name, size, is_directory */ }
+
+    let hijo = process::start("/programs/hello.elf", "argumentos")?;
+    let resultado = hijo.wait()?;                        // Exit::Code(0) si ha ido bien
+    let texto = process::arguments();                    // en el otro programa
+
+Todo esto se hace con llamadas al kernel, descritas en `programs/src/abi.rs`. Los límites son:
+
+- 255 programas en marcha, y 16 archivos, carpetas o programas abiertos por cada uno.
+- 64 KB de pila por programa.
+- Toda la memoria libre menos 32 MB, que quedan reservados para el kernel. Cada zona mide como
+  mucho 128 MB, y ocupa una potencia de dos.
+- `f32` y `f64` funcionan, pero calculados por software: no se pueden usar los registros de
+  coma flotante.
+
+## Archivos de la microSD
+
+    for entrada in fat::list("/")? {
+        println!("{} ({} bytes)", entrada.name, entrada.size);
+    }
+    let datos: Vec<u8> = fat::read("/carpeta/archivo.txt")?;
+
+Solo se puede leer: el kernel no tiene ninguna orden de escritura, de modo que no puede dañar
+el contenido de la tarjeta. Usa la primera partición FAT32, admite nombres largos y no
+distingue mayúsculas de minúsculas. Hay que llamar antes a `fat::mount`, y todo ello solo
+funciona desde tareas. `read` carga el archivo entero en memoria; para leerlo a trozos existe
+`fat::open`.
+
+## Wi-Fi
+
+El kernel identifica el chip, arranca su firmware, muestra la versión y la dirección MAC, y
+hace una lista de las redes de 2,4 GHz que encuentra, de más fuerte a más débil. Para
+buscarlas solo escucha: no emite nada.
+
+Después se conecta a la red que diga el archivo `wifi.txt` de la raíz de la microSD, y se
+vuelve a conectar si se corta. Para crear el archivo, copia `wifi-example.txt` con el nombre
+`wifi.txt` y cambia los datos:
+
+    country=ES
+    ssid=nombre-de-la-red
+    password=tu-contraseña
+
+El país (`country`) decide los canales y la potencia con que puede emitir. La contraseña queda
+**sin cifrar**: la puede leer quien tenga la tarjeta, y también los programas que se ejecuten
+en ella. Si puedes, usa una red de invitados. Sin `wifi.txt`, solo se buscan redes.
+
+La red debe aceptar WPA2 con contraseña (WPA2 o WPA2/3) y cifrado AES. No funciona con las que
+son solo WPA3, las abiertas ni las de nombre oculto.
+
+Una vez conectada, pide una dirección IP al router (DHCP) y la muestra en la pantalla. Con esa
+dirección puedes comprobar desde otro ordenador de la misma red que la placa está ahí:
+
+    ping 192.168.1.42
+
+Si quieres que la dirección sea siempre la misma, resérvala en el router o añádela al
+`wifi.txt`:
+
+    address=192.168.1.50/24
+    gateway=192.168.1.1
+
+El `/24` dice qué parte de la dirección es de la red; si no está, vale 24. El `gateway` es la
+puerta de enlace, casi siempre el router. Elige una dirección que el router no dé a nadie.
+Antes de usarla, la placa pregunta durante unos segundos si ya la tiene alguien; si es así, no
+la usa y lo vuelve a mirar cada minuto. Con una dirección fija, los nombres de internet los
+pregunta al gateway; si quieres otro servidor, añade `dns=1.1.1.1`, por ejemplo.
+
+Cuando pide la dirección, en la lista de dispositivos del router sale con el nombre `zeroos`.
+Muchas redes de invitados no dejan que los dispositivos se vean entre ellos: la placa tiene
+dirección, pero el ping no le llega. No responde a los pings de más de 1472 bytes, que llegan
+a trozos. Los programas todavía no pueden usar la red.
+
+La placa no tiene reloj propio. Cuando tiene dirección, busca `pool.ntp.org`, un grupo de
+servidores públicos de hora, y muestra la fecha y la hora. Las vuelve a ajustar cada 6 horas.
+Salen en hora central europea, con el cambio de verano, si el país de `wifi.txt` la usa (para
+ES, la de la península); si no, en UTC. La hora no va cifrada: no sirve para nada que dependa
+de que sea segura.
+
+QEMU no simula el chip, y sale `the chip does not answer`.
+
+El chip necesita tres archivos, que debe encontrar en la carpeta `firmware` de la microSD.
+`make sdcard` los descarga del repositorio de Raspberry Pi OS; son de Broadcom y no forman
+parte de este proyecto. Sirven para la revisión 2 del chip 43430 (43436), la de algunas Zero
+2 W. Si la tuya lleva otra, saldrá `firmware: unknown chip`.
+
+La fuente de la pantalla es [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0, de
+Frederic Cambus, con licencia BSD de 2 cláusulas (véase `font/LICENSE`).

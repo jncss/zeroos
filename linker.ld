@@ -1,16 +1,15 @@
-/* Ha de coincidir amb kernel_address de sd/config.txt. */
+/* Must match kernel_address in sd/config.txt. */
 KERNEL_ADDR = 0x80000;
 
 PAGE = 4K;
 STACK_SIZE = 64K;
 FATAL_STACK_SIZE = 16K;
 
-CORES = 4;                      /* com smp::CORES */
+CORES = 4;                      /* same as smp::CORES */
 
-/* Per sota del kernel, de dalt a baix: la pila, una pàgina sense mapejar que en
- * detecta el desbordament i la pila que fan servir les excepcions fatals. Aquests
- * símbols són els del nucli 0; els de cada nucli següent queden
- * __core_stack_size més avall. */
+/* Below the kernel, from top to bottom: the stack, an unmapped page that detects its
+ * overflow, and the stack used by fatal exceptions. These symbols are those of core
+ * 0; those of each following core are __core_stack_size further down. */
 __core_stack_size = STACK_SIZE + PAGE + FATAL_STACK_SIZE;
 __stack_top = KERNEL_ADDR;
 __stack_guard = __stack_top - STACK_SIZE - PAGE;
@@ -23,10 +22,10 @@ SECTIONS
 {
     . = KERNEL_ADDR;
 
-    /* Codi, constants i dades van en pàgines separades: cada part té els seus
-     * permisos (vegeu src/mmu.rs). */
+    /* Code, constants and data go in separate pages: each part has its own
+     * permissions (see src/mmu.rs). */
     .text : {
-        KEEP(*(.text.boot))     /* _start ha de ser el primer byte de la imatge */
+        KEEP(*(.text.boot))     /* _start must be the first byte of the image */
         *(.text .text.*)
     }
     . = ALIGN(PAGE);
@@ -42,13 +41,13 @@ SECTIONS
         __bss_start = .;
         *(.bss .bss.*)
         *(COMMON)
-        . = ALIGN(64);          /* línia de cache sencera */
+        . = ALIGN(64);          /* whole cache line */
         __bss_end = .;
     }
 
     /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }
 
-ASSERT(_start == KERNEL_ADDR, "_start no és al principi de la imatge")
-ASSERT(__ram_used_start >= PAGE, "les piles arriben a la primera pàgina")
-ASSERT(__bss_end <= 2M, "el kernel no cap als primers 2 MB, mapejats per pàgines")
+ASSERT(_start == KERNEL_ADDR, "_start is not at the beginning of the image")
+ASSERT(__ram_used_start >= PAGE, "the stacks reach the first page")
+ASSERT(__bss_end <= 2M, "the kernel does not fit in the first 2 MB, which are mapped by pages")

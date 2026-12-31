@@ -1,6 +1,6 @@
-//! Controlador EMMC (Arasan, compatible SDHCI), connectat al xip Wi-Fi.
+//! EMMC controller (Arasan, SDHCI compatible), connected to the Wi-Fi chip.
 //!
-//! Hi ha les ordres que necessiten els dispositius SDIO.
+//! It has the commands needed by SDIO devices.
 
 use crate::{mmio, timer};
 
@@ -36,14 +36,14 @@ const EVENT_WRITE_READY: u32 = 1 << 4;
 const EVENT_READ_READY: u32 = 1 << 5;
 const EVENT_ERRORS: u32 = 0xFFFF_8000;
 
-// Camps del registre COMMAND. El número d'ordre va als bits 24-29.
+// Fields of the COMMAND register. The command number goes in bits 24-29.
 const RESPONSE_48: u32 = 2 << 16;
 const RESPONSE_48_BUSY: u32 = 3 << 16;
 const CHECK_CRC: u32 = 1 << 19;
 const CHECK_INDEX: u32 = 1 << 20;
 const HAS_DATA: u32 = 1 << 21;
 const FROM_CARD: u32 = 1 << 4;
-const MULTIPLE_BLOCKS: u32 = 1 << 5 | 1 << 1; // i en compta els blocs
+const MULTIPLE_BLOCKS: u32 = 1 << 5 | 1 << 1; // and it counts the blocks
 
 const CHECKED: u32 = RESPONSE_48 | CHECK_CRC | CHECK_INDEX;
 
@@ -51,9 +51,9 @@ pub const GO_IDLE: u32 = 0;
 pub const SEND_RELATIVE_ADDRESS: u32 = 3 << 24 | CHECKED;
 pub const IO_SEND_OP_COND: u32 = 5 << 24 | RESPONSE_48;
 pub const SELECT_CARD: u32 = 7 << 24 | RESPONSE_48_BUSY | CHECK_CRC | CHECK_INDEX;
-/// Llegeix o escriu un byte.
+/// Reads or writes one byte.
 pub const IO_DIRECT: u32 = 52 << 24 | CHECKED;
-/// Llegeix o escriu diversos bytes.
+/// Reads or writes several bytes.
 pub const IO_EXTENDED: u32 = 53 << 24 | CHECKED;
 
 const TIMEOUT_MS: u64 = 500;
@@ -65,15 +65,15 @@ pub enum Error {
 }
 
 pub struct Host {
-    /// Freqüència d'entrada del controlador.
+    /// Input frequency of the controller.
     base_hz: u32,
-    /// Temps mínim entre dues escriptures als registres.
+    /// Minimum time between two register writes.
     write_delay_us: u64,
 }
 
 impl Host {
-    /// Reinicia el controlador i posa el rellotge del dispositiu a `hz`. `base_hz` és el
-    /// resultat de `mailbox::wifi_clock`.
+    /// Resets the controller and sets the device clock to `hz`. `base_hz` is the result of
+    /// `mailbox::wifi_clock`.
     pub fn new(base_hz: u32, hz: u32) -> Result<Self, Error> {
         let mut host = Self {
             base_hz,
@@ -84,32 +84,32 @@ impl Host {
         host.write(CONTROL0, CONTROL0_POWER_3V3);
         timer::delay_us(2000);
 
-        // Es fa per consulta: els esdeveniments s'anoten, però no interrompen.
+        // It works by polling: events are recorded, but do not interrupt.
         host.write(EVENTS_TO_IRQ, 0);
         host.write(EVENTS_RECORDED, u32::MAX);
         host.set_clock(hz)?;
         Ok(host)
     }
 
-    /// Posa el rellotge del dispositiu tan ràpid com pugui sense passar de `hz`.
+    /// Sets the device clock as fast as possible without exceeding `hz`.
     pub fn set_clock(&mut self, hz: u32) -> Result<(), Error> {
         self.wait_idle(STATUS_COMMAND_BUSY | STATUS_DATA_BUSY)?;
 
-        // La freqüència es divideix per 2 * `divider`, que ha de ser potència de 2.
+        // The frequency is divided by 2 * `divider`, which must be a power of 2.
         let mut divider = 1;
         while self.base_hz / (2 * divider) > hz && divider < 512 {
             divider *= 2;
         }
         let bits = (divider & 0xFF) << 8 | (divider >> 8) << 6;
 
-        self.write(CONTROL1, CONTROL1_MAX_DATA_TIMEOUT); // para el rellotge
+        self.write(CONTROL1, CONTROL1_MAX_DATA_TIMEOUT); // stop the clock
         timer::delay_us(2000);
         let control = CONTROL1_MAX_DATA_TIMEOUT | bits | CONTROL1_CLOCK_INTERNAL;
         self.write(CONTROL1, control);
         wait(|| mmio::read(CONTROL1) & CONTROL1_CLOCK_STABLE != 0)?;
         self.write(CONTROL1, control | CONTROL1_CLOCK_TO_CARD);
         self.write_delay_us = write_delay_us(self.base_hz / (2 * divider));
-        timer::delay_us(2000); // calen 74 cicles abans de la primera ordre
+        timer::delay_us(2000); // 74 cycles are needed before the first command
         Ok(())
     }
 
@@ -117,7 +117,7 @@ impl Host {
         self.write(CONTROL0, mmio::read(CONTROL0) | CONTROL0_4_BITS);
     }
 
-    /// Envia una ordre sense dades i en retorna la resposta.
+    /// Sends a command without data and returns the response.
     pub fn command(&mut self, command: u32, argument: u32) -> Result<u32, Error> {
         let waits_busy = command & RESPONSE_48_BUSY == RESPONSE_48_BUSY;
         let mut busy = STATUS_COMMAND_BUSY;
@@ -126,7 +126,7 @@ impl Host {
         }
         self.wait_idle(busy)?;
 
-        self.write(EVENTS, u32::MAX); // oblida els anteriors
+        self.write(EVENTS, u32::MAX); // forget the previous ones
         self.write(ARGUMENT, argument);
         self.write(COMMAND, command);
         self.wait_event(EVENT_COMMAND_DONE)?;
@@ -137,8 +137,8 @@ impl Host {
         Ok(reply)
     }
 
-    /// Envia una ordre que llegeix `buffer`, repartit en blocs de `block` bytes. Totes dues
-    /// mides han de ser múltiples de 4. Retorna la resposta.
+    /// Sends a command that reads `buffer`, split into blocks of `block` bytes. Both
+    /// sizes must be multiples of 4. Returns the response.
     pub fn read(
         &mut self,
         command: u32,
@@ -158,7 +158,7 @@ impl Host {
         Ok(reply)
     }
 
-    /// Com `read`, però escriu `data`.
+    /// Like `read`, but writes `data`.
     pub fn write_data(
         &mut self,
         command: u32,
@@ -170,7 +170,7 @@ impl Host {
         for part in data.chunks(block) {
             self.wait_event(EVENT_WRITE_READY)?;
             for word in part.as_chunks::<4>().0 {
-                // Les dades van a una memòria a part: no cal l'espera de `write`.
+                // Data goes to a separate memory: the wait in `write` is not needed.
                 mmio::write(DATA, u32::from_le_bytes(*word));
             }
         }
@@ -187,7 +187,7 @@ impl Host {
     ) -> Result<u32, Error> {
         assert!(
             size > 0 && size.is_multiple_of(block) && block.is_multiple_of(4),
-            "transferencia de blocs a mitges"
+            "transfer of partial blocks"
         );
         let blocks = (size / block) as u32;
         let multiple = if blocks > 1 { MULTIPLE_BLOCKS } else { 0 };
@@ -200,7 +200,7 @@ impl Host {
         wait(|| mmio::read(STATUS) & busy == 0).or_else(|error| self.fail(error))
     }
 
-    /// Espera un esdeveniment i l'esborra.
+    /// Waits for an event and clears it.
     fn wait_event(&mut self, event: u32) -> Result<(), Error> {
         if let Err(error) = wait(|| mmio::read(EVENTS) & (event | EVENT_ERRORS) != 0) {
             return self.fail(error);
@@ -212,9 +212,9 @@ impl Host {
         Ok(())
     }
 
-    /// Després d'un error, deixa el controlador a punt per a una altra ordre.
+    /// After an error, leaves the controller ready for another command.
     fn fail(&mut self, error: Error) -> Result<(), Error> {
-        // Per separat: hi ha versions de QEMU que no fan cas de les dues alhora.
+        // Separately: some QEMU versions ignore both at once.
         for reset in [CONTROL1_RESET_COMMAND, CONTROL1_RESET_DATA] {
             self.write(CONTROL1, mmio::read(CONTROL1) | reset);
             let _ = wait(|| mmio::read(CONTROL1) & reset == 0);
@@ -223,8 +223,8 @@ impl Host {
         Err(error)
     }
 
-    /// Aquest controlador pot perdre una escriptura si l'anterior s'ha fet menys de dos
-    /// cicles del rellotge del dispositiu abans.
+    /// This controller may lose a write if the previous one was done less than two cycles
+    /// of the device clock before.
     fn write(&self, register: usize, value: u32) {
         mmio::write(register, value);
         timer::delay_us(self.write_delay_us);

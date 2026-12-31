@@ -1,4 +1,4 @@
-//! Noms d'internet: pregunta quina adreça té un nom (RFC 1035).
+//! Internet names: asks for the address of a name (RFC 1035).
 
 use alloc::vec::Vec;
 use core::net::Ipv4Addr;
@@ -7,7 +7,7 @@ pub const PORT: u16 = 53;
 
 const HEADER: usize = 12;
 const FLAG_RESPONSE: u8 = 1 << 7;
-/// Que el servidor busqui la resposta, si no la sap.
+/// Ask the server to find the answer if it does not know it.
 const FLAG_RECURSE: u8 = 1 << 0;
 const NAME_NOT_FOUND: u8 = 3;
 const KIND_ADDRESS: u16 = 1;
@@ -15,30 +15,30 @@ const CLASS_INTERNET: u16 = 1;
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
-    /// El nom no existeix, o no té cap adreça IPv4.
+    /// The name does not exist, or has no IPv4 address.
     NotFound,
-    /// El servidor no pot respondre, amb aquest codi.
+    /// The server cannot answer, with this code.
     Refused(u8),
 }
 
-/// Pregunta en curs.
+/// Query in progress.
 pub struct Query {
     name: &'static str,
     id: u16,
 }
 
 impl Query {
-    /// `id` ha de ser un número a l'atzar: així és més difícil falsificar la resposta.
+    /// `id` must be a random number: this makes it harder to forge the answer.
     pub fn new(name: &'static str, id: u16) -> Self {
         Self { name, id }
     }
 
-    /// Missatge per enviar al servidor.
+    /// Message to send to the server.
     pub fn message(&self) -> Vec<u8> {
         let mut message = Vec::new();
         message.extend(self.id.to_be_bytes());
         message.extend([FLAG_RECURSE, 0]);
-        message.extend([0, 1, 0, 0, 0, 0, 0, 0]); // una pregunta
+        message.extend([0, 1, 0, 0, 0, 0, 0, 0]); // one question
         for label in self.name.split('.') {
             message.push(label.len() as u8);
             message.extend(label.as_bytes());
@@ -49,11 +49,11 @@ impl Query {
         message
     }
 
-    /// Interpreta una resposta. Retorna `None` si no és d'aquesta pregunta o està malmesa.
+    /// Parses an answer. Returns `None` if it is not for this query or is malformed.
     pub fn answer(&self, message: &[u8]) -> Option<Result<Ipv4Addr, Error>> {
         let header = message.first_chunk::<HEADER>()?;
         let question = self.message().split_off(HEADER);
-        // El servidor hi repeteix la pregunta. Els noms no distingeixen majúscules.
+        // The server repeats the question. Names are not case-sensitive.
         let repeated = message.get(HEADER..HEADER + question.len())?;
         let is_answer = header[..2] == self.id.to_be_bytes()
             && header[2] & FLAG_RESPONSE != 0
@@ -68,11 +68,11 @@ impl Query {
             code => return Some(Err(Error::Refused(code))),
         }
 
-        // Si el nom és un àlies, primer surt l'àlies i després les adreces.
+        // If the name is an alias, the alias comes first and the addresses follow.
         let mut rest = &message[HEADER + question.len()..];
         for _ in 0..u16::from_be_bytes([header[6], header[7]]) {
             rest = skip_name(rest)?;
-            // Tipus, classe, durada i mida.
+            // Type, class, lifetime and size.
             let (record, content) = rest.split_first_chunk::<10>()?;
             let size = u16::from_be_bytes([record[8], record[9]]);
             let (content, next) = content.split_at_checked(size.into())?;
@@ -87,9 +87,9 @@ impl Query {
     }
 }
 
-/// Retorna el que hi ha després d'un nom.
+/// Returns what comes after a name.
 fn skip_name(mut data: &[u8]) -> Option<&[u8]> {
-    /// Els dos bits alts diuen que la resta del nom és en un altre lloc del missatge.
+    /// The two high bits mean that the rest of the name is elsewhere in the message.
     const POINTER: u8 = 0b1100_0000;
     loop {
         let (&size, rest) = data.split_first()?;

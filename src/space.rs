@@ -1,8 +1,8 @@
-//! Espai d'adreces d'un programa: la memòria que veu i amb quins permisos.
+//! Address space of a program: the memory it sees and with which permissions.
 //!
-//! Tots els programes fan servir les mateixes adreces, les de `USER`, però cadascun
-//! hi té la seva memòria. La TLB els distingeix per l'ASID, un número de 8 bits: així
-//! no cal buidar-la cada vegada que es canvia de tasca.
+//! All programs use the same addresses, those in `USER`, but each one has its own memory
+//! there. The TLB tells them apart by the ASID, an 8-bit number: this way it does not
+//! have to be flushed every time the task changes.
 
 use crate::{
     heap,
@@ -20,29 +20,29 @@ use core::{
     },
 };
 
-/// Zona dels programes: l'últim GB de les adreces de 32 bits. Ha de coincidir amb
+/// Program area: the last GB of the 32-bit addresses. Must match
 /// programs/linker.ld.
 pub const USER: Range<usize> = 3 * GIB..4 * GIB;
 
 const STACK_SIZE: usize = 64 << 10;
-/// La pila va al final de tot de la zona.
+/// The stack goes at the very end of the area.
 const STACK_START: usize = USER.end - STACK_SIZE;
-/// Espai que sempre queda lliure sota la pila, perquè desbordar-la sigui un error.
+/// Space always left free below the stack, so that overflowing it is an error.
 const STACK_GUARD: usize = 1 << 20;
 
-/// Les zones que demana el programa comencen en múltiples d'això (vegeu `abi`).
+/// Regions requested by the program start at multiples of this (see `abi`).
 const ALLOCATION_ALIGNMENT: usize = 64 << 10;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Error {
     NoMemory,
-    /// Fora de `USER`, buida o a sobre d'una altra zona.
+    /// Outside `USER`, empty or on top of another region.
     BadAddress,
-    /// Ja hi ha 255 programes en marxa.
+    /// There are already 255 programs running.
     TooMany,
 }
 
-/// Què hi pot fer el programa. No hi ha res que es pugui escriure i executar.
+/// What the program can do with it. Nothing can be both written and executed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Access {
     Code,
@@ -51,18 +51,18 @@ pub enum Access {
 }
 
 pub struct AddressSpace {
-    /// Per ordre d'adreça, i sense que se'n solapi cap.
+    /// Sorted by address, and with none overlapping.
     regions: Vec<Region>,
     level1: Box<Table>,
     level2: Box<Table>,
-    /// Les taules de nivell 3, que cobreixen 2 MB cadascuna, amb la seva posició a
-    /// `level2`, que és per on estan ordenades.
+    /// The level 3 tables, which cover 2 MB each, with their position in `level2`, by which
+    /// they are sorted.
     level3: Vec<(usize, Box<Table>)>,
     asid: Asid,
 }
 
 impl AddressSpace {
-    /// Espai que només té la pila.
+    /// Space with only the stack.
     pub fn new() -> Result<Self, Error> {
         let asid = Asid::allocate().ok_or(Error::TooMany)?;
         let level1 = Table::allocate().ok_or(Error::NoMemory)?;
@@ -80,13 +80,13 @@ impl AddressSpace {
         Ok(space)
     }
 
-    /// Valor de TTBR0 per fer-lo servir.
+    /// Value of TTBR0 to use it.
     pub fn tables(&self) -> u64 {
         self.level1.address() | (self.asid.0 as u64) << 48
     }
 
-    /// Afegeix un segment del programa: `size` bytes a partir de `start`, que comencen
-    /// amb una còpia de `data` i continuen amb zeros. S'arrodoneix a pàgines senceres.
+    /// Adds a segment of the program: `size` bytes from `start`, which begin with a copy of
+    /// `data` and go on with zeros. It is rounded to whole pages.
     pub fn load(
         &mut self,
         start: usize,
@@ -115,7 +115,7 @@ impl AddressSpace {
         self.map(pages, access, |pages, access| {
             let offset = start - pages.start;
             let region = Region::new(pages, access)?;
-            // SAFETY: `data` cap a la zona, que és nova i encara no la veu ningú.
+            // SAFETY: `data` fits in the region, which is new and nobody sees yet.
             unsafe {
                 ptr::copy_nonoverlapping(data.as_ptr(), region.memory.add(offset), data.len());
             }
@@ -126,15 +126,15 @@ impl AddressSpace {
         })
     }
 
-    /// Dona al programa `size` bytes de memòria nova, plena de zeros, i en retorna
-    /// l'adreça.
+    /// Gives the program `size` bytes of new memory, full of zeros, and returns their
+    /// address.
     pub fn allocate(&mut self, size: usize) -> Result<usize, Error> {
         if size == 0 || size > USER.len() {
             return Err(Error::BadAddress);
         }
         let size = size.next_multiple_of(PAGE);
-        // El primer forat on càpiga, deixant sempre una pàgina lliure entre dues zones
-        // perquè passar-se del final sigui un error.
+        // The first gap where it fits, always leaving a free page between two regions so
+        // that running past the end is an error.
         let mut start = USER.start;
         for region in &self.regions {
             if start + size < region.start.min(STACK_START - STACK_GUARD) {
@@ -153,7 +153,7 @@ impl AddressSpace {
         Ok(start)
     }
 
-    /// Desfà un `allocate`. Retorna `false` si `start` no en ve de cap.
+    /// Undoes an `allocate`. Returns `false` if `start` does not come from one.
     #[must_use]
     pub fn free(&mut self, start: usize) -> bool {
         let index = self.position(start);
@@ -170,9 +170,9 @@ impl AddressSpace {
                 table.set(mmu::page_index(page), 0);
             }
         }
-        // El programa pot haver passat per qualsevol nucli: tots (`is`) n'han d'oblidar
-        // les traduccions abans que s'alliberi la memòria.
-        // SAFETY: el programa no s'executa mentre la seva tasca és aquí.
+        // The program may have run on any core: all of them (`is`) must forget its
+        // translations before the memory is freed. SAFETY: the program does not run while
+        // its task is here.
         unsafe {
             asm!("dsb ishst", options(nostack));
             for page in (region.start..region.end()).step_by(PAGE) {
@@ -184,24 +184,25 @@ impl AddressSpace {
         true
     }
 
-    /// Copia a `buffer` memòria del programa. Retorna `false`, sense copiar res, si no
-    /// és tota de la mateixa zona.
+    /// Copies memory of the program to `buffer`. Returns `false`, without copying
+    /// anything, if it is not all in the same region.
     #[must_use]
     pub fn read(&self, address: usize, buffer: &mut [u8]) -> bool {
         if buffer.is_empty() {
-            return true; // l'adreça no compta
+            return true; // the address does not matter
         }
         let Some((_, source)) = self.find(address, buffer.len()) else {
             return false;
         };
-        // SAFETY: tot el tros és dins de la zona, i el programa no s'executa mentre
-        // la seva tasca és aquí.
+        // SAFETY: the whole piece is inside the region, and the program does not run
+        // while its task is here.
         unsafe { ptr::copy_nonoverlapping(source, buffer.as_mut_ptr(), buffer.len()) };
         true
     }
 
-    /// Copia `data` a la memòria del programa. Retorna `false`, sense copiar res, si no
-    /// és tota de la mateixa zona o si el programa tampoc no hi podria escriure.
+    /// Copies `data` to the memory of the program. Returns `false`, without copying
+    /// anything, if it is not all in the same region or if the program could not write
+    /// there either.
     #[must_use]
     pub fn write(&mut self, address: usize, data: &[u8]) -> bool {
         if data.is_empty() {
@@ -210,43 +211,43 @@ impl AddressSpace {
         let Some((Access::Data, destination)) = self.find(address, data.len()) else {
             return false;
         };
-        // SAFETY: com a `read`.
+        // SAFETY: as in `read`.
         unsafe { ptr::copy_nonoverlapping(data.as_ptr(), destination, data.len()) };
         true
     }
 
-    /// Indica si l'adreça és a l'espai que es deixa lliure sota la pila.
+    /// Tells whether the address is in the space left free below the stack.
     pub fn is_stack_guard(address: usize) -> bool {
         (STACK_START - STACK_GUARD..STACK_START).contains(&address)
     }
 
-    /// Permisos de `size` bytes del programa i on són per al kernel, si són tots de la
-    /// mateixa zona.
+    /// Permissions of `size` bytes of the program and where they are for the kernel, if
+    /// they are all in the same region.
     fn find(&self, address: usize, size: usize) -> Option<(Access, *mut u8)> {
         let end = address.checked_add(size)?;
         let region = self.regions.get(self.position(address))?;
-        // SAFETY: l'adreça és dins de la zona.
+        // SAFETY: the address is inside the region.
         (region.start <= address && end <= region.end()).then(|| unsafe {
             let memory = region.memory.add(address - region.start);
             (region.access, memory)
         })
     }
 
-    /// Posició a `regions` de la primera zona que acaba més enllà d'`address`.
+    /// Position in `regions` of the first region that ends beyond `address`.
     fn position(&self, address: usize) -> usize {
         self.regions
             .partition_point(|region| region.end() <= address)
     }
 
-    /// Mapeja la zona que crea `create`. `pages` ha d'estar lliure. Si falla, el
-    /// programa no hi nota cap canvi.
+    /// Maps the region created by `create`. `pages` must be free. If it fails, the
+    /// program does not notice any change.
     fn map(
         &mut self,
         pages: Range<usize>,
         access: Access,
         create: impl FnOnce(Range<usize>, Access) -> Option<Region>,
     ) -> Result<(), Error> {
-        // Primer tot el que pot fallar.
+        // First, everything that can fail.
         self.regions.try_reserve(1).map_err(|_| Error::NoMemory)?;
         for block in (pages.start & !(BLOCK - 1)..pages.end).step_by(BLOCK) {
             self.create_table(block)?;
@@ -265,27 +266,27 @@ impl AddressSpace {
                 table.set(mmu::page_index(page), descriptor);
             }
         }
-        // SAFETY: només espera que es puguin veure les entrades. No cal invalidar
-        // res: les que no eren vàlides no es guarden mai a la TLB.
+        // SAFETY: it only waits until the entries can be seen. Nothing needs to be
+        // invalidated: those that were not valid are never kept in the TLB.
         unsafe { asm!("dsb ishst", "isb", options(nostack)) };
         self.regions.insert(self.position(pages.start), region);
         Ok(())
     }
 
-    /// Taula de nivell 3 d'una adreça, si existeix.
+    /// Level 3 table for an address, if it exists.
     fn table(&self, address: usize) -> Option<&Table> {
         let position = self.table_position(address).ok()?;
         Some(&self.level3[position].1)
     }
 
-    /// Crea la taula de nivell 3 d'una adreça, si encara no hi és.
+    /// Creates the level 3 table for an address, if it is not there yet.
     fn create_table(&mut self, address: usize) -> Result<(), Error> {
         let Err(position) = self.table_position(address) else {
             return Ok(());
         };
         self.level3.try_reserve(1).map_err(|_| Error::NoMemory)?;
         let table = Table::allocate().ok_or(Error::NoMemory)?;
-        // SAFETY: els zeros han de ser visibles abans que s'hi pugui arribar.
+        // SAFETY: the zeros must be visible before the table can be reached.
         unsafe { asm!("dsb ishst", options(nostack)) };
         let index = (address - USER.start) / BLOCK;
         self.level2.set(index, table.address() | TABLE);
@@ -293,7 +294,8 @@ impl AddressSpace {
         Ok(())
     }
 
-    /// Posició a `level3` de la taula d'una adreça o, si no hi és, on hauria d'anar.
+    /// Position in `level3` of the table for an address or, if it is not there, where it
+    /// should go.
     fn table_position(&self, address: usize) -> Result<usize, usize> {
         let index = (address - USER.start) / BLOCK;
         self.level3
@@ -303,9 +305,9 @@ impl AddressSpace {
 
 impl Drop for AddressSpace {
     fn drop(&mut self) {
-        // Cap nucli no té les taules actives. Tots (`is`) n'han d'oblidar les
-        // traduccions abans que s'alliberin la memòria i l'ASID.
-        // SAFETY: invalidar la TLB sempre és segur.
+        // No core has the tables active. All of them (`is`) must forget the translations
+        // before the memory and the ASID are freed. SAFETY: invalidating the TLB is
+        // always safe.
         unsafe {
             asm!(
                 "dsb ishst",
@@ -319,29 +321,29 @@ impl Drop for AddressSpace {
     }
 }
 
-/// Zona de memòria seguida, tant per al programa com per al kernel.
+/// Contiguous memory region, both for the program and for the kernel.
 struct Region {
-    /// Adreça que veu el programa.
+    /// Address seen by the program.
     start: usize,
-    /// La mateixa memòria, a l'adreça que veu el kernel. No és un `Box` perquè el
-    /// programa la modifica sense que el compilador ho sàpiga.
+    /// The same memory, at the address seen by the kernel. It is not a `Box` because the
+    /// program modifies it without the compiler knowing.
     memory: *mut u8,
     layout: Layout,
     access: Access,
-    /// Si ve d'`allocate`, i per tant el programa la pot tornar.
+    /// Whether it comes from `allocate`, and so the program can give it back.
     is_allocation: bool,
 }
 
-// SAFETY: la memòria és seva, i cap altra tasca no hi accedeix.
+// SAFETY: it owns the memory, and no other task accesses it.
 unsafe impl Send for Region {}
 
 impl Region {
-    /// Reserva memòria plena de zeros: no hi pot quedar res d'un altre programa.
+    /// Allocates memory full of zeros: nothing from another program can be left in it.
     fn new(pages: Range<usize>, access: Access) -> Option<Self> {
         let layout = Layout::from_size_align(pages.len(), PAGE).ok()?;
         let memory = heap::allocate_for_program(layout);
-        // `then` i no `then_some`: si no hi ha memòria no s'ha de crear cap `Region`,
-        // perquè en descartar-la s'alliberaria l'adreça 0.
+        // `then` and not `then_some`: if there is no memory no `Region` must be created,
+        // because dropping it would free address 0.
         (!memory.is_null()).then(|| Self {
             start: pages.start,
             memory,
@@ -358,15 +360,16 @@ impl Region {
 
 impl Drop for Region {
     fn drop(&mut self) {
-        // SAFETY: ve de `new`, i `AddressSpace` ja n'ha tret les traduccions.
+        // SAFETY: it comes from `new`, and `AddressSpace` has already removed its
+        // translations.
         unsafe { dealloc(self.memory, self.layout) };
     }
 }
 
-/// Número que distingeix l'espai d'adreces a la TLB. El 0 és el del kernel.
+/// Number that identifies the address space in the TLB. 0 is that of the kernel.
 struct Asid(u8);
 
-/// Un bit per ASID: 1 si està ocupat.
+/// One bit per ASID: 1 if it is in use.
 static ASIDS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 impl Asid {

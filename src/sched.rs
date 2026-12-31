@@ -1,12 +1,12 @@
-//! Planificador de tasques: torn rotatori amb expropiació, per a tots els nuclis.
+//! Task scheduler: preemptive round robin, for all cores.
 //!
-//! Hi ha una sola cua de tasques a punt, i cada nucli n'agafa la primera. El canvi
-//! es fa quan la tasca s'adorm, cedeix el torn o acaba i, si no ho fa, a cada tick
-//! del timer. Una tasca pot continuar en un nucli diferent.
+//! There is a single queue of ready tasks, and each core takes the first one. The switch
+//! happens when the task sleeps, yields or ends and, if it does not, at each timer tick. A
+//! task may go on on a different core.
 //!
-//! El canvi de context es fa amb `LOCK` agafat: qui l'allibera és la tasca que
-//! entra. Així cap altre nucli no pot reprendre la que surt, ni alliberar-ne la
-//! pila, abans que se n'hagi acabat el canvi.
+//! The context switch is done while holding `LOCK`: the incoming task releases it. This
+//! way no other core can resume the outgoing one, or free its stack, before the switch is
+//! complete.
 
 use crate::{irq, lock::Lock, mmu, smp, space::AddressSpace, timer};
 use alloc::{
@@ -22,52 +22,52 @@ use core::{
     mem, ptr,
 };
 
-/// Registres que desa `context_switch`: x19-x30, SP_EL0 i TPIDR_EL0.
+/// Registers saved by `context_switch`: x19-x30, SP_EL0 and TPIDR_EL0.
 const SAVED_REGISTERS: usize = 14;
-/// Posició de x30, l'adreça de retorn, entre els registres desats.
+/// Position of x30, the return address, among the saved registers.
 const SAVED_X30: usize = 11;
 
 struct Task {
     name: &'static str,
-    /// El que ha d'executar. `None` quan ja ha començat.
+    /// What it has to run. `None` once it has started.
     entry: Option<Box<dyn FnOnce() + Send>>,
-    /// On té desats els registres, quan no s'està executant.
+    /// Where its registers are saved while it is not running.
     stack_pointer: usize,
-    /// Taules de pàgines que necessita (valor de TTBR0).
+    /// Page tables it needs (value of TTBR0).
     tables: u64,
-    /// Següent de la llista `finished`.
+    /// Next one in the `finished` list.
     next_finished: *mut Task,
     _stack: Stack,
 }
 
-/// Què passa amb la tasca que deixa el nucli.
+/// What happens to the task leaving the core.
 enum Fate {
     Ready,
-    /// S'adorm fins que `timer::now` arribi a aquest valor.
+    /// It sleeps until `timer::now` reaches this value.
     Sleeping(u64),
     Finished,
 }
 
-/// Les tasques es mouen entre cues com a punters de `Box::into_raw`, perquè
-/// `context_switch` n'escriu `stack_pointer` quan ja són a la cua.
+/// Tasks move between queues as pointers from `Box::into_raw`, because `context_switch`
+/// writes their `stack_pointer` when they are already in the queue.
 struct Scheduler {
     ready: VecDeque<*mut Task>,
     sleeping: BinaryHeap<Sleeper>,
-    /// Llista de tasques acabades que encara s'han d'alliberar.
+    /// List of finished tasks that still have to be freed.
     finished: *mut Task,
-    /// Tasques vives. Les dues cues tenen sempre capacitat per a totes, de manera
-    /// que canviar de tasca no demana mai memòria.
+    /// Live tasks. Both queues always have capacity for all of them, so that switching
+    /// tasks never allocates memory.
     count: usize,
     cores: [Core; smp::CORES],
 }
 
 #[derive(Clone, Copy)]
 struct Core {
-    /// Si ja ha cridat `run`. Abans no se li pot treure l'execució.
+    /// Whether it has already called `run`. Before that it cannot be preempted.
     scheduling: bool,
-    /// Tasca que executa, o nul si està inactiu.
+    /// Task it is running, or null if it is idle.
     current: *mut Task,
-    /// Registres desats del bucle d'inactivitat de `run`.
+    /// Saved registers of the idle loop in `run`.
     idle_stack_pointer: usize,
 }
 
@@ -76,8 +76,8 @@ struct Sleeper {
     task: *mut Task,
 }
 
-// `BinaryHeap` treu primer el més gran: s'inverteix l'ordre perquè sigui el que
-// s'ha de despertar abans.
+// `BinaryHeap` pops the largest first: the order is reversed so that it is the one that has
+// to wake up earliest.
 impl Ord for Sleeper {
     fn cmp(&self, other: &Self) -> Ordering {
         other.deadline.cmp(&self.deadline)
@@ -100,7 +100,7 @@ impl Eq for Sleeper {}
 
 struct Global(UnsafeCell<Scheduler>);
 
-// SAFETY: només s'hi accedeix amb `LOCK` agafat, i el que executa cada tasca és
+// SAFETY: it is only accessed while holding `LOCK`, and what each task runs is
 // `Send`.
 unsafe impl Sync for Global {}
 
@@ -117,23 +117,23 @@ static SCHEDULER: Global = Global(UnsafeCell::new(Scheduler {
     }; smp::CORES],
 }));
 
-/// Pila d'una tasca. La memòria surt de l'assignador, però la tasca hi accedeix
-/// per una altra adreça, que té a sota una zona sense mapejar.
+/// Stack of a task. The memory comes from the allocator, but the task accesses it through
+/// another address, which has an unmapped area below.
 struct Stack {
     memory: *mut u8,
 }
 
 impl Stack {
-    /// Alineada a la seva mida, com demana `mmu::map_stack`.
+    /// Aligned to its size, as `mmu::map_stack` requires.
     const LAYOUT: Layout = match Layout::from_size_align(mmu::STACK_SIZE, mmu::STACK_SIZE) {
         Ok(layout) => layout,
         Err(_) => unreachable!(),
     };
 
-    /// Reserva una pila i en retorna també el límit superior. `None` si no hi ha
-    /// prou memòria.
+    /// Allocates a stack and also returns its upper limit. `None` if there is not enough
+    /// memory.
     fn new() -> Option<(Self, usize)> {
-        // SAFETY: la mida no és 0.
+        // SAFETY: the size is not 0.
         let memory = unsafe { alloc(Self::LAYOUT) };
         if memory.is_null() {
             return None;
@@ -141,7 +141,7 @@ impl Stack {
         match mmu::map_stack(memory as usize) {
             Some(top) => Some((Self { memory }, top)),
             None => {
-                // SAFETY: s'acaba de reservar i no la fa servir ningú.
+                // SAFETY: it has just been allocated and nobody uses it.
                 unsafe { dealloc(memory, Self::LAYOUT) };
                 None
             }
@@ -151,7 +151,7 @@ impl Stack {
 
 impl Drop for Stack {
     fn drop(&mut self) {
-        // SAFETY: la tasca ja no s'executa, i `new` l'ha reservada i mapejada.
+        // SAFETY: the task no longer runs, and `new` allocated and mapped it.
         unsafe {
             mmu::unmap_stack(self.memory as usize);
             dealloc(self.memory, Self::LAYOUT);
@@ -159,20 +159,20 @@ impl Drop for Stack {
     }
 }
 
-/// Crea una tasca que executa `entry` i acaba quan aquesta retorna. Retorna
-/// `false` si no hi ha prou memòria per a la pila.
+/// Creates a task that runs `entry` and ends when it returns. Returns `false` if there is
+/// not enough memory for the stack.
 #[must_use]
 pub fn spawn(name: &'static str, entry: impl FnOnce() + Send + 'static) -> bool {
     let Some((stack, stack_top)) = Stack::new() else {
         return false;
     };
 
-    // Prepara la pila com si la tasca hagués cridat `context_switch` just abans de
-    // la primera instrucció de `task_start`.
+    // Prepare the stack as if the task had called `context_switch` right before the first
+    // instruction of `task_start`.
     let stack_pointer = stack_top - SAVED_REGISTERS * size_of::<usize>();
     let mut registers = [0; SAVED_REGISTERS];
     registers[SAVED_X30] = task_start as *const () as usize;
-    // SAFETY: és dins de la pila nova, que encara no fa servir ningú.
+    // SAFETY: it is inside the new stack, which nobody uses yet.
     unsafe { (stack_pointer as *mut [usize; SAVED_REGISTERS]).write(registers) };
 
     let task = Box::new(Task {
@@ -183,44 +183,43 @@ pub fn spawn(name: &'static str, entry: impl FnOnce() + Send + 'static) -> bool 
         next_finished: ptr::null_mut(),
         _stack: stack,
     });
-    // Si no es pot posar a la cua, `task` s'allibera en sortir, ja sense bloqueig.
+    // If it cannot be queued, `task` is freed on return, no longer holding the lock.
     let rejected = with_scheduler(|scheduler| scheduler.add(task));
     rejected.is_none()
 }
 
-/// Dedica el nucli actual a executar tasques. Cal que tingui activats el timer i
-/// les interrupcions.
+/// Dedicates the current core to running tasks. It must have the timer and interrupts
+/// enabled.
 pub fn run() -> ! {
     with_scheduler(|scheduler| scheduler.cores[smp::core_id()].scheduling = true);
     schedule(Fate::Ready);
     loop {
-        // Cap tasca a punt: dorm fins al pròxim tick, que en torna a buscar.
-        // SAFETY: només adorm el nucli.
+        // No task ready: sleep until the next tick, which looks for one again.
+        // SAFETY: it only puts the core to sleep.
         unsafe { asm!("wfi", options(nostack)) };
     }
 }
 
-/// Cedeix el torn a una altra tasca, si n'hi ha cap a punt.
+/// Yields to another task, if there is one ready.
 #[allow(dead_code)]
 pub fn yield_now() {
     give_up_core(Fate::Ready);
 }
 
-/// Adorm la tasca actual almenys `ms` mil·lisegons; se'n pot passar fins a un
-/// tick, o més si tots els nuclis estan ocupats. El nucli queda lliure per a les
-/// altres.
+/// Puts the current task to sleep for at least `ms` milliseconds; it may take up to one
+/// tick longer, or more if all cores are busy. The core is left free for the others.
 pub fn sleep_ms(ms: u64) {
     give_up_core(Fate::Sleeping(timer::now() + timer::from_ms(ms)));
 }
 
-/// Executa `f` amb l'espai d'adreces d'un programa. Els canvis de tasca el treuen i
-/// el tornen a posar.
+/// Runs `f` with the address space of a program. Task switches remove it and put it
+/// back.
 ///
 /// # Safety
-/// `f` no ha de substituir l'espai d'adreces per un altre.
+/// `f` must not replace the address space with another one.
 pub unsafe fn with_space<R>(space: &mut AddressSpace, f: impl FnOnce(&mut AddressSpace) -> R) -> R {
-    assert!(current_name().is_some(), "programa fora d'una tasca");
-    // SAFETY: `space` dura més que `f`, i després es torna a les del kernel.
+    assert!(current_name().is_some(), "program outside a task");
+    // SAFETY: `space` outlives `f`, and then the kernel's tables are restored.
     unsafe {
         set_tables(space.tables());
         let result = f(space);
@@ -229,14 +228,14 @@ pub unsafe fn with_space<R>(space: &mut AddressSpace, f: impl FnOnce(&mut Addres
     }
 }
 
-/// Canvia les taules de pàgines de la tasca actual.
+/// Changes the page tables of the current task.
 ///
 /// # Safety
-/// Vegeu `mmu::activate`.
+/// See `mmu::activate`.
 unsafe fn set_tables(tables: u64) {
     with_scheduler(|scheduler| {
-        // SAFETY: és la tasca que s'està executant, i amb el bloqueig agafat no pot
-        // canviar de nucli. La resta ho garanteix qui crida.
+        // SAFETY: it is the running task, and while holding the lock it cannot move to
+        // another core. The rest is guaranteed by the caller.
         unsafe {
             (*scheduler.cores[smp::core_id()].current).tables = tables;
             mmu::activate(tables);
@@ -244,25 +243,25 @@ unsafe fn set_tables(tables: u64) {
     });
 }
 
-/// Canvi de tasca voluntari.
+/// Voluntary task switch.
 fn give_up_core(fate: Fate) {
-    // Tots els bloquejos emmascaren les interrupcions. Si se'n tingués algun, la
-    // tasca següent d'aquest nucli hi podria entrar com si fos seu.
-    assert!(irq::enabled(), "cedir el torn amb un bloqueig agafat");
-    assert!(current_name().is_some(), "cedir el torn fora d'una tasca");
+    // All locks mask interrupts. If one were held, the next task on this core could get
+    // in as if it were its own.
+    assert!(irq::enabled(), "yielding while holding a lock");
+    assert!(current_name().is_some(), "yielding outside a task");
     schedule(fate);
 }
 
-/// Nom de la tasca que executa el nucli actual, si n'executa cap.
+/// Name of the task running on the current core, if there is one.
 pub fn current_name() -> Option<&'static str> {
     with_scheduler(|scheduler| {
         let current = scheduler.cores[smp::core_id()].current;
-        // SAFETY: si no és nul, és viva: s'està executant en aquest nucli.
+        // SAFETY: if it is not null, it is alive: it is running on this core.
         unsafe { current.as_ref() }.map(|task| task.name)
     })
 }
 
-/// Ho crida la interrupció del timer: s'ha acabat el torn de la tasca actual.
+/// Called by the timer interrupt: the time slice of the current task is over.
 pub fn on_tick() {
     if with_scheduler(|scheduler| scheduler.cores[smp::core_id()].scheduling) {
         schedule(Fate::Ready);
@@ -270,46 +269,46 @@ pub fn on_tick() {
 }
 
 fn with_scheduler<R>(f: impl FnOnce(&mut Scheduler) -> R) -> R {
-    // SAFETY: `LOCK` garanteix que no hi ha cap altra referència. `f` no canvia de
-    // context: això només ho fa `schedule`, quan ja l'ha deixada anar.
+    // SAFETY: `LOCK` guarantees that there is no other reference. `f` does not switch
+    // contexts: only `schedule` does, once it has let go of it.
     LOCK.with(|| f(unsafe { &mut *SCHEDULER.0.get() }))
 }
 
-/// Treu la tasca actual del nucli i passa a la següent. Retorna quan torna a
-/// tocar-li, potser en un altre nucli.
+/// Takes the current task off the core and switches to the next one. Returns when it is its
+/// turn again, maybe on another core.
 fn schedule(fate: Fate) {
     let finished = LOCK.with(|| {
-        // SAFETY: té el bloqueig, i la referència no dura més que `switch_to_next`.
+        // SAFETY: it holds the lock, and the reference does not outlive `switch_to_next`.
         let switch = unsafe { (*SCHEDULER.0.get()).switch_to_next(fate) };
         if let Some((save, load)) = switch {
-            // SAFETY: `load` ve d'un `context_switch` anterior o de `spawn`, i el
-            // bloqueig impedeix que cap altre nucli el faci servir alhora.
+            // SAFETY: `load` comes from a previous `context_switch` or from `spawn`, and
+            // the lock prevents any other core from using it at the same time.
             unsafe { context_switch(save, load) };
         }
-        // SAFETY: el bloqueig el té ara aquest context, l'hagi agafat ell o no.
+        // SAFETY: this context holds the lock now, whether it took it or not.
         mem::replace(
             unsafe { &mut (*SCHEDULER.0.get()).finished },
             ptr::null_mut(),
         )
     });
-    // SAFETY: s'han tret de la llista amb el bloqueig agafat.
+    // SAFETY: they were removed from the list while holding the lock.
     unsafe { free_tasks(finished) };
 }
 
-/// Allibera una llista de tasques acabades.
+/// Frees a list of finished tasks.
 ///
 /// # Safety
-/// Ningú més no les ha de tenir, i ja s'ha d'haver canviat de pila.
+/// Nobody else must have them, and the stack must already have been switched.
 unsafe fn free_tasks(mut task: *mut Task) {
     while !task.is_null() {
-        // SAFETY: ve del `Box::into_raw` d'`add`.
+        // SAFETY: it comes from the `Box::into_raw` in `add`.
         let finished = unsafe { Box::from_raw(task) };
         task = finished.next_finished;
     }
 }
 
 impl Scheduler {
-    /// Posa una tasca nova a la cua. Si no hi ha memòria per fer-li lloc, la torna.
+    /// Queues a new task. If there is no memory to make room for it, gives it back.
     fn add(&mut self, task: Box<Task>) -> Option<Box<Task>> {
         let count = self.count + 1;
         if self.ready.try_reserve(count - self.ready.len()).is_err()
@@ -325,9 +324,9 @@ impl Scheduler {
         None
     }
 
-    /// Tria la tasca següent per al nucli actual. Si no és la mateixa, retorna on
-    /// s'ha de desar el punter de pila de la que surt i el valor del de la que
-    /// entra.
+    /// Chooses the next task for the current core. If it is not the same one, returns
+    /// where to save the stack pointer of the outgoing one and the value of that of the
+    /// incoming one.
     fn switch_to_next(&mut self, fate: Fate) -> Option<(*mut usize, usize)> {
         let core = smp::core_id();
         let previous = self.cores[core].current;
@@ -339,7 +338,7 @@ impl Scheduler {
                     task: previous,
                 }),
                 Fate::Finished => {
-                    // SAFETY: és viva fins que `free_tasks` la tregui de la llista.
+                    // SAFETY: it is alive until `free_tasks` removes it from the list.
                     unsafe { (*previous).next_finished = self.finished };
                     self.finished = previous;
                     self.count -= 1;
@@ -355,8 +354,8 @@ impl Scheduler {
         }
 
         let idle = &raw mut self.cores[core].idle_stack_pointer;
-        // SAFETY: les tasques de les cues i les que s'estan executant són vives.
-        // Les taules de qui surt ja no es fan servir quan se'n desmapeja la memòria.
+        // SAFETY: tasks in the queues and running ones are alive. The tables of the
+        // outgoing one are no longer used when its memory is unmapped.
         unsafe {
             let (load, tables) = if next.is_null() {
                 (*idle, mmu::kernel_tables())
@@ -373,7 +372,7 @@ impl Scheduler {
         }
     }
 
-    /// Passa a la cua les tasques adormides que ja s'han de despertar.
+    /// Moves to the queue the sleeping tasks that have to wake up.
     fn wake_sleepers(&mut self) {
         let now = timer::now();
         while self.sleeping.peek().is_some_and(|s| s.deadline <= now) {
@@ -384,19 +383,19 @@ impl Scheduler {
     }
 }
 
-/// On comença cada tasca, quan `context_switch` hi salta per primera vegada.
+/// Where each task starts, when `context_switch` jumps to it for the first time.
 extern "C" fn task_start() -> ! {
-    // Encara té el bloqueig que ha agafat la tasca que ha sortit.
+    // It still holds the lock taken by the outgoing task.
     let (entry, finished) = with_scheduler(|scheduler| {
         let current = scheduler.cores[smp::core_id()].current;
         (
-            // SAFETY: és la tasca que s'està executant.
+            // SAFETY: it is the running task.
             unsafe { (*current).entry.take() },
             mem::replace(&mut scheduler.finished, ptr::null_mut()),
         )
     });
-    // SAFETY: el bloqueig l'ha agafat `schedule` en aquest nucli, i ja s'ha canviat
-    // de pila. Les tasques acabades s'han tret de la llista abans de deixar-lo anar.
+    // SAFETY: the lock was taken by `schedule` on this core, and the stack has already been
+    // switched. Finished tasks were removed from the list before releasing it.
     unsafe {
         LOCK.release();
         irq::enable();
@@ -408,16 +407,16 @@ extern "C" fn task_start() -> ! {
     }
 
     schedule(Fate::Finished);
-    unreachable!("s'ha repres una tasca acabada");
+    unreachable!("a finished task was resumed");
 }
 
-/// Desa a la pila els registres que una funció ha de conservar i els que el kernel
-/// no fa servir però els programes sí (SP_EL0 i TPIDR_EL0), guarda el punter
-/// de pila a `save` i reprèn el context que hi ha a `load`. La resta de registres
-/// ja els ha desat qui crida o, si ve d'una interrupció, `irq_entry` (`boot.s`).
+/// Saves on the stack the registers that a function must preserve and those that the kernel
+/// does not use but programs do (SP_EL0 and TPIDR_EL0), stores the stack pointer in `save`
+/// and resumes the context in `load`. The other registers have already been saved by the
+/// caller or, if it comes from an interrupt, by `irq_entry` (`boot.s`).
 ///
 /// # Safety
-/// `load` ha de ser un context desat que no estigui executant ningú.
+/// `load` must be a saved context that nobody is running.
 #[unsafe(naked)]
 unsafe extern "C" fn context_switch(save: *mut usize, load: usize) {
     naked_asm!(

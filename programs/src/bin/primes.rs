@@ -1,6 +1,6 @@
-//! Compta nombres primers amb quatre còpies d'ell mateix, una per nucli. Cada còpia
-//! calcula sense parar ni cridar el kernel: el timer li ha de treure el torn perquè la
-//! resta continuï funcionant.
+//! Counts prime numbers with four copies of itself, one per core. Each copy computes
+//! without ever stopping or calling the kernel: the timer has to preempt it so that
+//! everything else keeps working.
 
 #![no_std]
 #![no_main]
@@ -21,7 +21,7 @@ const EXPECTED: i32 = 216_816;
 const COPIES: u32 = 4;
 
 fn main() {
-    // El kernel l'engega sense arguments; ell engega les còpies amb el seu número.
+    // The kernel starts it without arguments; it starts the copies with their number.
     if let Ok(copy) = process::arguments().parse() {
         programs::exit(count_primes(copy));
     }
@@ -29,11 +29,11 @@ fn main() {
     match count_with_copies() {
         Ok(count) => {
             let elapsed = uptime_ms() - start;
-            println!("primers: n'hi ha {count} fins a {LIMIT}, calculats en {elapsed} ms");
+            println!("primes: there are {count} up to {LIMIT}, computed in {elapsed} ms");
             assert_eq!(count, EXPECTED);
         }
         Err(error) => {
-            println!("primers: {error}");
+            println!("primes: {error}");
             programs::exit(1);
         }
     }
@@ -41,19 +41,19 @@ fn main() {
 
 fn count_with_copies() -> Result<i32, Error> {
     let copies = (0..COPIES)
-        .map(|copy| process::start("/programs/primers.elf", &format!("{copy}")))
+        .map(|copy| process::start("/programs/primes.elf", &format!("{copy}")))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut total = 1; // el 2, que és l'únic parell
+    let mut total = 1; // 2, the only even one
     for copy in copies {
         match copy.wait()? {
             Exit::Code(count) => total += count,
-            Exit::Fault => println!("primers: una copia ha fallat"),
+            Exit::Fault => println!("primes: a copy has failed"),
         }
     }
     Ok(total)
 }
 
-/// Compta els primers entre els nombres senars que toquen a una còpia.
+/// Counts the primes among the odd numbers assigned to a copy.
 fn count_primes(copy: u32) -> i32 {
     (3 + 2 * copy..LIMIT)
         .step_by(2 * COPIES as usize)

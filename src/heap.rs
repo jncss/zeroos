@@ -1,10 +1,10 @@
-//! Memòria dinàmica: dona suport a `Box`, `Vec`, `String` i la resta d'`alloc`.
+//! Dynamic memory: supports `Box`, `Vec`, `String` and the rest of `alloc`.
 //!
-//! És un assignador *buddy*. Cada bloc fa una potència de dos i està alineat a la
-//! seva mida. Per obtenir un bloc petit se'n parteix un de gran per la meitat
-//! tantes vegades com calgui, i en alliberar-lo es torna a ajuntar amb la seva
-//! parella si també és lliure. Tot plegat són, com a molt, unes desenes de passos,
-//! i això limita el temps que es passa amb les interrupcions emmascarades.
+//! It is a *buddy* allocator. The size of every block is a power of two, and the block is
+//! aligned to it. To get a small block, a large one is split in halves as many times as
+//! needed, and when it is freed it is joined again with its buddy if that is also free.
+//! Altogether it takes a few dozen steps at most, and this bounds the time spent with
+//! interrupts masked.
 
 use crate::lock::Lock;
 use core::{
@@ -13,19 +13,19 @@ use core::{
     ptr,
 };
 
-/// Els blocs van de 2^5 = 32 bytes a 2^27 = 128 MB.
+/// Blocks go from 2^5 = 32 bytes to 2^27 = 128 MB.
 const MIN_ORDER: usize = 5;
 const MAX_ORDER: usize = 27;
 const ORDERS: usize = MAX_ORDER - MIN_ORDER + 1;
 
-/// Memòria que els programes no poden gastar. El kernel s'atura si no en té per a les
-/// seves coses, com les piles i les cues: no ha de dependre del que facin ells.
+/// Memory that programs cannot use up. The kernel stops if it has none left for its own
+/// things, such as stacks and queues: that must not depend on what they do.
 const RESERVE: usize = 32 << 20;
-/// Els blocs més grans que aquest (64 KB) tampoc no surten mai de la reserva. Només en
-/// demana el contingut dels fitxers, i qui el demana sap què fer si no n'hi ha.
+/// Blocks larger than this one (64 KB) never come from the reserve either. Only the content
+/// of files needs them, and whoever requests it knows what to do if there is none.
 const MAX_RESERVED_ORDER: usize = 16;
 
-/// Els primers 2 MB són del kernel (ho comprova linker.ld).
+/// The first 2 MB belong to the kernel (linker.ld checks it).
 const START: usize = 2 << 20;
 
 #[global_allocator]
@@ -43,29 +43,29 @@ struct Heap {
     buddy: UnsafeCell<Buddy>,
 }
 
-// SAFETY: a `buddy` només s'hi accedeix amb `lock` agafat.
+// SAFETY: `buddy` is only accessed while holding `lock`.
 unsafe impl Sync for Heap {}
 
 struct Buddy {
-    /// Primer bloc lliure de cada mida, o 0.
+    /// First free block of each size, or 0.
     free_lists: [usize; ORDERS],
-    /// Adreça d'un mapa de bits per a cada mida, amb un bit per parella de blocs:
-    /// 1 si n'hi ha exactament un de lliure.
+    /// Address of a bitmap for each size, with one bit per pair of blocks: 1 if exactly
+    /// one of them is free.
     pair_maps: [usize; ORDERS],
     free_bytes: usize,
 }
 
-/// El que hi ha escrit al principi de cada bloc lliure.
+/// What is written at the beginning of each free block.
 struct Links {
     previous: usize,
     next: usize,
 }
 
-/// Posa a disposició d'`alloc` la RAM lliure fins a `end`. S'ha de cridar un sol
-/// cop, després de `mmu::init`. Fins llavors, demanar memòria falla.
+/// Gives `alloc` the free RAM up to `end`. Must be called only once, after `mmu::init`.
+/// Until then, allocating memory fails.
 pub fn init(end: usize) {
     HEAP.with(|buddy| {
-        // Els mapes de bits van al principi de tot.
+        // The bitmaps go at the very beginning.
         let mut address = START;
         for order in MIN_ORDER..=MAX_ORDER {
             let pairs = (end >> (order + 1)) + 1;
@@ -73,41 +73,41 @@ pub fn init(end: usize) {
             address += pairs.div_ceil(64) * size_of::<u64>();
         }
         address = address.next_multiple_of(1 << MIN_ORDER);
-        assert!(address < end, "no hi ha prou RAM");
-        // SAFETY: és RAM lliure, mapejada i que encara no fa servir ningú.
+        assert!(address < end, "not enough RAM");
+        // SAFETY: it is free RAM, mapped and not yet used by anybody.
         unsafe { ptr::write_bytes(START as *mut u8, 0, address - START) };
 
-        // La resta es reparteix en blocs tan grans com permeti l'alineació.
+        // The rest is split into blocks as large as the alignment allows.
         while end - address >= 1 << MIN_ORDER {
             let order = (address.trailing_zeros() as usize)
                 .min((end - address).ilog2() as usize)
                 .min(MAX_ORDER);
-            // SAFETY: és memòria lliure que no s'havia lliurat abans.
+            // SAFETY: it is free memory that had not been handed over before.
             unsafe { buddy.release(address, order) };
             address += 1 << order;
         }
     });
 }
 
-/// Bytes que queden lliures. Poden estar repartits en molts blocs.
+/// Bytes left free. They may be spread over many blocks.
 pub fn free_bytes() -> usize {
     HEAP.with(|buddy| buddy.free_bytes)
 }
 
-/// Indica si ja només queda la reserva. Llavors no s'ha d'acceptar cap feina nova dels
-/// programes que gasti memòria del kernel.
+/// Tells whether only the reserve is left. In that case, no new work from programs that
+/// uses kernel memory must be accepted.
 pub fn is_low() -> bool {
     free_bytes() < RESERVE
 }
 
-/// Memòria plena de zeros per a un programa, que no surt mai de la reserva. És nul si
-/// no n'hi ha prou. S'allibera amb `dealloc`.
+/// Memory full of zeros for a program, which never comes from the reserve. It is null if
+/// there is not enough. It is freed with `dealloc`.
 pub fn allocate_for_program(layout: Layout) -> *mut u8 {
     let block = order_for(layout)
         .and_then(|order| HEAP.with(|buddy| buddy.take(order, true)))
         .map_or(ptr::null_mut(), |block| block as *mut u8);
     if !block.is_null() {
-        // SAFETY: el bloc és nou i fa almenys `layout.size()` bytes.
+        // SAFETY: the block is new and has at least `layout.size()` bytes.
         unsafe { ptr::write_bytes(block, 0, layout.size()) };
     }
     block
@@ -115,20 +115,20 @@ pub fn allocate_for_program(layout: Layout) -> *mut u8 {
 
 impl Heap {
     fn with<R>(&self, f: impl FnOnce(&mut Buddy) -> R) -> R {
-        // SAFETY: el bloqueig garanteix que no hi ha cap altra referència.
+        // SAFETY: the lock guarantees that there is no other reference.
         self.lock.with(|| f(unsafe { &mut *self.buddy.get() }))
     }
 }
 
-/// Mida de bloc que necessita una petició, com a exponent de 2.
+/// Block size needed by a request, as an exponent of 2.
 fn order_for(layout: Layout) -> Option<usize> {
     let size = layout.size().max(layout.align()).max(1 << MIN_ORDER);
     let order = size.checked_next_power_of_two()?.ilog2() as usize;
     (order <= MAX_ORDER).then_some(order)
 }
 
-// SAFETY: `Buddy` no lliura mai dos blocs que se solapin, i cada bloc és prou gran
-// i està prou alineat per a la seva petició.
+// SAFETY: `Buddy` never hands out two overlapping blocks, and each block is large enough
+// and sufficiently aligned for its request.
 unsafe impl GlobalAlloc for Heap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         order_for(layout)
@@ -138,19 +138,19 @@ unsafe impl GlobalAlloc for Heap {
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         if let Some(order) = order_for(layout) {
-            // SAFETY: qui crida garanteix que el bloc ve d'`alloc` amb el mateix
-            // `layout`, i que ja no el fa servir.
+            // SAFETY: the caller guarantees that the block comes from `alloc` with the same
+            // `layout`, and that it no longer uses it.
             self.with(|buddy| unsafe { buddy.release(pointer as usize, order) });
         }
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        // SAFETY: qui crida garanteix que `new_size` és vàlida per a l'alineació.
+        // SAFETY: the caller guarantees that `new_size` is valid for the alignment.
         let new_layout = unsafe { Layout::from_size_align_unchecked(new_size, layout.align()) };
         if order_for(new_layout) == order_for(layout) {
-            return pointer; // encara hi cap, i no en sobra prou per canviar de bloc
+            return pointer; // it still fits, and not enough is left over to change blocks
         }
-        // SAFETY: els dos blocs són diferents, i se'n copia la mida del més petit.
+        // SAFETY: the two blocks are different, and the size of the smaller one is copied.
         unsafe {
             let new_pointer = self.alloc(new_layout);
             if !new_pointer.is_null() {
@@ -163,8 +163,8 @@ unsafe impl GlobalAlloc for Heap {
 }
 
 impl Buddy {
-    /// Agafa un bloc lliure de 2^`order` bytes, partint-ne un de més gran si cal. Amb
-    /// `keep_reserve`, només si encara queda la reserva sencera.
+    /// Takes a free block of 2^`order` bytes, splitting a larger one if needed. With
+    /// `keep_reserve`, only if the whole reserve is still left.
     fn take(&mut self, order: usize, keep_reserve: bool) -> Option<usize> {
         if keep_reserve && self.free_bytes < (1 << order) + RESERVE {
             return None;
@@ -172,7 +172,7 @@ impl Buddy {
         let mut current =
             (order..=MAX_ORDER).find(|&order| self.free_lists[order - MIN_ORDER] != 0)?;
         let block = self.free_lists[current - MIN_ORDER];
-        // SAFETY: surt d'una llista de blocs lliures, i les meitats també ho són.
+        // SAFETY: it comes from a list of free blocks, and so do its halves.
         unsafe {
             self.unlink(block, current);
             self.toggle_pair(block, current);
@@ -187,13 +187,13 @@ impl Buddy {
         Some(block)
     }
 
-    /// Torna un bloc, i l'ajunta amb la seva parella mentre aquesta sigui lliure.
+    /// Gives back a block, joining it with its buddy as long as that one is free.
     ///
     /// # Safety
-    /// El bloc ha de ser de l'assignador i no l'ha de fer servir ningú.
+    /// The block must belong to the allocator and must not be in use by anybody.
     unsafe fn release(&mut self, mut block: usize, mut order: usize) {
         self.free_bytes += 1 << order;
-        // SAFETY: el bloc és lliure, i quan el bit queda a 0 la parella també.
+        // SAFETY: the block is free, and when the bit becomes 0 so is its buddy.
         unsafe {
             while !self.toggle_pair(block, order) {
                 self.unlink(block ^ (1 << order), order);
@@ -204,12 +204,12 @@ impl Buddy {
         }
     }
 
-    /// Anota que un bloc ha passat de lliure a ocupat, o a l'inrevés. Retorna si
-    /// ara n'hi ha exactament un de lliure a la parella. Els blocs més grans no
-    /// s'ajunten mai: es comporten com si la parella sempre estigués ocupada.
+    /// Records that a block has gone from free to used, or the other way around. Returns
+    /// whether exactly one of the pair is free now. The largest blocks are never joined:
+    /// they behave as if their buddy were always in use.
     ///
     /// # Safety
-    /// El bloc ha de ser de l'assignador.
+    /// The block must belong to the allocator.
     unsafe fn toggle_pair(&mut self, block: usize, order: usize) -> bool {
         if order == MAX_ORDER {
             return true;
@@ -217,20 +217,20 @@ impl Buddy {
         let pair = block >> (order + 1);
         let word = (self.pair_maps[order - MIN_ORDER] as *mut u64).wrapping_add(pair / 64);
         let bit = 1 << (pair % 64);
-        // SAFETY: `init` ha reservat un bit per a cada parella.
+        // SAFETY: `init` has reserved one bit for each pair.
         unsafe {
             *word ^= bit;
             *word & bit != 0
         }
     }
 
-    /// Afegeix un bloc a la llista de lliures de la seva mida.
+    /// Adds a block to the free list of its size.
     ///
     /// # Safety
-    /// El bloc ha de ser lliure i no ser a cap llista.
+    /// The block must be free and not be in any list.
     unsafe fn link(&mut self, block: usize, order: usize) {
         let first = &mut self.free_lists[order - MIN_ORDER];
-        // SAFETY: els blocs lliures són de l'assignador, i `Links` hi cap.
+        // SAFETY: free blocks belong to the allocator, and `Links` fits in them.
         unsafe {
             (block as *mut Links).write(Links {
                 previous: 0,
@@ -243,12 +243,12 @@ impl Buddy {
         *first = block;
     }
 
-    /// Treu un bloc de la llista de lliures de la seva mida.
+    /// Removes a block from the free list of its size.
     ///
     /// # Safety
-    /// El bloc ha de ser en aquesta llista.
+    /// The block must be in this list.
     unsafe fn unlink(&mut self, block: usize, order: usize) {
-        // SAFETY: tots els enllaços apunten a blocs lliures, o valen 0.
+        // SAFETY: all the links point to free blocks, or are 0.
         unsafe {
             let Links { previous, next } = (block as *const Links).read();
             if previous == 0 {

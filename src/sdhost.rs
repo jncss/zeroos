@@ -1,8 +1,8 @@
-//! Controlador SDHOST, connectat a la microSD.
+//! SDHOST controller, connected to the microSD card.
 //!
-//! No està documentat: se segueixen els drivers de Linux (`bcm2835.c`) i U-Boot
-//! (`bcm2835_sdhost.c`). Només serveix per llegir: no hi ha manera d'enviar dades a la
-//! targeta.
+//! It is undocumented: this follows the drivers from Linux (`bcm2835.c`) and U-Boot
+//! (`bcm2835_sdhost.c`). It can only read: there is no way to send data to the
+//! card.
 
 use crate::{
     gpio::{self, Function, Pull},
@@ -10,7 +10,7 @@ use crate::{
 };
 
 pub const BLOCK: usize = 512;
-/// Blocs que es poden llegir de cop. El comptador és de 9 bits.
+/// Blocks that can be read at once. The counter has 9 bits.
 pub const MAX_BLOCKS: usize = 256;
 
 const COMMAND: usize = mmio::SDHOST;
@@ -26,32 +26,32 @@ const BLOCK_SIZE: usize = mmio::SDHOST + 0x3C;
 const DATA: usize = mmio::SDHOST + 0x40;
 const BLOCK_COUNT: usize = mmio::SDHOST + 0x50;
 
-// Camps de COMMAND, a més del número d'ordre.
+// Fields of COMMAND, besides the command number.
 const COMMAND_NEW: u32 = 1 << 15;
 const COMMAND_FAILED: u32 = 1 << 14;
-/// La targeta pot trigar a estar a punt després de respondre.
+/// The card may take some time to be ready after responding.
 pub const BUSY: u32 = 1 << 11;
 pub const NO_RESPONSE: u32 = 1 << 10;
 pub const LONG_RESPONSE: u32 = 1 << 9;
 pub const READ: u32 = 1 << 6;
 
 const STATUS_BUSY_END: u32 = 1 << 10;
-const STATUS_TIMEOUTS: u32 = 1 << 7 | 1 << 6; // dades i ordre
-const STATUS_ERRORS: u32 = STATUS_TIMEOUTS | 1 << 5 | 1 << 4 | 1 << 3; // CRC16, CRC7, memòria
+const STATUS_TIMEOUTS: u32 = 1 << 7 | 1 << 6; // data and command
+const STATUS_ERRORS: u32 = STATUS_TIMEOUTS | 1 << 5 | 1 << 4 | 1 << 3; // CRC16, CRC7, memory
 const STATUS_ALL: u32 = 0x7F8;
 
-const CONFIG_BUSY_END: u32 = 1 << 10; // sense això no s'activa STATUS_BUSY_END
-const CONFIG_SLOW_CARD: u32 = 1 << 3; // fa servir sempre tots els bits del divisor
+const CONFIG_BUSY_END: u32 = 1 << 10; // without this, STATUS_BUSY_END is not set
+const CONFIG_SLOW_CARD: u32 = 1 << 3; // always use all the divisor bits
 const CONFIG_4_BITS: u32 = 1 << 2;
 const CONFIG_WIDE_INTERNAL: u32 = 1 << 1;
 const CONFIG_BASE: u32 = CONFIG_BUSY_END | CONFIG_SLOW_CARD | CONFIG_WIDE_INTERNAL;
 
-// Camps de DEBUG: estat intern, i paraules que hi ha a la memòria intermèdia.
+// Fields of DEBUG: internal state, and words in the buffer.
 const DEBUG_STATE: u32 = 0xF;
 const STATE_IDENTIFICATION: u32 = 0;
 const STATE_IDLE: u32 = 1;
 const DEBUG_FORCE_IDLE: u32 = 1 << 19;
-/// Llindars de la memòria intermèdia, a 4 paraules per un error del xip.
+/// Buffer thresholds, at 4 words because of a bug in the chip.
 const DEBUG_THRESHOLDS: u32 = 0x1F << 14 | 0x1F << 9;
 const DEBUG_THRESHOLDS_4: u32 = 4 << 14 | 4 << 9;
 
@@ -65,12 +65,12 @@ pub enum Error {
 }
 
 pub struct Host {
-    /// Freqüència màxima del rellotge del qual surt el de la targeta.
+    /// Maximum frequency of the clock from which the card clock is derived.
     core_hz: u32,
 }
 
 impl Host {
-    /// Connecta la targeta al controlador i el reinicia. S'ha de cridar des d'una tasca.
+    /// Connects the card to the controller and resets it. Must be called from a task.
     pub fn new(core_hz: u32) -> Self {
         for pin in 48..=53 {
             gpio::set_pull(pin, Pull::Up);
@@ -94,34 +94,34 @@ impl Host {
         Self { core_hz }
     }
 
-    /// Posa el rellotge de la targeta tan ràpid com pugui sense passar de `hz`.
+    /// Sets the card clock as fast as possible without exceeding `hz`.
     pub fn set_clock(&mut self, hz: u32) {
         let divider = self.core_hz.div_ceil(hz).clamp(2, MAX_DIVIDER);
         mmio::write(CLOCK_DIVIDER, divider - 2);
-        mmio::write(TIMEOUT, self.core_hz / divider / 2); // mig segon
-        timer::delay_us(2000); // la targeta necessita 74 cicles abans de la primera ordre
+        mmio::write(TIMEOUT, self.core_hz / divider / 2); // half a second
+        timer::delay_us(2000); // the card needs 74 cycles before the first command
     }
 
     pub fn use_4_bits(&mut self) {
-        // QEMU no deixa llegir aquest registre.
+        // QEMU does not allow reading this register.
         mmio::write(CONFIG, CONFIG_BASE | CONFIG_4_BITS);
     }
 
-    /// Envia una ordre i en retorna els primers 32 bits de la resposta.
+    /// Sends a command and returns the first 32 bits of the response.
     pub fn command(&mut self, command: u32, argument: u32) -> Result<u32, Error> {
         self.start_command(command, argument)?;
         self.finish_command(command)
     }
 
-    /// Envia una ordre de lectura i omple `buffer`, que ha de fer entre 1 i `MAX_BLOCKS`
-    /// blocs sencers. Retorna la resposta. Si falla, cal cridar `recover`.
+    /// Sends a read command and fills `buffer`, which must be between 1 and `MAX_BLOCKS`
+    /// whole blocks. Returns the response. If it fails, `recover` must be called.
     pub fn read(&mut self, command: u32, argument: u32, buffer: &mut [u8]) -> Result<u32, Error> {
         mmio::write(BLOCK_SIZE, BLOCK as u32);
         mmio::write(BLOCK_COUNT, (buffer.len() / BLOCK) as u32);
         let reply = self.command(command | READ, argument)?;
 
-        // Si aquesta tasca perd el torn a mitja lectura, el controlador para el rellotge
-        // de la targeta quan té la memòria plena: no es perd res.
+        // If this task is preempted in the middle of a read, the controller stops the
+        // card clock when its memory is full: nothing is lost.
         let mut available = 0;
         for word in buffer.as_chunks_mut::<4>().0 {
             if available == 0 {
@@ -139,7 +139,7 @@ impl Host {
             *word = mmio::read(DATA).to_le_bytes();
             available -= 1;
         }
-        // Els errors de CRC no se saben fins que s'ha acabat el bloc.
+        // CRC errors are not known until the block has ended.
         self.wait_idle()?;
         if mmio::read(STATUS) & STATUS_ERRORS != 0 {
             return Err(take_error());
@@ -147,7 +147,7 @@ impl Host {
         Ok(reply)
     }
 
-    /// Espera que acabi la transferència de dades, un cop llegides totes.
+    /// Waits for the data transfer to end, once all of it has been read.
     fn wait_idle(&mut self) -> Result<(), Error> {
         const READING: u32 = 2;
         const READ_WAIT: u32 = 4;
@@ -156,8 +156,9 @@ impl Host {
             let debug = mmio::read(DEBUG);
             match debug & DEBUG_STATE {
                 STATE_IDENTIFICATION | STATE_IDLE => true,
-                READING if timer::uptime_ms() - start < 10 => false, // encara pot acabar
-                // Ja té tots els blocs, però d'aquests estats no en surt tot sol.
+                READING if timer::uptime_ms() - start < 10 => false, // it may still finish
+                // It already has all the blocks, but it does not leave these states by
+                // itself.
                 READING | READ_WAIT => {
                     mmio::write(DEBUG, debug | DEBUG_FORCE_IDLE);
                     true
@@ -168,11 +169,11 @@ impl Host {
         is_idle.then_some(()).ok_or(Error::Timeout)
     }
 
-    /// Després d'una lectura fallida, deixa el controlador a punt per a una altra ordre.
-    /// Abans cal haver fet que la targeta deixi d'enviar dades.
+    /// After a failed read, leaves the controller ready for another command. The card
+    /// must have been made to stop sending data before.
     pub fn recover(&mut self) {
         mmio::write(DEBUG, mmio::read(DEBUG) | DEBUG_FORCE_IDLE);
-        // Llença el que hagi quedat a la memòria intermèdia.
+        // Discard whatever is left in the buffer.
         timer::wait_until(TIMEOUT_MS, || {
             let available = words_available();
             for _ in 0..available {
@@ -185,7 +186,7 @@ impl Host {
 
     fn start_command(&mut self, command: u32, argument: u32) -> Result<(), Error> {
         self.wait_command()?;
-        mmio::write(STATUS, STATUS_ERRORS | STATUS_BUSY_END); // oblida els anteriors
+        mmio::write(STATUS, STATUS_ERRORS | STATUS_BUSY_END); // forget the previous ones
         mmio::write(ARGUMENT, argument);
         mmio::write(COMMAND, command | COMMAND_NEW);
         Ok(())
@@ -206,19 +207,19 @@ impl Host {
         Ok(mmio::read(RESPONSE))
     }
 
-    /// Espera que s'acabi d'enviar l'última ordre, i retorna el registre COMMAND.
+    /// Waits until the last command has been sent, and returns the COMMAND register.
     fn wait_command(&mut self) -> Result<u32, Error> {
         let is_done = timer::wait_until(TIMEOUT_MS, || mmio::read(COMMAND) & COMMAND_NEW == 0);
         is_done.then(|| mmio::read(COMMAND)).ok_or(Error::Timeout)
     }
 }
 
-/// Paraules llegides de la targeta que esperen a la memòria intermèdia.
+/// Words read from the card that are waiting in the buffer.
 fn words_available() -> u32 {
     mmio::read(DEBUG) >> 4 & 0x1F
 }
 
-/// Interpreta l'error que indica STATUS, i l'esborra.
+/// Interprets the error shown in STATUS, and clears it.
 fn take_error() -> Error {
     let status = mmio::read(STATUS);
     mmio::write(STATUS, STATUS_ERRORS);

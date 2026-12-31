@@ -1,4 +1,4 @@
-//! `println!`: escriu alhora a la pantalla HDMI i a la UART.
+//! `println!`: writes to both the HDMI screen and the UART.
 
 use crate::{lock::Lock, screen, uart};
 use core::fmt;
@@ -9,14 +9,14 @@ struct Console;
 
 impl fmt::Write for Console {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        uart::write(s); // primer la UART: és la que té menys coses que puguin fallar
+        uart::write(s); // the UART first: it has fewer things that can fail
         screen::write(s);
         Ok(())
     }
 }
 
-/// Escriu un missatge sencer, sense que se n'hi barregi cap altre: ni d'una
-/// interrupció ni d'un altre nucli.
+/// Writes a whole message, not mixed with any other: neither from an interrupt nor from
+/// another core.
 pub fn print(args: fmt::Arguments) {
     LOCK.with(|| {
         let _ = fmt::Write::write_fmt(&mut Console, args);

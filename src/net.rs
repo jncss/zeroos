@@ -1,19 +1,19 @@
-//! Xarxa: demana una adreça IP, respon als pings i pregunta l'hora.
+//! Network: gets an IP address, answers pings and asks for the time.
 //!
-//! No envia ni rep res: qui la fa servir li passa l'hora i les trames Ethernet, i envia les
-//! que retorna.
+//! It does not send or receive anything: the caller provides the time and the Ethernet
+//! frames, and sends the ones it returns.
 
 use crate::{dhcp, ntp};
 use alloc::{collections::VecDeque, vec::Vec};
 use core::{fmt, mem, net::Ipv4Addr};
 
-/// Capçalera Ethernet: destí, origen i tipus.
+/// Ethernet header: destination, source and type.
 pub const ETHERNET_HEADER: usize = 14;
 const EVERYONE: [u8; 6] = [0xFF; 6];
 const KIND_IPV4: [u8; 2] = [0x08, 0x00];
 const KIND_ARP: [u8; 2] = [0x08, 0x06];
 
-/// Principi dels missatges ARP: adreces Ethernet de 6 bytes i IPv4 de 4.
+/// Start of ARP messages: 6-byte Ethernet addresses and 4-byte IPv4 ones.
 const ARP_HEADER: [u8; 6] = [0, 1, 0x08, 0x00, 6, 4];
 const ARP_REQUEST: [u8; 2] = [0, 1];
 const ARP_REPLY: [u8; 2] = [0, 2];
@@ -25,29 +25,30 @@ const UDP_HEADER: usize = 8;
 const ICMP_ECHO: [u8; 2] = [8, 0];
 const ICMP_ECHO_REPLY: [u8; 2] = [0, 0];
 
-/// Missatges per demanar una adreça abans d'avisar que no n'hi ha cap. Normalment n'hi ha
-/// prou amb dos.
+/// Messages asking for an address before warning that there is none. Normally two are
+/// enough.
 const QUIET_ATTEMPTS: u32 = 4;
 
-/// Preguntes per saber si algú ja té l'adreça fixa, abans de fer-la servir (RFC 5227).
+/// Probes to find out whether somebody already has the fixed address, before using it
+/// (RFC 5227).
 const PROBES: u32 = 3;
 const PROBE_WAIT_MS: u64 = 1_000;
-/// Espera abans de tornar-ho a mirar, si la té algú.
+/// Wait before checking again, if somebody has it.
 const TAKEN_WAIT_MS: u64 = 60_000;
 
-/// Adreça d'un aparell i de la seva xarxa.
+/// Address of a device and of its network.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Config {
     pub address: Ipv4Addr,
-    /// Bits de l'adreça que són de la xarxa.
+    /// Bits of the address that belong to the network.
     pub prefix: u32,
     pub gateway: Option<Ipv4Addr>,
-    /// Servidor de noms. Si no n'hi ha, es prova amb el router, que sol fer-ne.
+    /// Name server. If there is none, the gateway is tried, since it is usually one.
     pub name_server: Option<Ipv4Addr>,
 }
 
 impl Config {
-    /// A qui s'ha d'enviar un paquet perquè arribi a `destination`.
+    /// Who a packet must be sent to so that it reaches `destination`.
     fn next_hop(&self, destination: Ipv4Addr) -> Option<Ipv4Addr> {
         let differences = self.address.to_bits() ^ destination.to_bits();
         if differences.leading_zeros() >= self.prefix {
@@ -58,21 +59,21 @@ impl Config {
     }
 }
 
-/// Cosa que ha passat, per mostrar-la.
+/// Something that has happened, to be shown.
 #[derive(Debug, PartialEq)]
 pub enum Notice {
     Address(Config),
     FixedAddress(Config),
-    /// L'adreça fixa ja la té l'aparell amb aquesta adreça Ethernet.
+    /// The device with this Ethernet address already has the fixed address.
     AddressTaken(Ipv4Addr, [u8; 6]),
     AddressLost,
-    /// Ningú no dona cap adreça. Porta les trames que han arribat.
+    /// Nobody gives an address. Holds the number of frames received.
     NoAddress(u64),
-    /// Primer ping des que té l'adreça.
+    /// First ping since it has had the address.
     Ping(Ipv4Addr),
-    /// Primer servidor d'hora trobat.
+    /// First time server found.
     TimeServer(Ipv4Addr),
-    /// Mil·lisegons des del 1970 fins que s'ha engegat la placa.
+    /// Milliseconds from 1970 until the board was started.
     BootTime(u64),
     NoTime(ntp::Failure),
 }
@@ -80,23 +81,23 @@ pub enum Notice {
 impl fmt::Display for Notice {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Notice::Address(config) => write!(f, "adreca IP {config}"),
-            Notice::FixedAddress(config) => write!(f, "adreca IP fixa {config}"),
+            Notice::Address(config) => write!(f, "IP address {config}"),
+            Notice::FixedAddress(config) => write!(f, "fixed IP address {config}"),
             Notice::AddressTaken(address, [a, b, c, d, e, g]) => write!(
                 f,
-                "l'adreca {address} ja la te un altre aparell \
-                 ({a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{g:02x}); no la faig servir"
+                "another device already has the address {address} \
+                 ({a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{g:02x}); not using it"
             ),
-            Notice::AddressLost => write!(f, "l'adreca IP ha caducat; en demano una altra"),
+            Notice::AddressLost => write!(f, "the IP address has expired; asking for another one"),
             Notice::NoAddress(frames) => write!(
                 f,
-                "ningu no em dona cap adreca IP ({frames} trames rebudes); ho continuo provant"
+                "nobody gives me an IP address ({frames} frames received); still trying"
             ),
-            Notice::Ping(source) => write!(f, "primer ping, de {source}"),
-            Notice::TimeServer(server) => write!(f, "{} es {server}", ntp::SERVER),
-            Notice::BootTime(time) => write!(f, "engegada {time} ms despres del 1970"),
+            Notice::Ping(source) => write!(f, "first ping, from {source}"),
+            Notice::TimeServer(server) => write!(f, "{} is {server}", ntp::SERVER),
+            Notice::BootTime(time) => write!(f, "started {time} ms after 1970"),
             Notice::NoTime(failure) => {
-                write!(f, "no se l'hora: {failure}; ho continuo provant")
+                write!(f, "the time is unknown: {failure}; still trying")
             }
         }
     }
@@ -112,7 +113,7 @@ impl fmt::Display for Config {
     }
 }
 
-/// D'on surt l'adreça.
+/// Where the address comes from.
 enum Addressing {
     Automatic(dhcp::Client),
     Fixed {
@@ -123,7 +124,7 @@ enum Addressing {
     },
 }
 
-/// Aparell de la mateixa xarxa.
+/// Device on the same network.
 struct Neighbor {
     address: Ipv4Addr,
     mac: [u8; 6],
@@ -135,14 +136,14 @@ pub struct Host {
     random: fn() -> u64,
     addressing: Addressing,
     neighbors: VecDeque<Neighbor>,
-    /// Paquets que esperen saber l'adreça Ethernet d'un aparell. Si no respon, es perden:
-    /// qui els envia ja els repeteix.
+    /// Packets waiting for the Ethernet address of a device. If it does not answer, they
+    /// are lost: whoever sends them already repeats them.
     waiting: VecDeque<(Ipv4Addr, Vec<u8>)>,
-    /// Mentre té una adreça.
+    /// While it has an address.
     clock: Option<ntp::Client>,
     has_time_server: bool,
     has_time_warning: bool,
-    /// Per on ha arribat l'últim missatge DHCP: el servidor, o el router que hi porta.
+    /// Where the last DHCP message came from: the server, or the router leading to it.
     server_mac: [u8; 6],
     received: u64,
     has_warned: bool,
@@ -152,7 +153,8 @@ pub struct Host {
 }
 
 impl Host {
-    /// Sense adreça fixa, la demana al router. `random` ha de donar números a l'atzar.
+    /// Without a fixed address, it asks the router for one. `random` must give random
+    /// numbers.
     pub fn new(mac: [u8; 6], fixed: Option<Config>, random: fn() -> u64) -> Self {
         Self {
             mac,
@@ -180,7 +182,7 @@ impl Host {
         }
     }
 
-    /// Fins quan es pot esperar una trama abans de tornar a cridar `poll`.
+    /// Until when a frame can be waited for before calling `poll` again.
     pub fn deadline(&self) -> u64 {
         let address = match &self.addressing {
             Addressing::Automatic(client) => client.deadline(),
@@ -190,7 +192,7 @@ impl Host {
         address.min(clock.unwrap_or(u64::MAX))
     }
 
-    /// Fa el que toca a l'hora `now`.
+    /// Does what is due at time `now`.
     pub fn poll(&mut self, now: u64) {
         self.update(|host| match &mut host.addressing {
             Addressing::Automatic(client) => {
@@ -263,7 +265,7 @@ impl Host {
         self.route(config, request.destination.0, packet, now);
     }
 
-    /// Envia un paquet cap a `destination`, directament o a través del router.
+    /// Sends a packet towards `destination`, directly or through the gateway.
     fn route(&mut self, config: Config, destination: Ipv4Addr, packet: Vec<u8>, now: u64) {
         const MAX_WAITING: usize = 4;
         let Some(hop) = config.next_hop(destination) else {
@@ -283,7 +285,7 @@ impl Host {
         self.send_arp(EVERYONE, ARP_REQUEST, [0; 6], hop);
     }
 
-    /// Apunta l'adreça Ethernet d'un aparell, i li envia els paquets que l'esperaven.
+    /// Records the Ethernet address of a device, and sends it the packets waiting for it.
     fn learn(&mut self, address: Ipv4Addr, mac: [u8; 6], now: u64) {
         const MAX_NEIGHBORS: usize = 16;
         const VALID_MS: u64 = 60_000;
@@ -325,7 +327,7 @@ impl Host {
         self.send(destination, KIND_IPV4, &datagram);
     }
 
-    /// Atén una trama. Les que no són vàlides o no interessen es descarten.
+    /// Handles a frame. Invalid or irrelevant ones are discarded.
     pub fn receive(&mut self, frame: &[u8], now: u64) {
         let Some((header, content)) = frame.split_first_chunk::<ETHERNET_HEADER>() else {
             return;
@@ -345,7 +347,7 @@ impl Host {
         }
     }
 
-    /// Pròxima trama per enviar.
+    /// Next frame to send.
     pub fn next_outgoing(&mut self) -> Option<Vec<u8>> {
         self.outgoing.pop_front()
     }
@@ -358,7 +360,7 @@ impl Host {
         self.config().map(|config| config.address)
     }
 
-    /// Adreça que es fa servir ara.
+    /// Address currently in use.
     fn config(&self) -> Option<Config> {
         match &self.addressing {
             Addressing::Automatic(client) => client.lease().map(|lease| lease.config),
@@ -368,7 +370,7 @@ impl Host {
         }
     }
 
-    /// Fa `action`, i avisa si ha canviat l'adreça.
+    /// Runs `action`, and gives notice if the address has changed.
     fn update(&mut self, action: impl FnOnce(&mut Self)) {
         let before = self.address();
         action(self);
@@ -383,7 +385,7 @@ impl Host {
         let Some(config) = self.config() else {
             return self.notices.push_back(Notice::AddressLost);
         };
-        // Que tothom sàpiga de qui és ara l'adreça.
+        // Let everyone know who has the address now.
         self.send_arp(EVERYONE, ARP_REQUEST, [0; 6], config.address);
         self.notices.push_back(match self.addressing {
             Addressing::Automatic(_) => Notice::Address(config),
@@ -395,7 +397,8 @@ impl Host {
         }
     }
 
-    /// Respon a qui pregunta de qui és l'adreça pròpia, i mira si l'adreça fixa ja la té algú.
+    /// Answers whoever asks who has our address, and checks whether somebody already has
+    /// the fixed address.
     fn receive_arp(&mut self, message: &[u8], now: u64) {
         let Some(&message) = message.first_chunk::<28>() else {
             return;
@@ -478,7 +481,7 @@ impl Host {
                     };
                     let before = client.deadline();
                     client.receive(content, now);
-                    // Si no ha canviat res, no era una resposta esperada.
+                    // If nothing has changed, it was not an expected reply.
                     if client.deadline() != before && is_unicast(source_mac) {
                         host.server_mac = source_mac;
                     }
@@ -495,7 +498,7 @@ impl Host {
         }
     }
 
-    /// Retorna un ping a qui l'ha enviat, amb el mateix contingut.
+    /// Returns a ping to its sender, with the same content.
     fn receive_ping(&mut self, source_mac: [u8; 6], packet: &Packet) {
         let source = packet.source;
         let can_reply = is_unicast(source_mac)
@@ -514,7 +517,7 @@ impl Host {
         let sum = checksum(&[&reply]);
         reply[2..4].copy_from_slice(&sum.to_be_bytes());
         let reply = ipv4(PROTOCOL_ICMP, packet.destination, source, &reply);
-        // Pel mateix camí per on ha vingut.
+        // The same way it came.
         self.send(source_mac, KIND_IPV4, &reply);
         if !self.has_been_pinged {
             self.has_been_pinged = true;
@@ -528,7 +531,7 @@ impl Host {
     }
 }
 
-/// Paquet IPv4 sencer.
+/// Whole IPv4 packet.
 struct Packet<'a> {
     protocol: u8,
     source: Ipv4Addr,
@@ -537,9 +540,10 @@ struct Packet<'a> {
 }
 
 impl<'a> Packet<'a> {
-    /// Retorna `None` si està malmès, o si només és un tros d'un paquet: no s'ajunten.
+    /// Returns `None` if it is malformed, or if it is only a fragment: they are not
+    /// reassembled.
     fn parse(packet: &'a [u8]) -> Option<Self> {
-        const FRAGMENT: u16 = 0x3FFF; // en venen més, o no és el primer
+        const FRAGMENT: u16 = 0x3FFF; // more to come, or not the first one
         let header = packet.first_chunk::<IPV4_HEADER>()?;
         let header_size = usize::from(header[0] & 0xF) * 4;
         let size = usize::from(u16::from_be_bytes([header[2], header[3]]));
@@ -555,12 +559,12 @@ impl<'a> Packet<'a> {
             protocol: header[9],
             source: [header[12], header[13], header[14], header[15]].into(),
             destination: [header[16], header[17], header[18], header[19]].into(),
-            // Les trames curtes porten farciment al final.
+            // Short frames have padding at the end.
             content: packet.get(header_size..size)?,
         })
     }
 
-    /// Ports d'origen i de destí i contingut d'un datagrama UDP, si és vàlid.
+    /// Source and destination ports and content of a UDP datagram, if it is valid.
     fn datagram(&self) -> Option<(u16, u16, &'a [u8])> {
         let header = self.content.first_chunk::<UDP_HEADER>()?;
         let size = usize::from(u16::from_be_bytes([header[4], header[5]]));
@@ -575,7 +579,7 @@ impl<'a> Packet<'a> {
     }
 }
 
-/// Munta una trama Ethernet.
+/// Builds an Ethernet frame.
 pub fn ethernet(destination: [u8; 6], source: [u8; 6], kind: [u8; 2], content: &[u8]) -> Vec<u8> {
     let mut frame = Vec::with_capacity(ETHERNET_HEADER + content.len());
     frame.extend(destination);
@@ -602,7 +606,7 @@ fn ipv4(protocol: u8, source: Ipv4Addr, destination: Ipv4Addr, content: &[u8]) -
     packet
 }
 
-/// Paquet IPv4 amb un datagrama UDP. Els extrems són l'adreça i el port.
+/// IPv4 packet with a UDP datagram. Each end is an address and a port.
 fn udp(source: (Ipv4Addr, u16), destination: (Ipv4Addr, u16), content: &[u8]) -> Vec<u8> {
     let size = (UDP_HEADER + content.len()) as u16;
     let mut datagram = Vec::with_capacity(size.into());
@@ -611,7 +615,7 @@ fn udp(source: (Ipv4Addr, u16), destination: (Ipv4Addr, u16), content: &[u8]) ->
     datagram.extend(size.to_be_bytes());
     datagram.extend([0; 2]);
     datagram.extend(content);
-    // El 0 vol dir que no n'hi ha.
+    // 0 means that there is none.
     let sum = match udp_checksum(source.0, destination.0, &datagram) {
         0 => 0xFFFF,
         sum => sum,
@@ -620,7 +624,7 @@ fn udp(source: (Ipv4Addr, u16), destination: (Ipv4Addr, u16), content: &[u8]) ->
     ipv4(PROTOCOL_UDP, source.0, destination.0, &datagram)
 }
 
-/// La suma d'UDP també cobreix les adreces.
+/// The UDP checksum also covers the addresses.
 fn udp_checksum(source: Ipv4Addr, destination: Ipv4Addr, datagram: &[u8]) -> u16 {
     let [a, b] = (datagram.len() as u16).to_be_bytes();
     checksum(&[
@@ -631,8 +635,8 @@ fn udp_checksum(source: Ipv4Addr, destination: Ipv4Addr, datagram: &[u8]) -> u16
     ])
 }
 
-/// Suma de comprovació d'internet. Sobre dades que ja la porten, dona 0 si són correctes.
-/// Tots els trossos menys l'últim han de tenir una mida parella.
+/// Internet checksum. Over data that already includes it, it gives 0 if they are correct.
+/// All the parts except the last one must have an even size.
 fn checksum(parts: &[&[u8]]) -> u16 {
     let mut sum: u32 = 0;
     for part in parts {
@@ -647,13 +651,13 @@ fn checksum(parts: &[&[u8]]) -> u16 {
     !(sum as u16)
 }
 
-/// Port d'origen per a una pregunta, a partir d'un número a l'atzar.
+/// Source port for a query, from a random number.
 pub fn random_port(number: u64) -> u16 {
-    const FIRST: u16 = 0xC000; // d'aquí en amunt són lliures
+    const FIRST: u16 = 0xC000; // from here on they are free to use
     FIRST | number as u16
 }
 
-/// Si pot ser l'adreça d'un aparell de la xarxa.
+/// Whether it can be the address of a device on the network.
 pub fn is_host(address: Ipv4Addr) -> bool {
     !address.is_unspecified()
         && !address.is_loopback()
@@ -661,7 +665,7 @@ pub fn is_host(address: Ipv4Addr) -> bool {
         && !address.is_broadcast()
 }
 
-/// Si l'adreça és d'un sol aparell, i no d'un grup.
+/// Whether the address is that of a single device, and not of a group.
 fn is_unicast(mac: [u8; 6]) -> bool {
     mac[0] & 1 == 0
 }

@@ -1,8 +1,8 @@
-//! Negociació de claus de WPA2 amb contrasenya («four-way handshake»).
+//! WPA2 key negotiation with a password (the "four-way handshake").
 //!
-//! El punt d'accés i la placa demostren que saben la contrasenya sense enviar-la, i acorden
-//! una clau per a ells dos. El punt d'accés també dona la clau dels missatges per a tothom,
-//! i la canvia de tant en tant. Aquí només s'interpreten i es preparen els missatges.
+//! The access point and the board prove that they know the password without sending it, and
+//! agree on a key for the two of them. The access point also gives the key for messages to
+//! everyone, and changes it from time to time. Here messages are only parsed and prepared.
 
 use crate::crypto;
 use alloc::vec::Vec;
@@ -14,7 +14,7 @@ const SUITE_CCMP: [u8; 4] = [0x00, 0x0F, 0xAC, 4];
 const SUITE_PASSWORD: [u8; 4] = [0x00, 0x0F, 0xAC, 2];
 const GROUP_KEY: [u8; 4] = [0x00, 0x0F, 0xAC, 1];
 
-// Posicions dins d'un missatge.
+// Positions within a message.
 const KIND: usize = 1;
 const SIZE: usize = 2;
 const DESCRIPTOR: usize = 4;
@@ -29,7 +29,7 @@ const DATA: usize = 99;
 const KIND_KEY: u8 = 3;
 const DESCRIPTOR_RSN: u8 = 2;
 
-// Camps d'INFO. La versió 2 és la que fa servir HMAC-SHA1 i AES.
+// Fields of INFO. Version 2 is the one that uses HMAC-SHA1 and AES.
 const VERSION: u16 = 0b111;
 const VERSION_2: u16 = 2;
 const PAIR: u16 = 1 << 3;
@@ -40,7 +40,7 @@ const SECURE: u16 = 1 << 9;
 const ENCRYPTED: u16 = 1 << 12;
 const FLAGS: u16 = PAIR | INSTALL | NEEDS_ANSWER | HAS_CODE | SECURE | ENCRYPTED;
 
-/// Xifratge dels missatges per a tothom. El dels altres sempre és CCMP.
+/// Cipher of messages to everyone. That of the others is always CCMP.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cipher {
     Tkip,
@@ -56,20 +56,19 @@ impl Cipher {
     }
 }
 
-/// Clau que ha de fer servir el xip.
+/// Key that the chip must use.
 #[derive(PartialEq)]
 pub enum Key {
     Pair([u8; 16]),
     Group {
         index: u8,
         key: Vec<u8>,
-        /// Número de l'últim paquet enviat amb aquesta clau.
+        /// Number of the last packet sent with this key.
         sequence: [u8; 6],
     },
 }
 
-/// Què s'ha de fer després d'un missatge: primer enviar la resposta i després canviar les
-/// claus.
+/// What to do after a message: first send the reply and then change the keys.
 #[derive(Default)]
 pub struct Outcome {
     pub reply: Option<Vec<u8>>,
@@ -78,11 +77,11 @@ pub struct Outcome {
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
-    /// El que diu ara el punt d'accés no és el que anunciava: potser algú s'hi fa passar.
+    /// What the access point says now is not what it announced: it may be an impostor.
     Mismatch,
 }
 
-/// Claus acordades amb el punt d'accés, i els números a l'atzar d'on surten.
+/// Keys agreed on with the access point, and the random numbers they come from.
 struct Session {
     access_nonce: [u8; 32],
     own_nonce: [u8; 32],
@@ -90,17 +89,17 @@ struct Session {
 }
 
 impl Session {
-    /// Clau amb què es firmen els missatges de la negociació.
+    /// Key used to sign the handshake messages.
     fn signing_key(&self) -> &[u8] {
         &self.keys[..16]
     }
 
-    /// Clau amb què s'hi xifren les altres claus.
+    /// Key used in them to encrypt the other keys.
     fn wrapping_key(&self) -> &[u8; 16] {
         self.keys[16..].first_chunk().unwrap()
     }
 
-    /// Clau per a les dades.
+    /// Key for the data.
     fn data_key(&self) -> [u8; 16] {
         *self.keys[32..].first_chunk().unwrap()
     }
@@ -111,19 +110,19 @@ pub struct Handshake {
     own_address: [u8; 6],
     access_address: [u8; 6],
     group_cipher: Cipher,
-    /// Element RSN que anuncia el punt d'accés.
+    /// RSN element announced by the access point.
     announced: Vec<u8>,
-    /// Negociació a mitges, i la que ja s'ha acabat.
+    /// Handshake in progress, and the one already completed.
     pending: Option<Session>,
     active: Option<Session>,
     group_key: Option<(u8, Vec<u8>)>,
-    /// Número de l'últim missatge autèntic. Els anteriors no s'accepten.
+    /// Number of the last authentic message. Earlier ones are not accepted.
     replay: Option<u64>,
 }
 
 impl Handshake {
-    /// `master_key` és el resultat de `master_key`. `announced` és l'element RSN de la
-    /// xarxa. Retorna `None` si la xarxa no accepta WPA2 amb contrasenya i AES.
+    /// `master_key` is the result of `master_key`. `announced` is the RSN element of the
+    /// network. Returns `None` if the network does not accept WPA2 with a password and AES.
     pub fn new(
         master_key: [u8; 32],
         own_address: [u8; 6],
@@ -147,17 +146,18 @@ impl Handshake {
         self.group_cipher
     }
 
-    /// Si el punt d'accés ja ha començat la negociació.
+    /// Whether the access point has already started the handshake.
     pub fn has_started(&self) -> bool {
         self.pending.is_some() || self.active.is_some()
     }
 
-    /// Si ja hi ha claus acordades.
+    /// Whether keys have already been agreed on.
     pub fn is_complete(&self) -> bool {
         self.active.is_some()
     }
 
-    /// Element RSN amb el que tria la placa. S'envia en connectar-se i durant la negociació.
+    /// RSN element with the board's choices. It is sent when joining and during the
+    /// handshake.
     pub fn own_element(&self) -> Vec<u8> {
         let group = match self.group_cipher {
             Cipher::Tkip => SUITE_TKIP,
@@ -173,8 +173,8 @@ impl Handshake {
         element
     }
 
-    /// Interpreta un missatge. Com mana l'estàndard, els que no són correctes s'ignoren.
-    /// `nonce` ha de ser un número a l'atzar, diferent cada vegada.
+    /// Parses a message. As the standard requires, incorrect ones are ignored. `nonce`
+    /// must be a random number, different each time.
     pub fn receive(&mut self, message: &[u8], nonce: [u8; 32]) -> Result<Outcome, Error> {
         let Some(message) = Message::parse(message) else {
             return Ok(Outcome::default());
@@ -194,8 +194,8 @@ impl Handshake {
         Ok(outcome.unwrap_or_default())
     }
 
-    /// Missatge 1: el punt d'accés envia el seu número. No va firmat, i per això no toca res
-    /// del que ja s'ha acordat.
+    /// Message 1: the access point sends its number. It is not signed, and so it does not
+    /// touch anything already agreed on.
     fn receive_first(&mut self, message: &Message, nonce: [u8; 32]) -> Outcome {
         let is_repeated = self
             .pending
@@ -213,7 +213,8 @@ impl Handshake {
         }
     }
 
-    /// Missatge 3: el punt d'accés demostra que sap la contrasenya i dona la clau de grup.
+    /// Message 3: the access point proves that it knows the password and gives the group
+    /// key.
     fn receive_third(&mut self, message: &Message) -> Result<Option<Outcome>, Error> {
         let has_nonce = |session: &&Session| session.access_nonce == message.nonce;
         let pending = self.pending.as_ref().filter(has_nonce);
@@ -231,8 +232,8 @@ impl Handshake {
             reply: Some(answer(session, message, info, &[0; 32], &[])),
             keys: Vec::new(),
         };
-        // Si és repetit, només s'hi torna a respondre. Tornar a posar una clau que ja es fa
-        // servir en reiniciaria els comptadors, i es podria desxifrar (atac KRACK).
+        // If it is a repeat, it is only answered again. Installing again a key already in
+        // use would reset its counters, and it could be decrypted (KRACK attack).
         if is_repeated {
             return Ok(Some(outcome));
         }
@@ -248,7 +249,7 @@ impl Handshake {
         Ok(Some(outcome))
     }
 
-    /// Canvi de la clau de grup, amb la connexió ja feta.
+    /// Change of the group key, once connected.
     fn receive_group(&mut self, message: &Message) -> Option<Outcome> {
         let session = self.active.as_ref()?;
         let data = message.open(session)?;
@@ -262,7 +263,7 @@ impl Handshake {
         })
     }
 
-    /// Clau de grup que porta un missatge ja desxifrat.
+    /// Group key carried by an already decrypted message.
     fn group_key(&self, message: &Message, data: &[u8]) -> Option<Key> {
         const HEADER: usize = 8;
         let element = elements(data)
@@ -276,7 +277,7 @@ impl Handshake {
         })
     }
 
-    /// Retorna la clau de grup només si no és la que ja es feia servir.
+    /// Returns the group key only if it is not the one already in use.
     fn new_group_key(&mut self, group: Key) -> Option<Key> {
         let Key::Group { index, key, .. } = &group else {
             return None;
@@ -290,7 +291,7 @@ impl Handshake {
     }
 
     fn new_session(&self, access_nonce: [u8; 32], own_nonce: [u8; 32]) -> Session {
-        // Els dos costats han d'ordenar igual les dades.
+        // Both sides must sort the data in the same way.
         let addresses = [self.own_address, self.access_address];
         let nonces = [own_nonce, access_nonce];
         let mut data = Vec::new();
@@ -306,13 +307,13 @@ impl Handshake {
     }
 }
 
-/// Clau que surt de la contrasenya i del nom de la xarxa. Triga unes desenes de ms.
+/// Key derived from the password and the network name. It takes a few tens of ms.
 pub fn master_key(password: &str, name: &str) -> [u8; 32] {
     crypto::password_key(password.as_bytes(), name.as_bytes())
 }
 
 struct Message<'a> {
-    /// Missatge sencer, sense el farciment que hi pot haver al final.
+    /// Whole message, without the padding that may follow it.
     bytes: &'a [u8],
     info: u16,
     replay: u64,
@@ -342,7 +343,7 @@ impl<'a> Message<'a> {
         })
     }
 
-    /// Comprova la firma i desxifra les dades.
+    /// Checks the signature and decrypts the data.
     fn open(&self, session: &Session) -> Option<Vec<u8>> {
         let mut unsigned = self.bytes.to_vec();
         unsigned[CODE..CODE + 16].fill(0);
@@ -354,7 +355,7 @@ impl<'a> Message<'a> {
     }
 }
 
-/// Resposta firmada a un missatge.
+/// Signed reply to a message.
 fn answer(
     session: &Session,
     message: &Message,
@@ -363,7 +364,7 @@ fn answer(
     data: &[u8],
 ) -> Vec<u8> {
     let mut reply = Vec::from([0; DATA]);
-    reply[0] = 1; // versió
+    reply[0] = 1; // version
     reply[KIND] = KIND_KEY;
     let size = (DATA - 4 + data.len()) as u16;
     reply[SIZE..][..2].copy_from_slice(&size.to_be_bytes());
@@ -378,9 +379,9 @@ fn answer(
     reply
 }
 
-/// Xifratge de grup de la xarxa, si accepta WPA2 amb contrasenya i AES.
+/// Group cipher of the network, if it accepts WPA2 with a password and AES.
 fn accepted_cipher(element: &[u8]) -> Option<Cipher> {
-    /// La xarxa exigeix protegir els missatges de gestió, com WPA3.
+    /// The network requires protecting management messages, like WPA3.
     const NEEDS_PROTECTION: u16 = 1 << 6;
     if *element.first()? != RSN {
         return None;
@@ -399,14 +400,14 @@ fn accepted_cipher(element: &[u8]) -> Option<Cipher> {
     is_accepted.then_some(group)
 }
 
-/// Llista precedida del nombre d'elements. Retorna també el que hi ha després.
+/// List preceded by the number of elements. Also returns what follows.
 fn suites(data: &[u8]) -> Option<(&[[u8; 4]], &[u8])> {
     let count = u16::from_le_bytes(array(data, 0)?) as usize;
     let (list, rest) = data[2..].split_at_checked(count * 4)?;
     Some((list.as_chunks().0, rest))
 }
 
-/// Elements d'una llista: tipus, mida i contingut. Els retorna sencers.
+/// Elements of a list: type, size and content. They are returned whole.
 pub fn elements(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut rest = data;
     core::iter::from_fn(move || {

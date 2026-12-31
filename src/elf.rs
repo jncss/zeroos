@@ -1,6 +1,6 @@
-//! Lectura d'executables ELF de 64 bits per a AArch64, sense enllaç dinàmic.
+//! Reads 64-bit ELF executables for AArch64, without dynamic linking.
 //!
-//! El fitxer pot contenir qualsevol cosa: no se'n dona res per bo.
+//! The file may contain anything: nothing in it is taken for granted.
 
 use crate::space::Access;
 
@@ -13,13 +13,13 @@ const FLAG_EXECUTE: u32 = 1 << 0;
 const FLAG_WRITE: u32 = 1 << 1;
 
 pub struct Program<'a> {
-    /// Adreça de la primera instrucció.
+    /// Address of the first instruction.
     pub entry: usize,
     image: &'a [u8],
     segment_headers: &'a [[u8; PROGRAM_HEADER_SIZE]],
 }
 
-/// Tros de memòria que necessita el programa: `data` i, fins a `size`, zeros.
+/// Piece of memory needed by the program: `data` and, up to `size`, zeros.
 pub struct Segment<'a> {
     pub start: usize,
     pub size: usize,
@@ -27,8 +27,8 @@ pub struct Segment<'a> {
     pub access: Access,
 }
 
-/// Interpreta la capçalera, o retorna `None` si no és un executable que es pugui
-/// fer servir.
+/// Parses the header, or returns `None` if it is not an executable that can be
+/// used.
 pub fn parse(image: &[u8]) -> Option<Program<'_>> {
     let header = image.get(..HEADER_SIZE)?;
     let is_valid = header.starts_with(b"\x7FELF\x02\x01\x01") // 64 bits, little-endian
@@ -48,8 +48,8 @@ pub fn parse(image: &[u8]) -> Option<Program<'_>> {
 }
 
 impl<'a> Program<'a> {
-    /// Els segments que s'han de carregar. Un `None` vol dir que n'hi ha un que no
-    /// és vàlid. Les adreces les comprova `AddressSpace::map`.
+    /// The segments that have to be loaded. A `None` means that there is an invalid one.
+    /// Addresses are checked by `AddressSpace::map`.
     pub fn segments(&self) -> impl Iterator<Item = Option<Segment<'a>>> {
         self.segment_headers
             .iter()

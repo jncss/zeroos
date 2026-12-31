@@ -1,8 +1,9 @@
-//! Memòria dinàmica dels programes: dona suport a `Vec`, `String` i la resta d'`alloc`.
+//! Dynamic memory for programs: supports `Vec`, `String` and the rest of `alloc`.
 //!
-//! Els blocs fan una potència de dos. Els de fins a 32 KB surten de zones de 64 KB que
-//! es demanen al kernel i es van partint per la meitat; en alliberar-los queden per a la
-//! pròxima petició de la mateixa mida. Els més grans es demanen i es tornen al kernel.
+//! Block sizes are powers of two. Those up to 32 KB come from 64 KB regions that are
+//! requested from the kernel and split in halves; when freed, they are kept for the next
+//! request of the same size. Larger ones are requested from the kernel and given back to
+//! it.
 
 use crate::{abi, call};
 use core::{
@@ -11,15 +12,15 @@ use core::{
     ptr,
 };
 
-/// Els blocs petits van de 2^4 = 16 bytes a 2^15 = 32 KB.
+/// Small blocks go from 2^4 = 16 bytes to 2^15 = 32 KB.
 const MIN_ORDER: usize = 4;
 const CHUNK_ORDER: usize = 16;
 
-/// Primer bloc lliure de cada mida, o 0. Cada bloc lliure comença amb l'adreça del
-/// següent.
+/// First free block of each size, or 0. Each free block starts with the address of the next
+/// one.
 struct Allocator(UnsafeCell<[usize; CHUNK_ORDER - MIN_ORDER]>);
 
-// SAFETY: un programa només té un fil d'execució.
+// SAFETY: a program only has one thread of execution.
 unsafe impl Sync for Allocator {}
 
 #[global_allocator]
@@ -30,14 +31,14 @@ fn order_for(layout: Layout) -> usize {
     size.next_power_of_two().ilog2() as usize
 }
 
-// SAFETY: cada bloc és prou gran, està alineat a la seva mida i no se solapa amb cap
-// altre. Els grans estan alineats a 64 KB, i no se'n lliura cap que necessiti més.
+// SAFETY: every block is large enough, aligned to its size and does not overlap any other.
+// Large ones are aligned to 64 KB, and none needing more than that is handed out.
 unsafe impl GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let order = order_for(layout);
         if order < CHUNK_ORDER {
-            // SAFETY: no hi ha cap altra referència: només un fil, i `take` no en crida
-            // cap altra part.
+            // SAFETY: there is no other reference: there is only one thread, and `take`
+            // does not call anything else here.
             unsafe { take(&mut *self.0.get(), order) as *mut u8 }
         } else if layout.align() > 1 << CHUNK_ORDER {
             ptr::null_mut()
@@ -47,7 +48,7 @@ unsafe impl GlobalAlloc for Allocator {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: les mateixes condicions. La memòria del kernel ja ve plena de zeros.
+        // SAFETY: the same conditions. Memory from the kernel already comes full of zeros.
         unsafe {
             let block = self.alloc(layout);
             if !block.is_null() && order_for(layout) < CHUNK_ORDER {
@@ -60,7 +61,7 @@ unsafe impl GlobalAlloc for Allocator {
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
         let order = order_for(layout);
         if order < CHUNK_ORDER {
-            // SAFETY: el bloc ve d'`alloc`, i qui crida ja no el fa servir.
+            // SAFETY: the block comes from `alloc`, and the caller no longer uses it.
             unsafe { put(&mut *self.0.get(), order, block as usize) };
         } else {
             let _ = call(abi::FREE, [block as usize, 0, 0, 0]);
@@ -68,26 +69,26 @@ unsafe impl GlobalAlloc for Allocator {
     }
 }
 
-/// Memòria del kernel, o 0 si no n'hi ha prou.
+/// Memory from the kernel, or 0 if there is not enough.
 fn allocate(size: usize) -> usize {
     call(abi::ALLOCATE, [size, 0, 0, 0]).unwrap_or(0)
 }
 
-/// Agafa un bloc de 2^`order` bytes, partint-ne un de més gran si cal. 0 si no n'hi ha.
+/// Takes a block of 2^`order` bytes, splitting a larger one if needed. 0 if there is none.
 ///
 /// # Safety
-/// Les llistes han de ser correctes.
+/// The lists must be correct.
 unsafe fn take(lists: &mut [usize; CHUNK_ORDER - MIN_ORDER], order: usize) -> usize {
     if order == CHUNK_ORDER {
         return allocate(1 << CHUNK_ORDER);
     }
     let first = lists[order - MIN_ORDER];
     if first != 0 {
-        // SAFETY: és un bloc lliure, i hi ha l'adreça del següent.
+        // SAFETY: it is a free block, and it holds the address of the next one.
         lists[order - MIN_ORDER] = unsafe { *(first as *const usize) };
         return first;
     }
-    // SAFETY: les dues meitats són lliures.
+    // SAFETY: both halves are free.
     unsafe {
         let block = take(lists, order + 1);
         if block != 0 {
@@ -97,13 +98,13 @@ unsafe fn take(lists: &mut [usize; CHUNK_ORDER - MIN_ORDER], order: usize) -> us
     }
 }
 
-/// Posa un bloc a la llista de lliures.
+/// Puts a block in the free list.
 ///
 /// # Safety
-/// El bloc ha de ser d'aquesta mida i no l'ha de fer servir ningú.
+/// The block must be of this size and must not be in use by anybody.
 unsafe fn put(lists: &mut [usize; CHUNK_ORDER - MIN_ORDER], order: usize, block: usize) {
     let first = &mut lists[order - MIN_ORDER];
-    // SAFETY: el bloc és lliure, i una adreça hi cap.
+    // SAFETY: the block is free, and an address fits in it.
     unsafe { *(block as *mut usize) = *first };
     *first = block;
 }

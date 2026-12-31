@@ -1,4 +1,4 @@
-//! Sistema de fitxers FAT32, només de lectura.
+//! FAT32 file system, read-only.
 
 use crate::{
     lock::Mutex,
@@ -7,7 +7,7 @@ use crate::{
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 
-/// Mida màxima d'un directori segons l'especificació: 65536 entrades.
+/// Maximum size of a directory according to the specification: 65536 entries.
 const MAX_DIRECTORY_SIZE: usize = 65536 * ENTRY_SIZE;
 const ENTRY_SIZE: usize = 32;
 
@@ -39,13 +39,13 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
             Error::Card(error) => return error.fmt(f),
-            Error::NotMounted => "la targeta no esta muntada",
-            Error::NotFat32 => "no hi ha cap particio FAT32",
-            Error::Corrupt => "el sistema de fitxers esta malmes",
-            Error::NotFound => "no s'ha trobat",
-            Error::NotAFile => "no es un fitxer",
-            Error::NotADirectory => "no es un directori",
-            Error::NoMemory => "no hi ha prou memoria",
+            Error::NotMounted => "the card is not mounted",
+            Error::NotFat32 => "there is no FAT32 partition",
+            Error::Corrupt => "the file system is damaged",
+            Error::NotFound => "not found",
+            Error::NotAFile => "it is not a file",
+            Error::NotADirectory => "it is not a directory",
+            Error::NoMemory => "not enough memory",
         })
     }
 }
@@ -59,40 +59,40 @@ pub struct Entry {
 
 struct Volume {
     card: sd::Card,
-    /// Primer bloc de la taula d'assignació.
+    /// First block of the allocation table.
     table_start: u32,
-    /// Bloc on comença el clúster 2, que és el primer.
+    /// Block where cluster 2, the first one, starts.
     data_start: u32,
     blocks_per_cluster: u32,
-    /// Primer número de clúster que ja no existeix.
+    /// First cluster number that no longer exists.
     cluster_limit: u32,
     root: u32,
-    /// Últim bloc llegit de la taula, i quin és.
+    /// Last block read from the table, and which one it is.
     table_block: [u8; BLOCK],
     table_block_number: Option<u32>,
 }
 
-/// Fitxer obert: on és el contingut.
+/// Open file: where its content is.
 pub struct File {
     pub size: usize,
     runs: Vec<Run>,
 }
 
-/// Clústers consecutius: es llegeixen d'una sola vegada.
+/// Consecutive clusters: they are read all at once.
 struct Run {
     first: u32,
     count: u32,
 }
 
-/// Obre la primera partició FAT32 de la targeta.
+/// Opens the first FAT32 partition of the card.
 pub fn mount(card: sd::Card) -> Result<(), Error> {
     let volume = Volume::open(card)?;
     VOLUME.with(|mounted| *mounted = Some(volume));
     Ok(())
 }
 
-/// Contingut d'un directori. Els camins se separen amb `/`, comencen sempre a
-/// l'arrel i no distingeixen majúscules de minúscules.
+/// Content of a directory. Paths are separated by `/`, always start at the root and are not
+/// case-sensitive.
 pub fn list(path: &str) -> Result<Vec<Entry>, Error> {
     with_volume(|volume| {
         let directory = volume.find(path)?;
@@ -103,7 +103,7 @@ pub fn list(path: &str) -> Result<Vec<Entry>, Error> {
     })
 }
 
-/// Llegeix un fitxer sencer.
+/// Reads a whole file.
 pub fn read(path: &str) -> Result<Vec<u8>, Error> {
     with_volume(|volume| {
         let file = volume.open_file(path)?;
@@ -111,14 +111,14 @@ pub fn read(path: &str) -> Result<Vec<u8>, Error> {
     })
 }
 
-/// Obre un fitxer per llegir-lo a trossos.
+/// Opens a file to read it in chunks.
 pub fn open(path: &str) -> Result<File, Error> {
     with_volume(|volume| volume.open_file(path))
 }
 
 impl File {
-    /// Llegeix `size` bytes a partir de la posició `offset`, o menys si el fitxer
-    /// s'acaba abans.
+    /// Reads `size` bytes from position `offset`, or fewer if the file ends
+    /// before that.
     pub fn read(&self, offset: usize, size: usize) -> Result<Vec<u8>, Error> {
         with_volume(|volume| volume.read_file(self, offset, size))
     }
@@ -135,7 +135,7 @@ impl Volume {
         if block[510..] != [0x55, 0xAA] {
             return Err(Error::NotFat32);
         }
-        // Pot ser una taula de particions MBR o, si no n'hi ha, ja la FAT32.
+        // It may be an MBR partition table or, if there is none, already the FAT32 one.
         let mut start = 0;
         if &block[82..90] != b"FAT32   " {
             start = block[446..510]
@@ -171,8 +171,8 @@ impl Volume {
             .and_then(|size| size.checked_add(reserved))
             .ok_or(Error::Corrupt)?;
         let clusters = blocks.checked_sub(before_data).ok_or(Error::Corrupt)? / blocks_per_cluster;
-        // La taula ha de tenir una entrada per a cada clúster, i tot plegat ha de
-        // cabre en números de bloc de 32 bits.
+        // The table must have an entry for each cluster, and everything must fit in
+        // 32-bit block numbers.
         if start.checked_add(blocks).is_none()
             || (clusters as u64 + 2).div_ceil(BLOCK as u64 / 4) > table_size as u64
         {
@@ -219,8 +219,8 @@ impl Volume {
         let mut long_name = LongName::new();
         for raw in data.as_chunks::<ENTRY_SIZE>().0 {
             match (raw[0], raw[11]) {
-                (0, _) => break,                          // no n'hi ha més
-                (0xE5, _) => long_name = LongName::new(), // esborrada
+                (0, _) => break,                          // no more entries
+                (0xE5, _) => long_name = LongName::new(), // deleted
                 (_, ATTRIBUTE_LONG_NAME) => long_name.add(raw),
                 (_, attributes) => {
                     let name = long_name.finish(raw).unwrap_or_else(|| short_name(raw));
@@ -248,9 +248,9 @@ impl Volume {
         }
         let clusters = entry.size.div_ceil(self.cluster_size());
         if clusters > (self.cluster_limit - 2) as usize {
-            return Err(Error::Corrupt); // diu que és més gran que la partició
+            return Err(Error::Corrupt); // it claims to be larger than the partition
         }
-        // Els fitxers buits no tenen cap clúster.
+        // Empty files have no clusters.
         let runs = self.runs(entry.first_cluster, clusters)?;
         if self.blocks(&runs) * BLOCK < entry.size {
             return Err(Error::Corrupt);
@@ -267,7 +267,7 @@ impl Volume {
         if start == end {
             return Ok(Vec::new());
         }
-        // De la targeta només se'n poden llegir blocs sencers.
+        // Only whole blocks can be read from the card.
         let first_block = start / BLOCK;
         let mut data =
             self.read_runs(&file.runs, first_block, end.div_ceil(BLOCK) - first_block)?;
@@ -276,12 +276,12 @@ impl Volume {
         Ok(data)
     }
 
-    /// Segueix una cadena de clústers fins que s'acaba o n'hi ha `max`.
+    /// Follows a cluster chain until it ends or there are `max` of them.
     fn runs(&mut self, first: u32, max: usize) -> Result<Vec<Run>, Error> {
         let mut runs: Vec<Run> = Vec::new();
         let mut next = Some(first);
-        // Clúster pel qual s'ha passat a l'última potència de dos: si la cadena fa un
-        // cercle, tard o d'hora s'hi torna.
+        // Cluster visited at the last power of two: if the chain goes in a circle, it
+        // comes back to it sooner or later.
         let mut landmark = 0;
         for step in 1..=max {
             let Some(cluster) = next else { break };
@@ -310,7 +310,7 @@ impl Volume {
         const ENTRIES_PER_BLOCK: u32 = BLOCK as u32 / 4;
         let number = self.table_start + cluster / ENTRIES_PER_BLOCK;
         if self.table_block_number != Some(number) {
-            self.table_block_number = None; // si la lectura falla, no val res
+            self.table_block_number = None; // if the read fails, it is worthless
             self.card.read(number, &mut self.table_block)?;
             self.table_block_number = Some(number);
         }
@@ -319,7 +319,7 @@ impl Volume {
         Ok((next < 0x0FFF_FFF8).then_some(next))
     }
 
-    /// Llegeix `count` blocs, saltant-se'n els `skip` primers. Hi han de ser tots.
+    /// Reads `count` blocks, skipping the first `skip`. They must all be there.
     fn read_runs(&mut self, runs: &[Run], skip: usize, count: usize) -> Result<Vec<u8>, Error> {
         let mut data = Vec::new();
         data.try_reserve_exact(count * BLOCK)
@@ -346,7 +346,7 @@ impl Volume {
         Ok(data)
     }
 
-    /// Blocs que ocupen uns quants clústers.
+    /// Blocks taken up by a number of clusters.
     fn blocks(&self, runs: &[Run]) -> usize {
         let clusters = runs.iter().map(|run| run.count as usize).sum::<usize>();
         clusters * self.blocks_per_cluster as usize
@@ -357,11 +357,11 @@ impl Volume {
     }
 }
 
-/// Nom llarg, repartit en trossos de 13 caràcters UTF-16 que van davant de
-/// l'entrada del fitxer, de l'últim al primer.
+/// Long name, split into pieces of 13 UTF-16 characters placed before the file entry, from
+/// last to first.
 struct LongName {
     units: [u16; 20 * 13],
-    /// Número de l'últim tros llegit. 0: cap de vàlid.
+    /// Number of the last piece read. 0: no valid one.
     piece: u8,
     checksum: u8,
 }
@@ -392,7 +392,7 @@ impl LongName {
         }
     }
 
-    /// El nom, si és complet i correspon a l'entrada `raw`.
+    /// The name, if it is complete and matches the entry `raw`.
     fn finish(&self, raw: &[u8]) -> Option<String> {
         let checksum = raw[..11]
             .iter()
@@ -407,14 +407,14 @@ impl LongName {
     }
 }
 
-/// Nom curt, de 8 caràcters més 3 d'extensió.
+/// Short name, of 8 characters plus a 3-character extension.
 fn short_name(raw: &[u8]) -> String {
     let part = |bytes: &[u8], lowercase: bool| -> String {
         bytes
             .trim_ascii_end()
             .iter()
             .map(|&byte| match byte {
-                // Els accents depenen d'una pàgina de codis que no se sap quina és.
+                // Accents depend on a code page, and there is no way to know which one.
                 0x80.. => '?',
                 _ if lowercase => byte.to_ascii_lowercase() as char,
                 _ => byte as char,

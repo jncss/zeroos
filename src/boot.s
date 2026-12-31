@@ -1,5 +1,5 @@
-// Punt d'entrada. El firmware deixa el nucli 0 aquí en EL2, amb la MMU apagada,
-// les interrupcions emmascarades i l'adreça del device tree a x0 (si n'hi ha).
+// Entry point. The firmware leaves core 0 here in EL2, with the MMU off, interrupts masked
+// and the address of the device tree in x0 (if there is one).
 
 .section .text.boot, "ax"
 .global _start
@@ -8,13 +8,13 @@ _start:
     and     x1, x1, #0x3
     cbnz    x1, secondary_entry
 
-    mov     x19, x0                 // guarda l'adreça del device tree
+    mov     x19, x0                 // save the device tree address
     bl      init_core
 
     ldr     x1, =__stack_top
     mov     sp, x1
 
-    // Posa la .bss a zero.
+    // Clear .bss.
     ldr     x1, =__bss_start
     ldr     x2, =__bss_end
 1:  cmp     x1, x2
@@ -23,15 +23,15 @@ _start:
     b       1b
 
 2:  mov     x0, x19
-    bl      kernel_main             // no torna mai
+    bl      kernel_main             // never returns
 
 park:
     wfe
     b       park
 
-// Entrada dels nuclis 1-3 (vegeu src/smp.rs). Fins que no activen la MMU no
-// poden fer servir la pila ni cap dada compartida: els altres nuclis ja les
-// tenen a les caches, i aquí encara no es veuen.
+// Entry of cores 1-3 (see src/smp.rs). Until they enable the MMU they cannot use the
+// stack or any shared data: the other cores already have them in their caches, and they
+// cannot be seen from here yet.
 .global secondary_entry
 secondary_entry:
     bl      init_core
@@ -51,32 +51,32 @@ secondary_entry:
     ldr     x2, =__stack_top
     sub     x2, x2, x1
     mov     sp, x2
-    bl      secondary_main          // no torna mai
+    bl      secondary_main          // never returns
     b       park
 
-// Passa a EL1, si cal, i instal·la els vectors. No fa servir la pila.
+// Switches to EL1, if needed, and installs the vectors. Does not use the stack.
 init_core:
     mrs     x1, CurrentEL
     lsr     x1, x1, #2
     cmp     x1, #2
-    b.lo    1f                      // ja som a EL1
-    b.hi    park                    // EL3: el firmware mai no ens hi deixa
+    b.lo    1f                      // already in EL1
+    b.hi    park                    // EL3: the firmware never leaves us there
 
-    mov     x1, #(1 << 31)          // HCR_EL2.RW: EL1 en AArch64
+    mov     x1, #(1 << 31)          // HCR_EL2.RW: EL1 in AArch64
     msr     hcr_el2, x1
-    mov     x1, #3                  // EL1 pot llegir el comptador i el timer físics
+    mov     x1, #3                  // EL1 may read the physical counter and timer
     msr     cnthctl_el2, x1
     msr     cntvoff_el2, xzr
-    ldr     x1, =0x30d00800         // SCTLR_EL1: bits RES1; MMU i caches apagades
+    ldr     x1, =0x30d00800         // SCTLR_EL1: RES1 bits; MMU and caches off
     msr     sctlr_el1, x1
-    mov     x1, #0x3c5              // DAIF emmascarat, mode EL1h
+    mov     x1, #0x3c5              // DAIF masked, EL1h mode
     msr     spsr_el2, x1
     adr     x1, 1f
     msr     elr_el2, x1
     eret
 
-    // Els programes (EL0) no poden tocar els timers ni els comptadors de
-    // rendiment, ni fer servir registres FP, que el kernel no desa.
+    // Programs (EL0) cannot touch the timers or the performance counters, or use the FP
+    // registers, which the kernel does not save.
 1:  msr     cntkctl_el1, xzr
     msr     pmuserenr_el0, xzr
     msr     cpacr_el1, xzr
@@ -88,8 +88,8 @@ init_core:
 
 .ltorg
 
-// Els nuclis 1-3 hi esperen un valor diferent de 0. Va a .data, i no a .bss,
-// perquè valgui 0 des del principi, i ocupa tota una línia de cache.
+// Cores 1-3 wait here for a value other than 0. It goes in .data, not in .bss, so that it
+// is 0 from the beginning, and it takes up a whole cache line.
 .section .data.secondary_release, "aw"
 .balign 64
 .global secondary_release
@@ -97,8 +97,8 @@ secondary_release:
     .quad   0
 .balign 64
 
-// Vectors d'excepció. Només s'atenen les IRQ i el que fan els programes (EL0); la
-// resta són errors del kernel, fatals, i en mostrem la causa.
+// Exception vectors. Only IRQs and what programs (EL0) do are handled; the rest are kernel
+// errors, which are fatal, and their cause is shown.
 .macro VECTOR index
     .balign 0x80
     mov     x0, #\index
@@ -112,16 +112,16 @@ vectors:
     VECTOR \i
     .endr
 
-    .balign 0x80                    // 5: IRQ estant a EL1 amb SP_EL1
+    .balign 0x80                    // 5: IRQ while in EL1 with SP_EL1
     b       irq_entry
 
     .irp i, 6, 7
     VECTOR \i
     .endr
 
-    .balign 0x80                    // 8: crida o error d'un programa
+    .balign 0x80                    // 8: call or error from a program
     b       user_exit
-    .balign 0x80                    // 9: IRQ mentre s'executa un programa
+    .balign 0x80                    // 9: IRQ while running a program
     b       irq_entry
 
     .irp i, 10, 11, 12, 13, 14, 15
@@ -129,7 +129,7 @@ vectors:
     .endr
 
 exception_entry:
-    // Canvia de pila: potser l'excepció és justament que s'ha desbordat.
+    // Switch stacks: the exception may be precisely that it has overflowed.
     mrs     x1, mpidr_el1
     and     x1, x1, #0x3
     ldr     x2, =__core_stack_size
@@ -140,10 +140,10 @@ exception_entry:
     mrs     x1, esr_el1
     mrs     x2, elr_el1
     mrs     x3, far_el1
-    bl      exception_handler       // no torna mai
+    bl      exception_handler       // never returns
 
-// Desa el que irq_handler pot modificar (AAPCS64: x0-x18 i x30) i l'estat de
-// retorn. No hi ha registres FP perquè el kernel no els fa servir.
+// Saves what irq_handler may modify (AAPCS64: x0-x18 and x30) and the return state. There
+// are no FP registers because the kernel does not use them.
 irq_entry:
     sub     sp, sp, #176
     stp     x0, x1, [sp, #0]
@@ -180,9 +180,9 @@ irq_entry:
 
 // extern "C" fn user_run(registers: *mut Registers)
 //
-// Passa a EL0 amb els registres de `registers` (vegeu src/process.rs) i retorna
-// quan el programa fa una crida o un error, amb els valors que tenia llavors. Les
-// IRQ que arribin entremig s'atenen a sobre d'aquesta mateixa pila.
+// Enters EL0 with the registers in `registers` (see src/process.rs) and returns when the
+// program makes a call or an error, with the values they had at that point. IRQs arriving
+// in between are handled on top of this same stack.
 .section .text, "ax"
 .global user_run
 user_run:
@@ -195,7 +195,7 @@ user_run:
     stp     x29, x30, [sp, #80]
     str     x0, [sp, #96]
 
-    msr     daifset, #2             // una IRQ aquí canviaria ELR i SPSR
+    msr     daifset, #2             // an IRQ here would change ELR and SPSR
     ldp     x1, x2, [x0, #248]
     ldr     x3, [x0, #264]
     msr     sp_el0, x1
@@ -219,8 +219,8 @@ user_run:
     ldp     x0, x1, [x0, #0]
     eret
 
-// Excepció síncrona a EL0: la pila és tal com l'ha deixada `user_run`. Retorna a
-// qui l'ha cridada, amb les interrupcions emmascarades.
+// Synchronous exception in EL0: the stack is just as `user_run` left it. Returns to its
+// caller, with interrupts masked.
 user_exit:
     sub     sp, sp, #16
     str     x0, [sp]

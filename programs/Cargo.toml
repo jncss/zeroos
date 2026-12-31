@@ -8,24 +8,24 @@ test = false
 doctest = false
 bench = false
 
-# Cargo troba sol els programes de src/bin. Aquestes entrades només són perquè
-# l'editor no hi busqui tests, que sense la biblioteca estàndard no compilen.
+# Cargo finds the programs in src/bin by itself. These entries are only here so that
+# the editor does not look for tests, which do not build without the standard library.
 [[bin]]
-name = "hola"
+name = "hello"
 test = false
 bench = false
 
 [[bin]]
-name = "fitxers"
+name = "files"
 test = false
 bench = false
 
 [[bin]]
-name = "primers"
+name = "primes"
 test = false
 bench = false
 
 [[bin]]
-name = "intrus"
+name = "intruder"
 test = false
 bench = false

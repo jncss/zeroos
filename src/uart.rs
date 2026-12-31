@@ -1,4 +1,4 @@
-//! Consola sèrie: PL011 (UART0) a GPIO 14 (TX) i 15 (RX), 115200 8N1.
+//! Serial console: PL011 (UART0) on GPIO 14 (TX) and 15 (RX), 115200 8N1.
 
 use crate::{
     gpio::{self, Function},
@@ -16,29 +16,29 @@ const ICR: usize = mmio::UART0 + 0x44;
 
 const FR_TXFF: u32 = 1 << 5;
 
-/// Ha de coincidir amb init_uart_clock de sd/config.txt.
+/// Must match init_uart_clock in sd/config.txt.
 const CLOCK_HZ: u32 = 48_000_000;
 const BAUD: u32 = 115_200;
-/// Divisor en punt fix amb 6 bits fraccionaris: clock / (16 * baud) * 64.
+/// Fixed-point divisor with 6 fractional bits: clock / (16 * baud) * 64.
 const DIVISOR: u32 = (CLOCK_HZ * 4 + BAUD / 2) / BAUD;
 
 pub fn init() {
     mmio::write(CR, 0);
 
-    // La PL011 pot estar connectada al xip Bluetooth (GPIO 32/33): la'n desfem
-    // perquè el seu RX no interfereixi amb el del GPIO 15.
+    // The PL011 may be connected to the Bluetooth chip (GPIO 32/33): it is disconnected
+    // so that its RX does not interfere with that of GPIO 15.
     gpio::set_function(32, Function::Input);
     gpio::set_function(33, Function::Input);
     gpio::set_function(14, Function::Alt0);
     gpio::set_function(15, Function::Alt0);
-    gpio::set_pull(15, gpio::Pull::Up); // RX estable encara que no hi hagi cable
+    gpio::set_pull(15, gpio::Pull::Up); // stable RX even without a cable
 
     mmio::write(IMSC, 0);
     mmio::write(ICR, 0x7FF);
     mmio::write(IBRD, DIVISOR >> 6);
     mmio::write(FBRD, DIVISOR & 0x3F);
-    mmio::write(LCRH, 0b11 << 5 | 1 << 4); // 8 bits, FIFO activada
-    mmio::write(CR, 1 << 9 | 1 << 8 | 1); // RX, TX i UART activades
+    mmio::write(LCRH, 0b11 << 5 | 1 << 4); // 8 bits, FIFO enabled
+    mmio::write(CR, 1 << 9 | 1 << 8 | 1); // RX, TX and UART enabled
 }
 
 fn put(byte: u8) {

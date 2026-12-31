@@ -1,144 +1,144 @@
 # zeroos
 
-Arrencada baremetal en Rust per a la Raspberry Pi Zero 2 W (AArch64, sense
-dependències). Inicialitza la CPU, activa la MMU i les caches,
-engega els quatre nuclis, hi reparteix tasques, gestiona la memòria dinàmica,
-llegeix fitxers de la microSD, n'executa programes en mode usuari, busca xarxes
-Wi-Fi i escriu per la pantalla HDMI i per la UART.
+**English** · [Català](README.ca.md) · [Español](README.es.md)
 
-## Ús
+Bare-metal boot in Rust for the Raspberry Pi Zero 2 W (AArch64, no dependencies). It
+initializes the CPU, enables the MMU and the caches, starts the four cores, schedules tasks
+on them, manages dynamic memory, reads files from the microSD card, runs programs from it in
+user mode, connects to a Wi-Fi network and writes to the HDMI screen and the UART.
 
-    make          # genera build/kernel8.img i els programes de build/programs
-    make qemu     # l'executa a QEMU (per sortir: Ctrl-A i després X al terminal)
-    make sdcard   # prepara build/sdcard, baixant-hi el firmware
-    make objdump  # desassembla el kernel
+## Usage
 
-Cal `rustup`; el target i les eines LLVM s'instal·len sols. `make qemu` també crea
-una microSD de prova, `build/sd.img`, i per això necessita `sfdisk`, `mkfs.fat`
-(paquet dosfstools) i `mcopy` (paquet mtools).
+    make          # builds build/kernel8.img and the programs in build/programs
+    make qemu     # runs it in QEMU (to quit: Ctrl-A and then X in the terminal)
+    make sdcard   # prepares build/sdcard, downloading the firmware
+    make objdump  # disassembles the kernel
 
-## A la placa
+You need `rustup`; the target and the LLVM tools are installed automatically. `make qemu`
+also creates a test microSD card, `build/sd.img`, and for that it needs `sfdisk`, `mkfs.fat`
+(dosfstools package) and `mcopy` (mtools package).
 
-1. Formata la primera partició d'una microSD (taula MBR) en FAT32.
-2. Copia-hi el **contingut** de `build/sdcard/`, a l'arrel, amb les carpetes
-   `programs` i `firmware`.
-3. Connecta el monitor al port mini-HDMI i alimenta la placa.
+## On the board
 
-Ha de sortir el text a la pantalla, amb la llista de fitxers de la microSD, i el LED
-verd ha de fer un cicle per segon. Si
-el LED parpelleja però no surt res, el problema és a la pantalla; si no parpelleja,
-el kernel no ha arrencat.
+1. Format the first partition of a microSD card (MBR table) as FAT32.
+2. Copy the **content** of `build/sdcard/` to its root, with the `programs` and `firmware`
+   directories.
+3. Connect the monitor to the mini-HDMI port and power the board.
 
-### Consola sèrie (opcional)
+The text should show up on the screen, with the list of files on the microSD card, and the
+green LED should blink once per second. If the LED blinks but nothing shows up, the problem
+is the screen; if it does not blink, the kernel has not booted.
 
-El mateix text surt per la UART a 115200 baud. Cal un adaptador USB-sèrie **de
-3,3 V** (5 V poden fer malbé la placa):
+### Serial console (optional)
 
-| Adaptador | Raspberry Pi      |
-|-----------|-------------------|
-| GND       | pin 6 (GND)       |
-| RX        | pin 8 (GPIO 14)   |
-| TX        | pin 10 (GPIO 15)  |
+The same text goes out through the UART at 115200 baud. You need a **3.3 V** USB-serial
+adapter (5 V may damage the board):
 
-Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
+| Adapter | Raspberry Pi     |
+|---------|------------------|
+| GND     | pin 6 (GND)      |
+| RX      | pin 8 (GPIO 14)  |
+| TX      | pin 10 (GPIO 15) |
 
-## Estructura
+To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 
-| Fitxer          | Què fa                                                      |
-|-----------------|-------------------------------------------------------------|
-| `src/boot.s`    | Entrada de tots els nuclis, EL2→EL1, pila, .bss, vectors    |
-| `src/main.rs`   | `kernel_main`, les tasques, excepcions i panics             |
-| `src/smp.rs`    | Arrencada i aturada dels nuclis 1-3                         |
-| `src/heap.rs`   | Memòria dinàmica                                            |
-| `src/sched.rs`  | Planificador de tasques                                     |
-| `src/lock.rs`   | Exclusió mútua entre nuclis i entre tasques                 |
-| `src/sd.rs`     | Lectura de blocs de la microSD                              |
-| `src/sdhost.rs` | Controlador de la microSD                                   |
-| `src/wifi.rs`   | Ordres al firmware del xip Wi-Fi                            |
-| `src/net.rs`    | Xarxa: ARP, IPv4 i resposta als pings                       |
-| `src/dns.rs`    | Cerca de l'adreça d'un nom d'internet                       |
-| `src/ntp.rs`    | Petició de l'hora a un servidor d'internet                  |
-| `src/clock.rs`  | Data, hora i horari d'estiu                                 |
-| `src/dhcp.rs`   | Petició i renovació de l'adreça IP                          |
-| `src/wpa.rs`    | Negociació de claus amb la xarxa Wi-Fi (WPA2)               |
-| `src/crypto.rs` | SHA-1, HMAC, PBKDF2 i AES, per a WPA2                       |
-| `src/random.rs` | Generador de números a l'atzar del xip                      |
-| `src/settings.rs`| Lectura de `wifi.txt`                                      |
-| `src/scan.rs`   | Lectura de les xarxes Wi-Fi trobades                        |
-| `src/chip.rs`   | Identificació i arrencada del xip Wi-Fi                     |
-| `src/sdio.rs`   | Comunicació amb dispositius SDIO                            |
-| `src/emmc.rs`   | Controlador del xip Wi-Fi                                   |
-| `src/fat.rs`    | Lectura de fitxers i carpetes en FAT32                      |
-| `src/process.rs`| Execució de programes i crides al kernel                    |
-| `src/space.rs`  | Memòria que veu cada programa                               |
-| `src/elf.rs`    | Lectura d'executables ELF                                   |
-| `programs/`     | Els programes i la seva biblioteca                          |
-| `src/console.rs`| `println!`, cap a la pantalla i la UART                     |
-| `src/screen.rs` | Pantalla de text per HDMI                                   |
-| `src/mailbox.rs`| Peticions al firmware de la GPU                             |
-| `src/uart.rs`   | Port sèrie PL011                                            |
-| `src/gpio.rs`   | Pins i LED                                                  |
-| `src/mmu.rs`    | Taules de pàgines, permisos i caches                        |
-| `src/irq.rs`    | Controladors d'interrupcions i despatx                      |
-| `src/timer.rs`  | Interrupció periòdica, esperes i temps d'engegada           |
-| `linker.ld`     | Mapa de memòria (kernel a 0x80000)                          |
-| `sd/config.txt` | Configuració del firmware                                   |
+## Structure
 
-La MMU fa un mapa d'identitat: codi només executable, constants només de lectura i
-dades no executables. L'adreça 0 i la pàgina de sota la pila no estan mapejades,
-de manera que els punters nuls i els desbordaments de pila donen una excepció.
+| File              | What it does                                               |
+|-------------------|------------------------------------------------------------|
+| `src/boot.s`      | Entry of all cores, EL2→EL1, stack, .bss, vectors          |
+| `src/main.rs`     | `kernel_main`, the tasks, exceptions and panics            |
+| `src/smp.rs`      | Starting and stopping cores 1-3                            |
+| `src/heap.rs`     | Dynamic memory                                             |
+| `src/sched.rs`    | Task scheduler                                             |
+| `src/lock.rs`     | Mutual exclusion between cores and between tasks           |
+| `src/sd.rs`       | Reading blocks from the microSD card                       |
+| `src/sdhost.rs`   | microSD card controller                                    |
+| `src/wifi.rs`     | Commands to the firmware of the Wi-Fi chip                 |
+| `src/net.rs`      | Network: ARP, IPv4 and ping replies                        |
+| `src/dns.rs`      | Looking up the address of an internet name                 |
+| `src/ntp.rs`      | Asking an internet server for the time                     |
+| `src/clock.rs`    | Date, time and daylight saving                             |
+| `src/dhcp.rs`     | Requesting and renewing the IP address                     |
+| `src/wpa.rs`      | Key negotiation with the Wi-Fi network (WPA2)              |
+| `src/crypto.rs`   | SHA-1, HMAC, PBKDF2 and AES, for WPA2                      |
+| `src/random.rs`   | Random number generator of the chip                        |
+| `src/settings.rs` | Reading `wifi.txt`                                         |
+| `src/scan.rs`     | Parsing the Wi-Fi networks found                           |
+| `src/chip.rs`     | Identifying and booting the Wi-Fi chip                     |
+| `src/sdio.rs`     | Communication with SDIO devices                            |
+| `src/emmc.rs`     | Wi-Fi chip controller                                      |
+| `src/fat.rs`      | Reading FAT32 files and directories                        |
+| `src/process.rs`  | Running programs and system calls                          |
+| `src/space.rs`    | Memory seen by each program                                |
+| `src/elf.rs`      | Reading ELF executables                                    |
+| `programs/`       | The programs and their library                             |
+| `src/console.rs`  | `println!`, to the screen and the UART                     |
+| `src/screen.rs`   | Text screen over HDMI                                      |
+| `src/mailbox.rs`  | Requests to the GPU firmware                               |
+| `src/uart.rs`     | PL011 serial port                                          |
+| `src/gpio.rs`     | Pins and LED                                               |
+| `src/mmu.rs`      | Page tables, permissions and caches                        |
+| `src/irq.rs`      | Interrupt controllers and dispatching                      |
+| `src/timer.rs`    | Periodic interrupt, waits and uptime                       |
+| `linker.ld`       | Memory map (kernel at 0x80000)                             |
+| `sd/config.txt`   | Firmware configuration                                     |
 
-Un error fatal del kernel en qualsevol nucli atura els altres. Un error d'un programa
-només atura el programa.
+The MMU uses an identity map: code is execute-only, constants are read-only and data is not
+executable. Address 0 and the page below the stack are not mapped, so null pointers and
+stack overflows raise an exception.
 
-## Tasques
+A fatal kernel error on any core stops the others. An error in a program only stops that
+program.
 
-    let nom = String::from("món");
-    let creada = sched::spawn("salutacio", move || {
+## Tasks
+
+    let name = String::from("world");
+    let created = sched::spawn("greeting", move || {
         for _ in 0..3 {
-            println!("hola, {nom}");
+            println!("hello, {name}");
             sched::sleep_ms(100);
         }
     });
 
-Una tasca acaba quan la funció retorna, i llavors se n'allibera la memòria. No hi ha
-cap límit fix: cadascuna gasta 16 KB de pila, i `spawn` retorna `false` si no n'hi ha
-prou. Es reparteixen entre els quatre nuclis, i el timer els treu el torn cada 10 ms
-si no el cedeixen abans amb `sched::sleep_ms` o `sched::yield_now`.
+A task ends when its function returns, and its memory is then freed. There is no fixed limit:
+each one takes 16 KB of stack, and `spawn` returns `false` if there is not enough memory.
+They are spread over the four cores, and the timer preempts them every 10 ms if they do not
+yield earlier with `sched::sleep_ms` or `sched::yield_now`.
 
-Com que una tasca es pot interrompre i continuar en un altre nucli en qualsevol
-moment, les dades compartides s'han de protegir:
+Since a task can be interrupted and go on on another core at any time, shared data must be
+protected:
 
-- Amb atòmics o `Lock`, si l'operació és curta. Dins de `Lock::with` no es pot dormir
-  ni cedir el torn.
-- Amb `Mutex`, si és llarga. Qui espera dorm, i només serveix des de tasques.
+- With atomics or `Lock`, if the operation is short. Inside `Lock::with` it is not possible
+  to sleep or yield.
+- With `Mutex`, if it is long. Whoever waits sleeps, and it only works from tasks.
 
-## Memòria dinàmica
+## Dynamic memory
 
-`Box`, `Vec`, `String`, `format!` i la resta del crate `alloc` funcionen des de
-qualsevol tasca i nucli:
+`Box`, `Vec`, `String`, `format!` and the rest of the `alloc` crate work from any task and
+core:
 
     use alloc::{format, vec::Vec};
 
-Fa servir tota la RAM lliure a partir dels 2 MB. Cada petició ocupa una potència de
-dos, de 32 bytes a 128 MB: demanar 5 KB en gasta 8. Si no hi ha prou memòria, el
-kernel s'atura amb un error; per evitar-ho hi ha `Vec::try_reserve`.
+It uses all the free RAM after the first 2 MB. Each request takes up a power of two, from 32
+bytes to 128 MB: asking for 5 KB uses 8. If there is not enough memory, the kernel stops with
+an error; `Vec::try_reserve` avoids it.
 
-La memòria que es comparteixi amb la GPU o el DMA (que no veuen les caches de
-l'ARM) s'haurà de netejar o invalidar explícitament.
+Memory shared with the GPU or DMA (which do not see the ARM caches) will have to be cleaned
+or invalidated explicitly.
 
-## Programes
+## Programs
 
-En arrencar, el kernel executa alhora tots els fitxers `.elf` de la carpeta `programs`
-de la microSD. S'executen en mode usuari (EL0): cadascun només veu la seva memòria, i
-el kernel l'atura si prova de fer res més. N'hi ha quatre d'exemple:
+At boot, the kernel runs at once all the `.elf` files in the `programs` directory of the
+microSD card. They run in user mode (EL0): each one only sees its own memory, and the kernel
+stops it if it tries to do anything else. There are four examples:
 
-- `hola` escriu i dorm.
-- `fitxers` llista una carpeta de la microSD i en llegeix un fitxer.
-- `primers` reparteix un càlcul entre quatre còpies d'ell mateix, una per nucli.
-- `intrus` prova de llegir la memòria del kernel, que l'ha d'aturar.
+- `hello` prints and sleeps.
+- `files` lists a directory of the microSD card and reads a file from it.
+- `primes` splits a computation among four copies of itself, one per core.
+- `intruder` tries to read the kernel's memory, and the kernel must stop it.
 
-Per fer-ne un de nou, crea `programs/src/bin/nom.rs`:
+To make a new one, create `programs/src/bin/name.rs`:
 
     #![no_std]
     #![no_main]
@@ -148,106 +148,104 @@ Per fer-ne un de nou, crea `programs/src/bin/nom.rs`:
     programs::program!(main);
 
     fn main() {
-        println!("bon dia");
+        println!("good morning");
         sleep_ms(1000);
     }
 
-`make sdcard` el compila i el deixa a `build/sdcard/programs`. Perquè l'editor no hi
-marqui errors falsos, afegeix-lo també a `programs/Cargo.toml`, com els altres.
+`make sdcard` builds it and leaves it in `build/sdcard/programs`. To keep the editor from
+showing false errors, also add it to `programs/Cargo.toml`, like the others.
 
-La biblioteca, `programs`, ofereix:
+The library, `programs`, offers:
 
-    extern crate alloc; // per fer servir Vec, String, format!...
+    extern crate alloc; // to use Vec, String, format!...
     use programs::{file, process};
 
-    let dades = file::read("/config.txt")?;           // tot el fitxer
-    let mut fitxer = file::File::open("/gran.bin")?;  // o a trossos
-    let llegits = fitxer.read(&mut buffer)?;
-    for entrada in file::list("/programs")? { /* name, size, is_directory */ }
+    let data = file::read("/config.txt")?;          // the whole file
+    let mut file = file::File::open("/large.bin")?; // or in chunks
+    let count = file.read(&mut buffer)?;
+    for entry in file::list("/programs")? { /* name, size, is_directory */ }
 
-    let fill = process::start("/programs/hola.elf", "arguments")?;
-    let resultat = fill.wait()?;                      // Exit::Code(0) si ha anat bé
-    let text = process::arguments();                  // a l'altre programa
+    let child = process::start("/programs/hello.elf", "arguments")?;
+    let result = child.wait()?;                     // Exit::Code(0) if it went well
+    let text = process::arguments();                // in the other program
 
-Tot això es fa amb crides al kernel, descrites a `programs/src/abi.rs`. Els límits són:
+All this is done with system calls, described in `programs/src/abi.rs`. The limits are:
 
-- 255 programes en marxa, i 16 fitxers, carpetes o programes oberts per cadascun.
-- 64 KB de pila per programa.
-- Tota la memòria lliure menys 32 MB, que queden reservats per al kernel. Cada zona fa
-  com a molt 128 MB, i ocupa una potència de dos.
-- `f32` i `f64` funcionen, però calculats per programa: no es poden fer servir els
-  registres de coma flotant.
+- 255 running programs, and 16 open files, directories or programs for each of them.
+- 64 KB of stack per program.
+- All the free memory except 32 MB, which are reserved for the kernel. Each region is at most
+  128 MB, and takes up a power of two.
+- `f32` and `f64` work, but are computed in software: the floating-point registers cannot be
+  used.
 
-## Fitxers de la microSD
+## Files on the microSD card
 
-    for entrada in fat::list("/")? {
-        println!("{} ({} bytes)", entrada.name, entrada.size);
+    for entry in fat::list("/")? {
+        println!("{} ({} bytes)", entry.name, entry.size);
     }
-    let dades: Vec<u8> = fat::read("/carpeta/fitxer.txt")?;
+    let data: Vec<u8> = fat::read("/directory/file.txt")?;
 
-Només es pot llegir: el kernel no té cap ordre d'escriptura, de manera que no pot
-fer malbé el contingut de la targeta. Fa servir la primera partició FAT32, admet noms
-llargs i no distingeix majúscules de minúscules. Cal cridar abans `fat::mount`, i
-tot plegat només funciona des de tasques. `read` carrega el fitxer sencer a la memòria;
-per llegir-lo a trossos hi ha `fat::open`.
+It is read-only: the kernel has no write command, so it cannot damage the content of the
+card. It uses the first FAT32 partition, supports long names and is not case-sensitive.
+`fat::mount` must be called first, and all of it only works from tasks. `read` loads the
+whole file into memory; to read it in chunks there is `fat::open`.
 
 ## Wi-Fi
 
-El kernel identifica el xip, n'engega el firmware, en mostra la versió i l'adreça MAC, i
-fa una llista de les xarxes de 2,4 GHz que troba, de més forta a més fluixa. Per
-buscar-les només escolta: no emet res.
+The kernel identifies the chip, starts its firmware, shows its version and MAC address, and
+lists the 2.4 GHz networks it finds, from strongest to weakest. To find them it only listens:
+it does not transmit anything.
 
-Després es connecta a la xarxa que digui el fitxer `wifi.txt` de l'arrel de la microSD, i
-s'hi torna a connectar si es talla. Per crear el fitxer, copia `wifi-exemple.txt` amb el
-nom `wifi.txt` i canvia-hi les dades:
+Then it connects to the network given in the file `wifi.txt`, in the root of the microSD
+card, and connects again if the connection is lost. To create the file, copy
+`wifi-example.txt` as `wifi.txt` and change the settings:
 
-    pais=ES
-    xarxa=nom-de-la-xarxa
-    contrasenya=la-teva-contrasenya
+    country=ES
+    ssid=your-network
+    password=your-password
 
-El país decideix els canals i la potència amb què pot emetre. La contrasenya queda
-**sense xifrar**: la pot llegir qui tingui la targeta, i també els programes que s'hi
-executin. Si pots, fes servir una xarxa de convidats. Sense `wifi.txt`, només es busquen
-xarxes.
+The country determines the channels and power it may use to transmit. The password is **not
+encrypted**: anyone who has the card can read it, and so can the programs that run on it. If
+you can, use a guest network. Without `wifi.txt`, it only looks for networks.
 
-La xarxa ha d'acceptar WPA2 amb contrasenya (WPA2 o WPA2/3) i xifratge AES. No funciona
-amb les que són només WPA3, les obertes ni les de nom ocult.
+The network must accept WPA2 with a password (WPA2 or WPA2/3) and AES encryption. WPA3-only,
+open and hidden networks do not work.
 
-Un cop connectat, demana una adreça IP al router (DHCP) i la mostra a la pantalla. Amb
-aquesta adreça pots comprovar des d'un altre ordinador de la mateixa xarxa que la placa hi
-és:
+Once connected, it asks the router for an IP address (DHCP) and shows it on the screen. With
+that address you can check from another computer on the same network that the board is there:
 
     ping 192.168.1.42
 
-Si vols que l'adreça sigui sempre la mateixa, reserva-la al router o afegeix-la al
+If you want the address to be always the same, reserve it on the router or add it to
 `wifi.txt`:
 
-    ip=192.168.1.50/24
+    address=192.168.1.50/24
     gateway=192.168.1.1
 
-El `/24` diu quina part de l'adreça és de la xarxa; si no hi és, val 24. El `gateway` és
-la porta d'enllaç, gairebé sempre el router. Tria una adreça que el router no doni a
-ningú. Abans de fer-la servir, la placa pregunta uns segons si ja la té algú; si és així,
-no l'agafa i ho torna a mirar cada minut. Amb una adreça fixa, els noms d'internet els
-pregunta al router; si vols un altre servidor, afegeix-hi `dns=1.1.1.1`, per exemple.
+`/24` tells which part of the address belongs to the network; if it is missing, 24 is used.
+The `gateway` is almost always the router. Choose an address that the router does not give to
+anybody. Before using it, the board asks for a few seconds whether somebody already has it;
+if so, it does not take it and checks again every minute. With a fixed address, internet
+names are asked to the gateway; if you want another server, add `dns=1.1.1.1`, for example.
 
-Quan demana l'adreça, a la llista d'aparells del router surt amb el nom `zeroos`. Moltes
-xarxes de convidats no deixen que els aparells es vegin entre ells: la placa hi té adreça,
-però el ping no li arriba. No respon als pings de més de 1472 bytes, que arriben a
-trossos. Els programes encara no poden fer servir la xarxa.
+When it asks for its address, it shows up as `zeroos` in the router's list of devices. Many
+guest networks do not let devices see each other: the board gets an address there, but pings
+do not reach it. It does not answer pings larger than 1472 bytes, which arrive in pieces.
+Programs cannot use the network yet.
 
-La placa no té rellotge propi. Quan té adreça, busca `pool.ntp.org`, un grup de servidors
-públics d'hora, i mostra la data i l'hora. S'hi torna a ajustar cada 6 hores. Surt en hora
-central europea, amb el canvi d'estiu, si el país de `wifi.txt` la fa servir (per a ES, la
-de la península); si no, en UTC. L'hora no va xifrada: no serveix per a res que depengui
-que sigui segura.
+The board has no clock of its own. Once it has an address, it looks up `pool.ntp.org`, a
+group of public time servers, and shows the date and time. It adjusts them again every 6
+hours. They are shown in Central European Time, with daylight saving, if the country in
+`wifi.txt` uses it (for ES, that of the mainland); otherwise, in UTC. The time is not
+encrypted: do not use it for anything that depends on it being secure.
 
-QEMU no simula el xip, i hi surt `el xip no respon`.
+QEMU does not simulate the chip, and shows `the chip does not answer`.
 
-El xip necessita tres fitxers, que ha de trobar a la carpeta `firmware` de la microSD.
-`make sdcard` els baixa del repositori de Raspberry Pi OS; són de Broadcom i no formen
-part d'aquest projecte. Serveixen per a la revisió 2 del xip 43430 (43436), la d'algunes
-Zero 2 W. Si la teva en porta una altra, sortirà `firmware: xip no conegut`.
+The chip needs three files, which it must find in the `firmware` directory of the microSD
+card. `make sdcard` downloads them from the Raspberry Pi OS repository; they belong to
+Broadcom and are not part of this project. They are for revision 2 of the 43430 chip (43436),
+the one on some Zero 2 W boards. If yours has a different one, it will show
+`firmware: unknown chip`.
 
-La font de la pantalla és [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0,
-de Frederic Cambus, amb llicència BSD de 2 clàusules (vegeu `font/LICENSE`).
+The screen font is [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0, by Frederic
+Cambus, under the 2-clause BSD license (see `font/LICENSE`).

@@ -1,16 +1,15 @@
 [build]
-# "softfloat": el kernel no toca els registres FP/NEON. El target ja inclou
-# strict-align, imprescindible fins que mmu::init activa la MMU.
+# "softfloat": the kernel does not touch the FP/NEON registers. The target already
+# includes strict-align, essential until mmu::init enables the MMU.
 target = "aarch64-unknown-none-softfloat"
 
 [target.aarch64-unknown-none-softfloat]
 rustflags = [
     "-C", "target-cpu=cortex-a53",
-    # Errata 843419 de l'A53: segons on caigui, un adrp pot donar una adreça falsa.
+    # A53 erratum 843419: depending on where it lands, an adrp may give a wrong address.
     "-C", "link-arg=--fix-cortex-a53-843419",
-    # Errata 835769 de l'A53: una multiplicació amb suma just després d'un accés a
-    # memòria pot donar un resultat fals. rustc avisa que l'opció no és estable,
-    # però funciona. Si algun dia la rebutja, cal buscar-ne l'alternativa i no
-    # treure-la sense més.
+    # A53 erratum 835769: a multiply-accumulate right after a memory access may give a
+    # wrong result. rustc warns that the option is unstable, but it works. If it is ever
+    # rejected, find the replacement instead of just removing it.
     "-C", "target-feature=+fix-cortex-a53-835769",
 ]

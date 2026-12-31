@@ -58,16 +58,16 @@ use wifi::Wifi;
 
 global_asm!(include_str!("boot.s"));
 
-/// Carpeta de la microSD amb els programes que s'executen en arrencar.
+/// Directory of the microSD card with the programs that run at boot.
 const PROGRAMS: &str = "programs";
 
-/// Hi salta `boot.s` amb la pila i la .bss a punt, al nucli 0 i en EL1.
+/// `boot.s` jumps here with the stack and .bss ready, on core 0 and in EL1.
 #[unsafe(no_mangle)]
 extern "C" fn kernel_main(dtb: usize) -> ! {
     uart::init();
     gpio::led_init();
     let framebuffer = screen::init();
-    // Mai més enllà del que mapeja la MMU, encara que el firmware en doni més.
+    // Never beyond what the MMU maps, even if the firmware offers more.
     let ram_end = mailbox::arm_memory_end().map_or(mmu::RAM_END, |end| end.min(mmu::RAM_END));
 
     let sd_clock = mailbox::sd_clock();
@@ -75,37 +75,37 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
 
     println!();
     println!("zeroos {}", env!("CARGO_PKG_VERSION"));
-    println!("nivell d'excepcio: EL{}", current_el());
+    println!("exception level: EL{}", current_el());
     println!("device tree: {dtb:#x}");
 
     match &framebuffer {
         Some(memory) => println!("framebuffer: {memory:#x?}"),
-        None => println!("framebuffer: no disponible"),
+        None => println!("framebuffer: not available"),
     }
 
     smp::capture();
-    // Després de la UART i la pantalla, perquè un error aquí es pugui veure.
+    // After the UART and the screen, so that an error here can be seen.
     mmu::init(framebuffer);
-    println!("MMU i caches activades");
+    println!("MMU and caches enabled");
 
     heap::init(ram_end);
-    println!("memoria dinamica: {} MB", heap::free_bytes() >> 20);
+    println!("dynamic memory: {} MB", heap::free_bytes() >> 20);
 
     irq::init();
     irq::init_core();
     timer::init();
     irq::enable();
-    println!("timer: {} interrupcions/s", timer::TICK_HZ);
+    println!("timer: {} interrupts/s", timer::TICK_HZ);
 
-    println!("nuclis en marxa: {} de {}", smp::start(), smp::CORES);
+    println!("cores running: {} of {}", smp::start(), smp::CORES);
 
     assert!(sched::spawn("led", blink));
-    // assert!(sched::spawn("estat", report));
-    // En aquest ordre: l'autoprova mesura la memòria que ningú més no ha de tocar.
-    assert!(sched::spawn("inici", move || {
+    // assert!(sched::spawn("status", report)); In this order: the self-test measures
+    // memory that nobody else must touch.
+    assert!(sched::spawn("init", move || {
         self_test();
         let card = show_card(sd_clock);
-        // En una tasca a part: els programes no l'han d'esperar.
+        // In a separate task: programs must not wait for it.
         assert!(sched::spawn("wifi", move || start_wifi(wifi_clock)));
         if let Err(error) = card.and_then(|()| start_programs()) {
             println!("microSD: {error}");
@@ -114,7 +114,7 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     sched::run()
 }
 
-/// Tasca: fa parpellejar el LED.
+/// Task: blinks the LED.
 fn blink() {
     loop {
         gpio::led_set(true);
@@ -124,34 +124,34 @@ fn blink() {
     }
 }
 
-/// Tasca: informa cada segon que el sistema continua viu.
+/// Task: reports every second that the system is still alive.
 fn report() {
     loop {
         sched::sleep_ms(1000);
         println!(
-            "viu: {} ms, ticks per nucli: {:?}",
+            "alive: {} ms, ticks per core: {:?}",
             timer::uptime_ms(),
             core::array::from_fn::<_, { smp::CORES }, _>(timer::ticks)
         );
     }
 }
 
-/// Comprova en arrencar que crear i acabar tasques funciona, i que en torna
-/// tota la memòria.
+/// Checks at boot that creating and ending tasks works, and that all their memory is given
+/// back.
 fn self_test() {
     const ROUNDS: usize = 4;
     const TASKS: usize = 250;
 
-    // La primera ronda no compta per a la memòria: fa créixer les cues i les taules
-    // de pàgines, que ja no s'encongeixen.
+    // The first round does not count for memory: it makes the queues and the page tables
+    // grow, and they do not shrink afterwards.
     let mut free = 0;
     for round in 0..ROUNDS {
         let done = Arc::new(AtomicUsize::new(0));
         for number in 0..TASKS {
             let done = done.clone();
-            assert!(sched::spawn("prova", move || {
-                // Omple un tros de pila, deixa passar les altres i mira que ningú no
-                // l'hagi tocada.
+            assert!(sched::spawn("test", move || {
+                // Fill a piece of stack, let the others run and check that nobody has
+                // touched it.
                 let pattern = round * TASKS + number;
                 let mut data = [pattern; 512];
                 black_box(&mut data);
@@ -164,23 +164,23 @@ fn self_test() {
             sched::sleep_ms(10);
         }
         drop(done);
-        sched::sleep_ms(50); // que les últimes s'acabin d'alliberar
+        sched::sleep_ms(50); // let the last ones be freed
         if round == 0 {
             free = heap::free_bytes();
         }
     }
     println!(
-        "autoprova: {} tasques correctes, {} bytes perduts",
+        "self-test: {} tasks correct, {} bytes lost",
         ROUNDS * TASKS,
         free as isize - heap::free_bytes() as isize
     );
 }
 
-/// Mostra el contingut de la microSD i comprova que es llegeix bé.
+/// Shows the content of the microSD card and checks that it is read correctly.
 fn show_card(clock: Option<u32>) -> Result<(), fat::Error> {
     fat::mount(sd::Card::new(clock)?)?;
     let entries = fat::list("/")?;
-    println!("microSD: {} entrades a l'arrel", entries.len());
+    println!("microSD: {} entries in the root", entries.len());
     for entry in &entries {
         match entry.is_directory {
             true => println!("  {:>10}  {}/", "", entry.name),
@@ -196,28 +196,24 @@ fn show_card(clock: Option<u32>) -> Result<(), fat::Error> {
         let start = timer::uptime_ms();
         let size = fat::read(&largest.name)?.len();
         let elapsed = timer::uptime_ms() - start;
-        println!(
-            "lectura: {}, {} KB en {elapsed} ms",
-            largest.name,
-            size >> 10
-        );
+        println!("read: {}, {} KB in {elapsed} ms", largest.name, size >> 10);
     }
 
-    // El fitxer d'on s'ha carregat el kernel ha de ser igual que la memòria.
+    // The file the kernel was loaded from must be identical to memory.
     let same = fat::read("kernel8.img")?.starts_with(mmu::kernel_image());
-    let verdict = if same { "igual" } else { "DIFERENT" };
-    println!("kernel8.img: {verdict} que el que s'executa");
+    let verdict = if same { "matches" } else { "DIFFERS from" };
+    println!("kernel8.img: {verdict} the running kernel");
     Ok(())
 }
 
-/// Tasca: engega el Wi-Fi i manté la connexió amb la xarxa de `wifi.txt`.
+/// Task: starts the Wi-Fi and keeps the connection to the network in `wifi.txt`.
 fn start_wifi(clock: Option<u32>) {
     let chip = match wifi::identify(clock) {
         Ok(chip) => chip,
         Err(error) => return println!("wifi: {error}\nwifi: {}", wifi::Pins),
     };
     println!(
-        "wifi: xip {}, revisio {} (SDIO {:04x}:{:04x})",
+        "wifi: chip {}, revision {} (SDIO {:04x}:{:04x})",
         chip.id, chip.revision, chip.vendor, chip.model
     );
     let settings = read_settings();
@@ -235,7 +231,7 @@ fn read_settings() -> Option<Settings> {
     let file = match fat::read(settings::FILE) {
         Ok(file) => file,
         Err(error) => {
-            println!("wifi: {}: {error}; nomes busco xarxes", settings::FILE);
+            println!("wifi: {}: {error}; only scanning", settings::FILE);
             return None;
         }
     };
@@ -244,13 +240,13 @@ fn read_settings() -> Option<Settings> {
         .ok()
 }
 
-/// Engega el firmware del xip i mostra les xarxes que troba.
+/// Starts the firmware of the chip and shows the networks it finds.
 fn show_wifi(chip: chip::Chip, settings: Option<&Settings>) -> Result<Wifi, wifi::Error> {
     const MAX_SHOWN: usize = 20;
     let start = timer::uptime_ms();
     let mut wifi = Wifi::start(chip, settings.map(|settings| settings.country))?;
     println!(
-        "wifi: firmware en marxa en {} ms",
+        "wifi: firmware running in {} ms",
         timer::uptime_ms() - start
     );
     println!("wifi: {}", wifi.version()?);
@@ -258,34 +254,34 @@ fn show_wifi(chip: chip::Chip, settings: Option<&Settings>) -> Result<Wifi, wifi
     println!("wifi: MAC {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
 
     let networks = wifi.scan()?;
-    println!("wifi: {} xarxes", networks.len());
+    println!("wifi: {} networks", networks.len());
     for network in networks.iter().take(MAX_SHOWN) {
         let name = match network.name.as_str() {
-            "" => "(nom ocult)",
+            "" => "(hidden name)",
             name => name,
         };
         println!(
-            "  {:>4} dBm  canal {:>2}  {:<6}  {name}",
+            "  {:>4} dBm  channel {:>2}  {:<6}  {name}",
             network.signal, network.channel, network.security
         );
     }
     Ok(wifi)
 }
 
-/// Es connecta a la xarxa, i s'hi torna a connectar si es talla.
+/// Connects to the network, and connects again if the connection is lost.
 fn stay_connected(mut wifi: Wifi, settings: &Settings) {
     const MIN_WAIT_MS: u64 = 5_000;
     const MAX_WAIT_MS: u64 = 60_000;
-    /// Amb mal senyal, una contrasenya bona també pot fallar algun cop.
+    /// With a weak signal, a correct password may also fail once in a while.
     const MAX_REJECTIONS: usize = 3;
     let mut wait = MIN_WAIT_MS;
     let mut rejections = 0;
     loop {
-        println!("wifi: em connecto a {}...", settings.name);
+        println!("wifi: connecting to {}...", settings.ssid);
         let error = match wifi.connect(settings) {
             Ok(network) => {
                 println!(
-                    "wifi: connectat a {} (canal {}, {} dBm)",
+                    "wifi: connected to {} (channel {}, {} dBm)",
                     network.name, network.channel, network.signal
                 );
                 (wait, rejections) = (MIN_WAIT_MS, 0);
@@ -298,7 +294,7 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
         if error.is_settings() {
             rejections += 1;
             if rejections == MAX_REJECTIONS {
-                return println!("wifi: no ho torno a provar; revisa {}", settings::FILE);
+                return println!("wifi: not trying again; check {}", settings::FILE);
             }
         }
         sched::sleep_ms(wait);
@@ -306,8 +302,8 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
     }
 }
 
-/// Agafa una adreça IP, o la demana, respon als pings i es posa a l'hora. Només acaba si es
-/// talla la connexió.
+/// Takes an IP address, or asks for one, answers pings and sets the clock. It only ends
+/// if the connection is lost.
 fn serve_network(wifi: &mut Wifi, settings: &Settings) -> Result<Infallible, wifi::Error> {
     let mut host = net::Host::new(wifi.mac_address(), settings.address, random_number);
     let zone = Zone::of_country(settings.country);
@@ -319,7 +315,7 @@ fn serve_network(wifi: &mut Wifi, settings: &Settings) -> Result<Infallible, wif
         while let Some(notice) = host.next_notice() {
             match notice {
                 Notice::BootTime(boot_time) => show_time(boot_time, zone),
-                notice => println!("xarxa: {notice}"),
+                notice => println!("net: {notice}"),
             }
         }
         if let Some(frame) = wifi.receive_frame(host.deadline())? {
@@ -328,26 +324,26 @@ fn serve_network(wifi: &mut Wifi, settings: &Settings) -> Result<Infallible, wif
     }
 }
 
-/// Posa el rellotge a l'hora i la mostra.
+/// Sets the clock and shows the time.
 fn show_time(boot_time: u64, zone: Zone) {
     let correction = clock::set(boot_time);
     let now = Moment((boot_time + timer::uptime_ms()) / 1000, zone);
     match correction {
-        None => println!("hora: {now}"),
-        Some(correction) => println!("hora: {now} (ajustada {correction:+} ms)"),
+        None => println!("time: {now}"),
+        Some(correction) => println!("time: {now} (adjusted by {correction:+} ms)"),
     }
 }
 
-/// Número a l'atzar, o l'hora si el xip no en dona cap.
+/// Random number, or the time if the chip does not give any.
 fn random_number() -> u64 {
     random::bytes().map_or(timer::uptime_ms(), u64::from_le_bytes)
 }
 
-/// Engega alhora tots els programes de la carpeta `programs` de la microSD.
+/// Starts at once all the programs in the `programs` directory of the microSD card.
 fn start_programs() -> Result<(), fat::Error> {
     let entries = match fat::list(PROGRAMS) {
         Err(fat::Error::NotFound) => {
-            println!("programes: no hi ha la carpeta {PROGRAMS}");
+            println!("programs: there is no {PROGRAMS} directory");
             return Ok(());
         }
         result => result?,
@@ -356,17 +352,17 @@ fn start_programs() -> Result<(), fat::Error> {
         let Some((name, extension)) = entry.name.rsplit_once('.') else {
             continue;
         };
-        // Els que comencen amb un punt són ocults: macOS en crea.
+        // Those starting with a dot are hidden: macOS creates them.
         let is_program = extension.eq_ignore_ascii_case("elf") && !name.starts_with('.');
         if entry.is_directory || !is_program {
             continue;
         }
         let path = format!("{PROGRAMS}/{}", entry.name);
         let name = String::from(name);
-        let started = sched::spawn("programa", move || {
+        let started = sched::spawn("program", move || {
             match Process::load(&path, String::new()).map(Process::run) {
-                Ok(exit) => println!("programa {name}: {exit}"),
-                Err(error) => println!("programa {name}: {error}"),
+                Ok(exit) => println!("program {name}: {exit}"),
+                Err(error) => println!("program {name}: {error}"),
             }
         });
         if !started {
@@ -378,25 +374,25 @@ fn start_programs() -> Result<(), fat::Error> {
 
 fn current_el() -> u64 {
     let el: u64;
-    // SAFETY: només llegeix un registre de sistema.
+    // SAFETY: it only reads a system register.
     unsafe { asm!("mrs {}, CurrentEL", out(reg) el, options(nomem, nostack)) };
     el >> 2
 }
 
-/// Hi arriben totes les excepcions tret de les IRQ (vegeu `vectors` a `boot.s`).
+/// All exceptions except IRQs end up here (see `vectors` in `boot.s`).
 #[unsafe(no_mangle)]
 extern "C" fn exception_handler(vector: u64, esr: u64, elr: u64, far: u64) -> ! {
     begin_fatal();
     println!(
-        "*** EXCEPCIO (nucli {}, {}, vector {vector}, classe {:#04x})",
+        "*** EXCEPTION (core {}, {}, vector {vector}, class {:#04x})",
         smp::core_id(),
         task_name(),
         esr >> 26 & 0x3F
     );
     println!("ESR={esr:#010x} ELR={elr:#x} FAR={far:#x}");
-    // Classe 0x25: accés a memòria no permès, des del mateix kernel.
+    // Class 0x25: memory access not allowed, from the kernel itself.
     if esr >> 26 & 0x3F == 0x25 && mmu::is_stack_guard(far as usize) {
-        println!("desbordament de pila");
+        println!("stack overflow");
     }
     halt()
 }
@@ -404,12 +400,12 @@ extern "C" fn exception_handler(vector: u64, esr: u64, elr: u64, far: u64) -> ! 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     begin_fatal();
-    println!("*** nucli {}, {}: {info}", smp::core_id(), task_name());
+    println!("*** core {}, {}: {info}", smp::core_id(), task_name());
     halt()
 }
 
-/// Atura els altres nuclis abans d'informar d'un error. Si un altre nucli ja
-/// n'està informant, s'atura aquest.
+/// Stops the other cores before reporting an error. If another core is already reporting
+/// one, this one stops.
 fn begin_fatal() {
     irq::disable();
     if !smp::stop_others() {
@@ -418,16 +414,16 @@ fn begin_fatal() {
     println!();
 }
 
-/// Què executava aquest nucli, per als missatges d'error.
+/// What this core was running, for error messages.
 fn task_name() -> &'static str {
-    sched::current_name().unwrap_or("cap tasca")
+    sched::current_name().unwrap_or("no task")
 }
 
-/// Atura el nucli actual per sempre.
+/// Stops the current core forever.
 fn halt() -> ! {
     irq::disable();
     loop {
-        // SAFETY: només adorm el nucli.
+        // SAFETY: it only puts the core to sleep.
         unsafe { asm!("wfe", options(nomem, nostack)) };
     }
 }

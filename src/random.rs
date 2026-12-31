@@ -1,4 +1,4 @@
-//! Generador de números a l'atzar del xip.
+//! Random number generator of the chip.
 
 use crate::{mmio, timer};
 
@@ -7,11 +7,11 @@ const STATUS: usize = mmio::RANDOM + 0x04;
 const DATA: usize = mmio::RANDOM + 0x08;
 
 const CONTROL_ENABLE: u32 = 1 << 0;
-/// Els primers números, que surten menys a l'atzar, es descarten.
+/// The first numbers, which are less random, are discarded.
 const WARM_UP_COUNT: u32 = 0x4_0000;
 const TIMEOUT_MS: u64 = 2000;
 
-/// Bytes a l'atzar. Retorna `None` si el generador no en dona.
+/// Random bytes. Returns `None` if the generator does not give any.
 pub fn bytes<const N: usize>() -> Option<[u8; N]> {
     if mmio::read(CONTROL) & CONTROL_ENABLE == 0 {
         mmio::write(STATUS, WARM_UP_COUNT);
@@ -19,7 +19,7 @@ pub fn bytes<const N: usize>() -> Option<[u8; N]> {
     }
     let mut result = [0; N];
     for part in result.chunks_mut(4) {
-        // Els 8 bits alts diuen quants números hi ha a punt.
+        // The 8 high bits tell how many numbers are ready.
         if !timer::wait_until(TIMEOUT_MS, || mmio::read(STATUS) >> 24 != 0) {
             return None;
         }

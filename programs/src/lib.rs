@@ -1,5 +1,5 @@
-//! Biblioteca per als programes de zeroos: `println!`, temps, fitxers, altres programes i
-//! memòria dinàmica.
+//! Library for zeroos programs: `println!`, time, files, other programs and dynamic
+//! memory.
 
 #![no_std]
 
@@ -13,7 +13,7 @@ pub mod process;
 pub use abi::Error;
 use core::{arch::asm, fmt, panic::PanicInfo};
 
-/// Indica quina funció ha d'executar el programa: `programs::program!(main);`
+/// Tells which function the program must run: `programs::program!(main);`
 #[macro_export]
 macro_rules! program {
     ($main:path) => {
@@ -33,24 +33,24 @@ macro_rules! println {
     };
 }
 
-/// Acaba el programa.
+/// Ends the program.
 pub fn exit(code: i32) -> ! {
     let _ = call(abi::EXIT, [code as usize, 0, 0, 0]);
     unreachable!()
 }
 
-/// Adorm el programa almenys `ms` mil·lisegons.
+/// Puts the program to sleep for at least `ms` milliseconds.
 pub fn sleep_ms(ms: u32) {
     let _ = call(abi::SLEEP_MS, [ms as usize, 0, 0, 0]);
 }
 
-/// Mil·lisegons que fa que la placa està engegada.
+/// Milliseconds the board has been running.
 pub fn uptime_ms() -> u64 {
     call(abi::UPTIME_MS, [0; 4]).unwrap_or(0) as u64
 }
 
-/// Escriu un missatge a la consola. Si no passa de 256 bytes, surt sencer, sense
-/// que se n'hi barregi cap altre.
+/// Writes a message to the console. If it is no longer than 256 bytes, it comes out whole,
+/// not mixed with any other.
 pub fn print(args: fmt::Arguments) {
     let mut buffer = Buffer {
         bytes: [0; abi::MAX_WRITE],
@@ -60,7 +60,7 @@ pub fn print(args: fmt::Arguments) {
     buffer.flush();
 }
 
-/// Ajunta els trossos d'un missatge per enviar-los en una sola crida.
+/// Joins the pieces of a message to send them in a single call.
 struct Buffer {
     bytes: [u8; abi::MAX_WRITE],
     length: usize,
@@ -77,7 +77,7 @@ impl Buffer {
 impl fmt::Write for Buffer {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         for c in text.chars() {
-            // Un caràcter no es parteix mai entre dues crides.
+            // A character is never split between two calls.
             if self.length + c.len_utf8() > self.bytes.len() {
                 self.flush();
             }
@@ -87,7 +87,7 @@ impl fmt::Write for Buffer {
     }
 }
 
-/// Número que ha donat el kernel. En descartar-lo, el kernel l'oblida.
+/// Number given by the kernel. When it is dropped, the kernel forgets it.
 struct Handle(usize);
 
 impl Drop for Handle {
@@ -96,12 +96,12 @@ impl Drop for Handle {
     }
 }
 
-/// Crida el kernel (vegeu `abi`).
+/// Calls the kernel (see `abi`).
 fn call(number: usize, arguments: [usize; 4]) -> Result<usize, Error> {
     let [a, b, c, d] = arguments;
     let result;
-    // SAFETY: el kernel només toca x0 i la memòria que se li indica als arguments. Totes
-    // les crides d'aquesta biblioteca li passen memòria que el programa té reservada.
+    // SAFETY: the kernel only touches x0 and the memory given in the arguments. All the
+    // calls in this library pass memory that the program owns.
     unsafe {
         asm!(
             "svc #0",
@@ -119,14 +119,14 @@ fn call(number: usize, arguments: [usize; 4]) -> Result<usize, Error> {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
-            Error::Invalid => "la crida no es correcta",
-            Error::NotFound => "no s'ha trobat",
-            Error::NotAFile => "no es un fitxer",
-            Error::NotADirectory => "no es una carpeta",
-            Error::Card => "la microSD no es pot llegir",
-            Error::NoMemory => "no hi ha prou memoria",
-            Error::NotExecutable => "no es un programa valid",
-            Error::TooMany => "n'hi ha massa d'oberts o en marxa",
+            Error::Invalid => "the call is not valid",
+            Error::NotFound => "not found",
+            Error::NotAFile => "it is not a file",
+            Error::NotADirectory => "it is not a directory",
+            Error::Card => "the microSD card cannot be read",
+            Error::NoMemory => "not enough memory",
+            Error::NotExecutable => "it is not a valid program",
+            Error::TooMany => "too many of them open or running",
         })
     }
 }

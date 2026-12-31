@@ -1,4 +1,4 @@
-//! Dispositius SDIO: accés als registres i a les dades de cada funció.
+//! SDIO devices: access to the registers and data of each function.
 
 use crate::{
     emmc::{self, Host},
@@ -9,34 +9,34 @@ use crate::{
 const IDENTIFICATION_HZ: u32 = 400_000;
 const TRANSFER_HZ: u32 = 25_000_000;
 
-/// 3,2-3,4 V.
+/// 3.2-3.4 V.
 const OCR_VOLTAGES: u32 = 0b11 << 20;
 const OCR_READY: u32 = 1 << 31;
-/// Errors de la resposta R5: CRC, ordre il·legal, error, funció i adreça.
+/// Errors in the R5 response: CRC, illegal command, error, function and address.
 const IO_ERRORS: u32 = 0xCB00;
 
-/// La funció 0 és el control de l'SDIO mateix.
+/// Function 0 is the control of SDIO itself.
 const CONTROL: u32 = 0;
 
-// Registres de la funció 0.
+// Registers of function 0.
 const FUNCTIONS_ENABLED: u32 = 0x02;
 const FUNCTIONS_READY: u32 = 0x03;
 const ABORT: u32 = 0x06;
 const BUS_WIDTH: u32 = 0x07;
 const BUS_WIDTH_4: u8 = 0b10;
-/// Adreça, de tres bytes, de la llista de dades del fabricant.
+/// Three-byte address of the list of manufacturer data.
 const DESCRIPTION_POINTER: u32 = 0x09;
-/// Mida de bloc, de dos bytes, d'una funció.
+/// Two-byte block size of a function.
 const fn block_size_register(function: u32) -> u32 {
     function * 0x100 + 0x10
 }
 
 const MAX_BLOCKS: usize = 511;
 
-/// Què fa l'adreça mentre es transfereixen dades.
+/// What the address does while data is transferred.
 #[derive(Clone, Copy)]
 pub enum Address {
-    /// No canvia: és l'entrada o la sortida d'una cua.
+    /// It does not change: it is the input or the output of a queue.
     Fixed(u32),
     Increasing(u32),
 }
@@ -46,12 +46,12 @@ pub struct Device {
 }
 
 impl Device {
-    /// Reinicia el controlador i connecta amb el dispositiu.
+    /// Resets the controller and connects to the device.
     pub fn connect(base_hz: u32) -> Result<Self, Cause> {
         let mut host = Host::new(base_hz, IDENTIFICATION_HZ)?;
         host.command(emmc::GO_IDLE, 0)?;
 
-        // La primera vegada només pregunta; després, li diu el voltatge.
+        // The first time it only asks; then, it tells it the voltage.
         host.command(emmc::IO_SEND_OP_COND, 0)
             .map_err(|_| Cause::NoAnswer)?;
         let mut is_ready = false;
@@ -78,7 +78,7 @@ impl Device {
         Ok(device)
     }
 
-    /// Engega una funció, que farà les transferències llargues en blocs de `block_size`.
+    /// Starts a function, which will make long transfers in blocks of `block_size`.
     pub fn enable(&mut self, function: u32, block_size: u16, timeout_ms: u64) -> Result<(), Cause> {
         for (address, byte) in (block_size_register(function)..).zip(block_size.to_le_bytes()) {
             self.write_byte(CONTROL, address, byte)?;
@@ -88,7 +88,7 @@ impl Device {
         self.wait_for(CONTROL, FUNCTIONS_READY, 1 << function, timeout_ms)
     }
 
-    /// Fabricant i model. Són en una llista d'elements amb tipus, mida i contingut.
+    /// Manufacturer and model. They are in a list of elements with type, size and content.
     pub fn description(&mut self) -> Result<(u16, u16), Cause> {
         const MANUFACTURER: u8 = 0x20;
         const END: u8 = 0xFF;
@@ -102,14 +102,14 @@ impl Device {
                     return Ok((u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d])));
                 }
                 END => break,
-                0 => address += 1, // farciment, sense mida
+                0 => address += 1, // padding, without a size
                 _ => address += 2 + size as u32,
             }
         }
         Err(Cause::Unsupported)
     }
 
-    /// Espera que un registre tingui algun dels bits de `mask`.
+    /// Waits until a register has any of the bits in `mask`.
     pub fn wait_for(
         &mut self,
         function: u32,
@@ -154,8 +154,8 @@ impl Device {
         Ok(reply as u8)
     }
 
-    /// Omple `buffer`, que ha de fer un múltiple de 4 bytes. `block` és la mida de bloc de
-    /// la funció.
+    /// Fills `buffer`, whose size must be a multiple of 4 bytes. `block` is the block
+    /// size of the function.
     pub fn read(
         &mut self,
         function: u32,
@@ -176,7 +176,7 @@ impl Device {
         Ok(())
     }
 
-    /// Com `read`, però escriu `data`.
+    /// Like `read`, but writes `data`.
     pub fn write(
         &mut self,
         function: u32,
@@ -198,7 +198,7 @@ impl Device {
         Ok(())
     }
 
-    /// Si la transferència ha fallat, fa que el dispositiu l'abandoni.
+    /// If the transfer has failed, makes the device abort it.
     fn finish(&mut self, function: u32, result: Result<u32, emmc::Error>) -> Result<(), Cause> {
         let result = result.map_err(Cause::from).and_then(check);
         if result.is_err() {
@@ -208,7 +208,7 @@ impl Device {
     }
 }
 
-/// Tros d'una transferència que es pot fer amb una sola ordre.
+/// Piece of a transfer that can be done with a single command.
 struct Part {
     argument: u32,
     block: usize,
@@ -216,7 +216,7 @@ struct Part {
 }
 
 impl Part {
-    /// Tros que comença a `done`, d'una transferència de `total` bytes.
+    /// Piece starting at `done`, of a transfer of `total` bytes.
     fn new(function: u32, address: Address, block: usize, done: usize, total: usize) -> Self {
         const BLOCK_MODE: u32 = 1 << 27;
         const INCREASING: u32 = 1 << 26;
@@ -234,7 +234,7 @@ impl Part {
             }
         } else {
             Self {
-                argument: function << 28 | address | (rest as u32 & 0x1FF), // 0 vol dir 512
+                argument: function << 28 | address | (rest as u32 & 0x1FF), // 0 means 512
                 block: rest,
                 size: rest,
             }

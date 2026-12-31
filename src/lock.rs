@@ -1,4 +1,4 @@
-//! Exclusió mútua: `Lock` per a operacions curtes, `Mutex` per a les llargues.
+//! Mutual exclusion: `Lock` for short operations, `Mutex` for long ones.
 
 use crate::{irq, mmu, sched, smp, timer};
 use core::{
@@ -9,12 +9,12 @@ use core::{
     },
 };
 
-/// Màxim que un error fatal espera el bloqueig: potser qui el té s'ha aturat.
+/// Longest time a fatal error waits for the lock: its holder may have stopped.
 const FATAL_TIMEOUT_MS: u64 = 1000;
 
-/// Deixa el nucli sense interrupcions mentre està agafat.
+/// Keeps the core without interrupts while it is held.
 pub struct Lock {
-    /// Nucli que el té, més 1. 0: lliure.
+    /// Core holding it, plus 1. 0: free.
     owner: AtomicUsize,
 }
 
@@ -25,14 +25,14 @@ impl Lock {
         }
     }
 
-    /// Executa `f` sense interrupcions i sense que cap altre nucli hi sigui.
+    /// Runs `f` without interrupts and without any other core being inside.
     ///
-    /// Hi ha dues excepcions, pensades per poder informar dels errors: si aquest
-    /// nucli ja té el bloqueig, `f` s'executa niada; i un error fatal no
-    /// l'espera indefinidament.
+    /// There are two exceptions, meant to make error reporting possible: if this core
+    /// already holds the lock, `f` runs nested; and a fatal error does not wait for it
+    /// indefinitely.
     pub fn with<R>(&self, f: impl FnOnce() -> R) -> R {
         irq::without(|| {
-            // Sense MMU els atòmics no funcionen, però només corre el nucli 0.
+            // Atomics do not work without the MMU, but then only core 0 is running.
             let me = smp::core_id() + 1;
             if !mmu::enabled() || self.owner.load(Relaxed) == me {
                 return f();
@@ -56,25 +56,25 @@ impl Lock {
         })
     }
 
-    /// Allibera el bloqueig des de fora de `with`.
+    /// Releases the lock from outside `with`.
     ///
     /// # Safety
-    /// L'ha de tenir el nucli actual, i el `with` que l'ha agafat no ha de
-    /// continuar executant-se en aquest nucli.
+    /// The current core must hold it, and the `with` that took it must not go on running on
+    /// this core.
     pub unsafe fn release(&self) {
         self.owner.store(0, Release);
     }
 }
 
-/// Protegeix un valor durant operacions llargues, com llegir la microSD: no atura
-/// les interrupcions, i qui espera dorm. Només es pot fer servir des de
-/// tasques. No és reentrant.
+/// Protects a value during long operations, such as reading the microSD card: it does not
+/// stop interrupts, and whoever waits sleeps. It can only be used from tasks. It is not
+/// reentrant.
 pub struct Mutex<T> {
     locked: AtomicBool,
     value: UnsafeCell<T>,
 }
 
-// SAFETY: `with` només deixa accedir al valor des d'una tasca alhora.
+// SAFETY: `with` only gives access to the value to one task at a time.
 unsafe impl<T: Send> Sync for Mutex<T> {}
 
 impl<T> Mutex<T> {
@@ -91,11 +91,11 @@ impl<T> Mutex<T> {
             .compare_exchange(false, true, Acquire, Relaxed)
             .is_err()
         {
-            // Dorm fins al tick següent: cedir el torn sense parar robaria temps a
-            // qui el té, i tots plegats acabarien més tard.
+            // Sleep until the next tick: yielding endlessly would take time away from the
+            // holder, and everyone would finish later.
             sched::sleep_ms(1);
         }
-        // SAFETY: `locked` garanteix que no hi ha cap altra referència.
+        // SAFETY: `locked` guarantees that there is no other reference.
         let result = f(unsafe { &mut *self.value.get() });
         self.locked.store(false, Release);
         result

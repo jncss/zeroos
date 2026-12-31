@@ -1,7 +1,7 @@
-//! Criptografia que necessita WPA2: SHA-1, HMAC, derivació de claus i AES-128.
+//! Cryptography needed by WPA2: SHA-1, HMAC, key derivation and AES-128.
 //!
-//! Prioritza la claredat a la velocitat. Les dades de la xarxa les xifra el xip Wi-Fi: això
-//! només es fa servir per acordar les claus.
+//! It favors clarity over speed. Network data is encrypted by the Wi-Fi chip: this is only
+//! used to agree on the keys.
 
 use alloc::vec::Vec;
 
@@ -12,7 +12,7 @@ const DIGEST: usize = 20;
 struct Sha1 {
     state: [u32; 5],
     block: [u8; BLOCK],
-    /// Bytes processats fins ara. Els que no omplen un bloc són a `block`.
+    /// Bytes processed so far. Those that do not fill a block are in `block`.
     size: usize,
 }
 
@@ -86,7 +86,7 @@ impl Sha1 {
     }
 }
 
-/// HMAC-SHA1 amb una clau ja preparada, per fer-la servir més d'un cop.
+/// HMAC-SHA1 with an already prepared key, to use it more than once.
 #[derive(Clone)]
 struct Hmac {
     inner: Sha1,
@@ -129,7 +129,7 @@ pub fn hmac_sha1(key: &[u8], data: &[u8]) -> [u8; DIGEST] {
     Hmac::new(key).digest(&[data])
 }
 
-/// Clau de 32 bytes a partir d'una contrasenya (PBKDF2, amb les 4096 voltes de WPA2).
+/// 32-byte key derived from a password (PBKDF2, with the 4096 rounds of WPA2).
 pub fn password_key(password: &[u8], salt: &[u8]) -> [u8; 32] {
     const ROUNDS: usize = 4096;
     let hmac = Hmac::new(password);
@@ -148,7 +148,7 @@ pub fn password_key(password: &[u8], salt: &[u8]) -> [u8; 32] {
     key
 }
 
-/// Funció de derivació de claus de l'estàndard 802.11.
+/// Key derivation function from the 802.11 standard.
 pub fn derive<const N: usize>(key: &[u8], label: &str, data: &[u8]) -> [u8; N] {
     let hmac = Hmac::new(key);
     let mut result = [0; N];
@@ -159,13 +159,13 @@ pub fn derive<const N: usize>(key: &[u8], label: &str, data: &[u8]) -> [u8; N] {
     result
 }
 
-/// Compara sense que el temps que triga digui on hi ha la primera diferència.
+/// Compares without the time taken revealing where the first difference is.
 pub fn is_equal(a: &[u8], b: &[u8]) -> bool {
     let difference = a.iter().zip(b).fold(0, |all, (a, b)| all | (a ^ b));
     a.len() == b.len() && core::hint::black_box(difference) == 0
 }
 
-/// Substitució de cada byte a l'AES, i la inversa.
+/// Substitution of each byte in AES, and its inverse.
 const SUBSTITUTION: [u8; 256] = substitution();
 const INVERSE: [u8; 256] = {
     let mut inverse = [0; 256];
@@ -179,7 +179,7 @@ const INVERSE: [u8; 256] = {
 
 const fn substitution() -> [u8; 256] {
     let mut table = [0; 256];
-    // `p` recorre tots els valors tret del zero, i `q` n'és sempre l'invers.
+    // `p` goes through all the values except zero, and `q` is always its inverse.
     let (mut p, mut q) = (1u8, 1u8);
     loop {
         p ^= double(p);
@@ -199,7 +199,7 @@ const fn substitution() -> [u8; 256] {
     table
 }
 
-/// Multiplica per 2 en l'aritmètica de l'AES.
+/// Multiplies by 2 in AES arithmetic.
 const fn double(value: u8) -> u8 {
     value << 1 ^ if value & 0x80 != 0 { 0x1B } else { 0 }
 }
@@ -240,7 +240,7 @@ impl Aes {
         for round in (0..10).rev() {
             let shifted = *block;
             for (i, byte) in shifted.into_iter().enumerate() {
-                // La fila `i % 4` torna aquest nombre de columnes enrere.
+                // Row `i % 4` moves back this number of columns.
                 block[(i + i % 4 * 4) % 16] = INVERSE[byte as usize];
             }
             add_key(block, round);
@@ -267,8 +267,8 @@ impl Aes {
     }
 }
 
-/// Desxifra unes claus xifrades amb una altra (RFC 3394). Retorna `None` si la clau no és la
-/// bona o s'han modificat les dades.
+/// Decrypts keys encrypted with another one (RFC 3394). Returns `None` if the key is
+/// wrong or the data has been modified.
 pub fn unwrap_keys(key: &[u8; 16], data: &[u8]) -> Option<Vec<u8>> {
     const CHECK: [u8; 8] = [0xA6; 8];
     const ROUNDS: usize = 6;

@@ -1,9 +1,9 @@
-//! Xip Wi-Fi de la placa (família Broadcom 43430): identificació, càrrega del firmware i
-//! arrencada.
+//! Wi-Fi chip of the board (Broadcom 43430 family): identification, firmware loading and
+//! startup.
 //!
-//! El xip té un processador i una memòria propis, que es veuen per un bus intern. Cada part
-//! del xip («core») hi té uns registres i uns altres per reiniciar-la. Se segueixen els
-//! drivers de Linux (`brcmfmac`) i de Circle (`ether4330.c`).
+//! The chip has its own processor and memory, which are reached through an internal bus.
+//! Each part of the chip (a "core") has some registers there, and others to reset it.
+//! This follows the drivers from Linux (`brcmfmac`) and Circle (`ether4330.c`).
 
 use crate::{
     gpio::{self, Function, Pull},
@@ -15,23 +15,23 @@ use crate::{
 use alloc::vec;
 use core::fmt;
 
-/// Pins del xip: encesa i rellotge lent, que configura el firmware de la GPU.
+/// Pins of the chip: power and slow clock, which the GPU firmware sets up.
 const POWER_PIN: u32 = 41;
 const SLOW_CLOCK_PIN: u32 = 43;
 
-/// Funcions SDIO: accés al bus intern i cua de paquets.
+/// SDIO functions: access to the internal bus and packet queue.
 const BUS: u32 = 1;
 const PACKETS: u32 = 2;
 const BUS_BLOCK: usize = 64;
 const PACKETS_BLOCK: usize = 512;
 
-// Registres de la funció 1.
-/// Tres bytes: part alta de l'adreça del bus intern que es veu a la finestra.
+// Registers of function 1.
+/// Three bytes: high part of the internal bus address seen through the window.
 const WINDOW_ADDRESS: u32 = 0x1_000A;
 const PACKET_CONTROL: u32 = 0x1_000D;
 const CLOCK_CONTROL: u32 = 0x1_000E;
 const PULL_UPS: u32 = 0x1_000F;
-/// Dos bytes: el que queda per llegir del paquet actual.
+/// Two bytes: what is left to read of the current packet.
 const PACKET_REST: u32 = 0x1_001B;
 
 const PACKET_DISCARD: u8 = 1 << 0;
@@ -44,25 +44,25 @@ const CLOCK_MANUAL: u8 = 1 << 5;
 const CLOCK_BASIC_READY: u8 = 1 << 6;
 const CLOCK_FAST_READY: u8 = 1 << 7;
 
-/// La finestra fa 32 KB. El bit 15 demana accessos de 32 bits.
+/// The window is 32 KB. Bit 15 requests 32-bit accesses.
 const WINDOW_SIZE: u32 = 0x8000;
 const WINDOW_32_BITS: u32 = 0x8000;
 
-// Adreces fixes del bus intern: identificació, i on comença la llista de cores.
+// Fixed addresses of the internal bus: identification, and where the core list starts.
 const CHIP_ID: u32 = 0x1800_0000;
 const CORE_LIST_POINTER: u32 = 0x1800_00FC;
 
-// Registres del core comú.
+// Registers of the common core.
 const COMMON_PULL_UPS: u32 = 0x58;
 const COMMON_PULL_DOWNS: u32 = 0x5C;
 
-// Registres del core de memòria.
+// Registers of the memory core.
 const RAM_INFO: u32 = 0x00;
 const RAM_BANK: u32 = 0x10;
 const RAM_BANK_INFO: u32 = 0x40;
 const RAM_BANK_REMAP: u32 = 0x44;
 
-// Registres del core SDIO.
+// Registers of the SDIO core.
 const EVENTS: u32 = 0x20;
 const EVENTS_MASK: u32 = 0x24;
 const TO_CHIP: u32 = 0x40;
@@ -76,7 +76,7 @@ const MESSAGE_ACKNOWLEDGE: u32 = 1 << 1;
 const MESSAGE_HALTED: u32 = 1 << 4;
 const PROTOCOL_VERSION: u32 = 4 << 16;
 
-// Registres per reiniciar un core.
+// Registers to reset a core.
 const CORE_CONTROL: u32 = 0x408;
 const CORE_RESET: u32 = 0x800;
 const CORE_CLOCK: u32 = 1 << 0;
@@ -85,23 +85,23 @@ const RADIO_CLOCK: u32 = 1 << 2;
 const RADIO_RESET: u32 = 1 << 3;
 
 const TIMEOUT_MS: u64 = 500;
-/// El firmware engega el rellotge ràpid quan ja ha arrencat.
+/// The firmware starts the fast clock once it has booted.
 const START_TIMEOUT_MS: u64 = 5000;
 const ATTEMPTS: usize = 3;
 
 pub struct Chip {
     device: Device,
-    /// Part del bus intern que es veu ara a la finestra.
+    /// Part of the internal bus currently seen through the window.
     window: Option<u32>,
     cores: Cores,
     pub id: u16,
     pub revision: u8,
-    /// Fabricant i model, segons l'SDIO.
+    /// Manufacturer and model, according to SDIO.
     pub vendor: u16,
     pub model: u16,
 }
 
-/// Adreces dels cores que fan falta: registres, o registres per reiniciar-los.
+/// Addresses of the needed cores: registers, or registers to reset them.
 #[derive(Default)]
 struct Cores {
     common: u32,
@@ -113,7 +113,7 @@ struct Cores {
     radio_reset: u32,
 }
 
-/// Estat dels pins del xip, per saber què falla si no respon.
+/// State of the pins of the chip, to find out what is wrong if it does not answer.
 pub struct Pins;
 
 impl fmt::Display for Pins {
@@ -122,7 +122,7 @@ impl fmt::Display for Pins {
             let function = gpio::function(pin);
             write!(
                 f,
-                "GPIO{pin}: funcio {function}, nivell {}; ",
+                "GPIO{pin}: function {function}, level {}; ",
                 gpio::level(pin) as u8
             )?;
         }
@@ -140,15 +140,16 @@ fn power_cycle() {
 }
 
 impl Chip {
-    /// Engega el xip, si cal, i l'identifica. `base_hz` és el resultat de
-    /// `mailbox::wifi_clock`. S'ha de cridar des d'una tasca.
+    /// Starts the chip, if needed, and identifies it. `base_hz` is the result of
+    /// `mailbox::wifi_clock`. Must be called from a task.
     pub fn identify(base_hz: u32) -> Result<Self, Error> {
         for pin in 34..=39 {
-            let pull = if pin == 34 { Pull::None } else { Pull::Up }; // 34: rellotge
+            let pull = if pin == 34 { Pull::None } else { Pull::Up }; // 34: clock
             gpio::set_pull(pin, pull);
             gpio::set_function(pin, Function::Alt3);
         }
-        // Normalment el firmware de la GPU ja l'ha engegat. Si no va bé, es torna a engegar.
+        // Normally the GPU firmware has already started it. If that fails, it is started
+        // again.
         Self::try_identify(base_hz).or_else(|_| {
             power_cycle();
             Self::try_identify(base_hz)
@@ -156,8 +157,8 @@ impl Chip {
     }
 
     fn try_identify(base_hz: u32) -> Result<Self, Error> {
-        let mut device = Device::connect(base_hz).step("connexio")?;
-        let (vendor, model) = device.description().step("descripcio")?;
+        let mut device = Device::connect(base_hz).step("connection")?;
+        let (vendor, model) = device.description().step("description")?;
         let mut chip = Self {
             device,
             window: None,
@@ -169,15 +170,15 @@ impl Chip {
         };
         chip.device
             .enable(BUS, BUS_BLOCK as u16, TIMEOUT_MS)
-            .step("acces al xip")?;
-        chip.start_basic_clock().step("rellotge")?;
-        let word = chip.read_register(CHIP_ID).step("identificacio")?;
+            .step("access to the chip")?;
+        chip.start_basic_clock().step("clock")?;
+        let word = chip.read_register(CHIP_ID).step("identification")?;
         chip.id = word as u16;
         chip.revision = (word >> 16 & 0xF) as u8;
         Ok(chip)
     }
 
-    /// Fins que no té el rellotge bàsic en marxa, no se'n pot llegir la memòria.
+    /// Until the basic clock is running, its memory cannot be read.
     fn start_basic_clock(&mut self) -> Result<(), Cause> {
         self.set_clock(CLOCK_MANUAL | CLOCK_REQUEST_BASIC)?;
         let ready = CLOCK_BASIC_READY | CLOCK_FAST_READY;
@@ -192,20 +193,20 @@ impl Chip {
         self.device.write_byte(BUS, CLOCK_CONTROL, value)
     }
 
-    /// Copia el firmware a la memòria del xip i l'engega. `settings` és el fitxer amb la
-    /// configuració de la placa.
+    /// Copies the firmware to the memory of the chip and starts it. `settings` is the
+    /// file with the configuration of the board.
     pub fn start(&mut self, firmware: &[u8], settings: &[u8]) -> Result<(), Error> {
-        self.find_cores().step("parts del xip")?;
-        let ram_size = self.prepare_memory().step("memoria del xip")?;
+        self.find_cores().step("parts of the chip")?;
+        let ram_size = self.prepare_memory().step("memory of the chip")?;
         self.load(firmware, settings, ram_size)
-            .step("copia del firmware")?;
+            .step("firmware copy")?;
         self.write_register(self.cores.sdio + EVENTS, u32::MAX)
             .and_then(|()| self.reset_core(self.cores.processor_reset, 0, 0))
-            .step("engegada del firmware")?;
-        self.connect_firmware().step("arrencada del firmware")
+            .step("firmware start")?;
+        self.connect_firmware().step("firmware boot")
     }
 
-    /// Llegeix la llista de cores. Cada un té una descripció seguida de les seves adreces.
+    /// Reads the core list. Each one has a description followed by its addresses.
     fn find_cores(&mut self) -> Result<(), Cause> {
         const COMMON: u32 = 0x800;
         const RAM: u32 = 0x80E;
@@ -226,15 +227,15 @@ impl Chip {
         let mut found = Cores::default();
         let (mut core, mut revision, mut reset_kind) = (0, 0, 0);
         while let Some(word) = words.next() {
-            // Tipus de cada paraula. En les adreces, el bit 3 vol dir que en ve una altra
-            // amb la part alta.
+            // Type of each word. In addresses, bit 3 means that another one follows with
+            // the high part.
             match word & 0xF {
                 0xF => break,
                 0x1 => {
                     if let Some(second) = words.next_if(|second| second & 0xF == 1) {
                         core = word >> 8 & 0xFFF;
                         revision = (second >> 24) as u8;
-                        // Els cores que poden iniciar accessos es reinicien pel costat 3.
+                        // Cores that can initiate accesses are reset through side 3.
                         let is_master = words.peek().is_some_and(|word| word & 0xF == 3);
                         reset_kind = if is_master { 3 } else { 2 };
                     }
@@ -245,13 +246,13 @@ impl Chip {
                     }
                     let size = word >> 4 & 0b11;
                     if size == 3 {
-                        // La mida va en una altra paraula.
+                        // The size is in another word.
                         if words.next().is_some_and(|size| size & 1 << 3 != 0) {
                             words.next();
                         }
                     }
                     if size > 1 {
-                        continue; // els registres fan 4 o 8 KB: això és memòria
+                        continue; // registers take 4 or 8 KB: this is memory
                     }
                     let kind = word >> 6 & 0b11;
                     let is_reset = match kind {
@@ -271,7 +272,7 @@ impl Chip {
                         (RADIO, true) => &mut found.radio_reset,
                         _ => continue,
                     };
-                    // Si en té més d'una, la bona és la primera.
+                    // If there is more than one, the first is the right one.
                     if *slot == 0 {
                         *slot = word & 0xFFFF_F000;
                     }
@@ -287,7 +288,7 @@ impl Chip {
             found.processor_reset,
             found.radio_reset,
         ];
-        // Les revisions 0-7 i 12 de la memòria es mesuren d'una altra manera.
+        // Revisions 0-7 and 12 of the memory are measured in a different way.
         if needed.contains(&0) || matches!(found.ram_revision, 0..=7 | 12) {
             return Err(Cause::Unsupported);
         }
@@ -295,7 +296,7 @@ impl Chip {
         Ok(())
     }
 
-    /// Atura el processador, i deixa la memòria a punt. En retorna la mida.
+    /// Stops the processor and gets the memory ready. Returns its size.
     fn prepare_memory(&mut self) -> Result<u32, Cause> {
         self.stop_core(self.cores.processor_reset, 0, 0)?;
         let reset = RADIO_RESET | RADIO_CLOCK;
@@ -315,7 +316,7 @@ impl Chip {
             let info = self.read_register(ram + RAM_BANK_INFO)?;
             size += ((info & 0x7F) + 1) * 8192;
         }
-        // Aquesta família té el banc 3 desviat.
+        // This family has bank 3 remapped.
         self.write_register(ram + RAM_BANK, 3)?;
         self.write_register(ram + RAM_BANK_REMAP, 0)?;
 
@@ -324,7 +325,7 @@ impl Chip {
         Ok(size)
     }
 
-    /// El firmware va al principi de la memòria i la configuració, al final.
+    /// The firmware goes at the beginning of the memory and the settings, at the end.
     fn load(&mut self, firmware: &[u8], settings: &[u8], ram_size: u32) -> Result<(), Cause> {
         self.set_clock(CLOCK_REQUEST_BASIC)?;
         self.device
@@ -334,7 +335,7 @@ impl Chip {
         firmware.resize(firmware.len().next_multiple_of(4), 0);
 
         let mut settings = condense(settings);
-        // L'última paraula en diu la mida, i la repeteix invertida.
+        // The last word tells the size, and repeats it inverted.
         let words = (settings.len() / 4) as u32;
         settings.extend((words & 0xFFFF | !words << 16).to_le_bytes());
 
@@ -353,14 +354,14 @@ impl Chip {
         Ok(())
     }
 
-    /// Espera que el firmware arrenqui, i obre la cua de paquets.
+    /// Waits for the firmware to boot, and opens the packet queue.
     fn connect_firmware(&mut self) -> Result<(), Cause> {
         self.set_clock(0)?;
         sched::sleep_ms(1);
         self.set_clock(CLOCK_REQUEST_FAST)?;
         self.device
             .wait_for(BUS, CLOCK_CONTROL, CLOCK_FAST_READY, START_TIMEOUT_MS)?;
-        // Si es deixés parar el rellotge, el xip s'adormiria i caldria despertar-lo.
+        // If the clock were allowed to stop, the chip would sleep and have to be woken up.
         self.set_clock(CLOCK_REQUEST_FAST | CLOCK_FORCE_FAST)?;
         sched::sleep_ms(10);
 
@@ -372,14 +373,14 @@ impl Chip {
             .enable(PACKETS, PACKETS_BLOCK as u16, START_TIMEOUT_MS)
     }
 
-    /// Atén els avisos del firmware. Falla si diu que s'ha aturat per un error.
+    /// Handles the notifications from the firmware. Fails if it says it halted on an error.
     pub fn check_firmware(&mut self) -> Result<(), Cause> {
         let sdio = self.cores.sdio;
         let events = self.read_register(sdio + EVENTS)?;
         if events == 0 {
             return Ok(());
         }
-        self.write_register(sdio + EVENTS, events)?; // els esborra
+        self.write_register(sdio + EVENTS, events)?; // clears them
         if events & EVENT_MESSAGE != 0 {
             let message = self.read_register(sdio + FROM_CHIP_DATA)?;
             self.write_register(sdio + TO_CHIP, MESSAGE_ACKNOWLEDGE)?;
@@ -390,19 +391,19 @@ impl Chip {
         Ok(())
     }
 
-    /// Llegeix de la cua de paquets. La mida ha de ser múltiple de 4.
+    /// Reads from the packet queue. The size must be a multiple of 4.
     pub fn read_packet(&mut self, buffer: &mut [u8]) -> Result<(), Cause> {
         self.device
             .read(PACKETS, Address::Fixed(0), PACKETS_BLOCK, buffer)
     }
 
-    /// Escriu a la cua de paquets. La mida ha de ser múltiple de 4.
+    /// Writes to the packet queue. The size must be a multiple of 4.
     pub fn write_packet(&mut self, data: &[u8]) -> Result<(), Cause> {
         self.device
             .write(PACKETS, Address::Fixed(0), PACKETS_BLOCK, data)
     }
 
-    /// Llença el que queda del paquet que s'estava llegint.
+    /// Discards what is left of the packet being read.
     pub fn discard_packet(&mut self) -> Result<(), Cause> {
         self.device
             .write_byte(BUS, PACKET_CONTROL, PACKET_DISCARD)?;
@@ -417,13 +418,13 @@ impl Chip {
         Ok(())
     }
 
-    /// Atura un core. `before` i `during` són bits propis del core, per abans d'aturar-lo i
-    /// per mentre està aturat.
+    /// Stops a core. `before` and `during` are bits specific to the core, for before
+    /// stopping it and for while it is stopped.
     fn stop_core(&mut self, core: u32, before: u32, during: u32) -> Result<(), Cause> {
         const CLOCKS: u32 = CORE_CLOCK | CORE_FORCE_CLOCK;
         if self.read_register(core + CORE_RESET)? & 1 == 0 {
             self.write_register(core + CORE_CONTROL, CLOCKS | before)?;
-            self.read_register(core + CORE_CONTROL)?; // espera que hi arribi
+            self.read_register(core + CORE_CONTROL)?; // wait for it to arrive
             self.write_register(core + CORE_RESET, 1)?;
             self.wait_reset(core, 1)?;
         }
@@ -432,7 +433,7 @@ impl Chip {
         Ok(())
     }
 
-    /// Atura un core i el torna a engegar.
+    /// Stops a core and starts it again.
     fn reset_core(&mut self, core: u32, before: u32, during: u32) -> Result<(), Cause> {
         self.stop_core(core, before, during)?;
         self.write_register(core + CORE_RESET, 0)?;
@@ -463,7 +464,7 @@ impl Chip {
         self.write_memory(address, &value.to_le_bytes())
     }
 
-    /// Llegeix del bus intern. L'adreça i la mida han de ser múltiples de 4.
+    /// Reads from the internal bus. The address and the size must be multiples of 4.
     fn read_memory(&mut self, address: u32, buffer: &mut [u8]) -> Result<(), Cause> {
         let mut done = 0;
         while done < buffer.len() {
@@ -479,7 +480,7 @@ impl Chip {
         Ok(())
     }
 
-    /// Escriu al bus intern. L'adreça i la mida han de ser múltiples de 4.
+    /// Writes to the internal bus. The address and the size must be multiples of 4.
     fn write_memory(&mut self, address: u32, data: &[u8]) -> Result<(), Cause> {
         let mut done = 0;
         while done < data.len() {
@@ -503,12 +504,13 @@ impl Chip {
             if access(self).is_ok() {
                 return Ok(());
             }
-            self.window = None; // no se sap si s'ha arribat a moure
+            self.window = None; // unknown whether it has actually moved
         }
         access(self)
     }
 
-    /// Fa visible una adreça del bus intern. Retorna on queda dins la funció `BUS`.
+    /// Makes an internal bus address visible. Returns where it is within the `BUS`
+    /// function.
     fn move_window(&mut self, address: u32) -> Result<Address, Cause> {
         let window = address & !(WINDOW_SIZE - 1);
         if self.window != Some(window) {
@@ -524,8 +526,8 @@ impl Chip {
     }
 }
 
-/// Deixa la configuració com la vol el firmware: sense comentaris, amb cada línia acabada
-/// en zero, un altre zero al final, i farcida fins a un múltiple de 4.
+/// Turns the settings into what the firmware expects: no comments, each line ending in
+/// zero, another zero at the end, and padded to a multiple of 4.
 fn condense(settings: &[u8]) -> alloc::vec::Vec<u8> {
     let mut result = vec![];
     for line in settings.split(|&byte| byte == b'\n') {

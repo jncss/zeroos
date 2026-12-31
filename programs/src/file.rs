@@ -1,4 +1,4 @@
-//! Fitxers i carpetes de la microSD, només per llegir. Els camins comencen a l'arrel.
+//! Files and directories of the microSD card, read-only. Paths start at the root.
 
 use crate::{Error, Handle, abi, call};
 use alloc::{string::String, vec::Vec};
@@ -6,11 +6,11 @@ use alloc::{string::String, vec::Vec};
 pub struct File {
     handle: Handle,
     size: usize,
-    /// On començarà la pròxima lectura.
+    /// Where the next read will start.
     pub position: usize,
 }
 
-/// Fitxer o carpeta dins d'una altra carpeta.
+/// File or directory inside another directory.
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub name: String,
@@ -27,8 +27,8 @@ impl File {
         self.size
     }
 
-    /// Llegeix a partir de `position`, i la fa avançar. Retorna quants bytes ha llegit,
-    /// que poden ser menys dels que caben a `buffer`: 0 vol dir que s'ha acabat.
+    /// Reads from `position` and moves it forward. Returns how many bytes it has read,
+    /// which may be fewer than those that fit in `buffer`: 0 means the end.
     pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
         let address = buffer.as_mut_ptr() as usize;
         let arguments = [self.handle.0, self.position, address, buffer.len()];
@@ -37,7 +37,7 @@ impl File {
         Ok(count)
     }
 
-    /// Llegeix tot el que queda.
+    /// Reads everything that is left.
     pub fn read_to_end(&mut self) -> Result<Vec<u8>, Error> {
         let size = self.size.saturating_sub(self.position);
         let mut data = Vec::new();
@@ -65,17 +65,17 @@ impl File {
     }
 }
 
-/// Llegeix un fitxer sencer.
+/// Reads a whole file.
 pub fn read(path: &str) -> Result<Vec<u8>, Error> {
     File::open(path)?.read_to_end()
 }
 
-/// Contingut d'una carpeta. La de l'arrel és `/`.
+/// Content of a directory. The root is `/`.
 pub fn list(path: &str) -> Result<Vec<Entry>, Error> {
     let content = File::from_call(abi::OPEN_DIRECTORY, path)?.read_to_end()?;
     let mut rest = content.as_slice();
     let mut entries = Vec::new();
-    // Vegeu el format a `abi::OPEN_DIRECTORY`.
+    // See the format in `abi::OPEN_DIRECTORY`.
     while let Some((header, after)) = rest.split_first_chunk::<11>() {
         let [size @ .., is_directory, low, high] = *header;
         let (name, after) = after.split_at(u16::from_le_bytes([low, high]) as usize);

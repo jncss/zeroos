@@ -1,0 +1,14 @@
+# Copy this file as wifi.txt, in the root of the microSD card, and fill in the settings of
+# your network. It must be a 2.4 GHz network that accepts WPA2.
+#
+# The password is not encrypted: anyone who has the card can read it.
+country=ES
+ssid=your-network
+password=your-password
+
+# Optional: fixed IP address. Without it, the board asks the router for one. Choose one that
+# the router does not give to anybody, and remove the # from both lines.
+#address=192.168.1.50/24
+#gateway=192.168.1.1
+# Also optional, with a fixed IP: the name server (DNS). Without it, the router (gateway) is used.
+#dns=192.168.1.1

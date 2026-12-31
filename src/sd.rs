@@ -1,6 +1,6 @@
-//! Lectura de la microSD.
+//! Reading the microSD card.
 //!
-//! No hi ha cap ordre d'escriptura: les dades de la targeta no corren perill.
+//! There is no write command: the data on the card is not at risk.
 
 pub use crate::sdhost::BLOCK;
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
 };
 use core::fmt;
 
-const GO_IDLE: u32 = NO_RESPONSE; // ordre 0
+const GO_IDLE: u32 = NO_RESPONSE; // command 0
 const ALL_SEND_CID: u32 = 2 | LONG_RESPONSE;
 const SEND_RELATIVE_ADDRESS: u32 = 3;
 const SELECT_CARD: u32 = 7 | BUSY;
@@ -20,16 +20,16 @@ const SET_BLOCK_LENGTH: u32 = 16;
 const READ_SINGLE: u32 = 17;
 const READ_MULTIPLE: u32 = 18;
 const APP_COMMAND: u32 = 55;
-// Ordres d'aplicació: van precedides d'APP_COMMAND.
+// Application commands: they are preceded by APP_COMMAND.
 const APP_SET_BUS_WIDTH: u32 = 6;
 const APP_SEND_OP_COND: u32 = 41;
 
-/// 2,7-3,6 V, i patró que la targeta ha de repetir.
+/// 2.7-3.6 V, and a pattern that the card must repeat.
 const IF_COND: u32 = 0x1AA;
 const OCR_VOLTAGES: u32 = 0x00FF_8000;
 const OCR_HIGH_CAPACITY: u32 = 1 << 30;
 const OCR_READY: u32 = 1 << 31;
-/// Errors de lectura a la resposta R1: adreça, longitud, ECC, controlador, altres.
+/// Read errors in the R1 response: address, length, ECC, controller, others.
 const CARD_READ_ERRORS: u32 = 0xE038_0000;
 
 const IDENTIFICATION_HZ: u32 = 400_000;
@@ -58,23 +58,23 @@ impl From<sdhost::Error> for Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
-            Error::NoClock => "el firmware no dona el rellotge del controlador",
-            Error::NoCard => "no hi ha cap targeta, o no respon",
-            Error::Timeout => "la targeta ha deixat de respondre",
-            Error::Transfer => "error de transmissio",
+            Error::NoClock => "the firmware does not give the controller clock",
+            Error::NoCard => "there is no card, or it does not answer",
+            Error::Timeout => "the card has stopped answering",
+            Error::Transfer => "transmission error",
         })
     }
 }
 
 pub struct Card {
     host: Host,
-    /// Si les adreces són blocs (SDHC i SDXC) o bytes (SDSC).
+    /// Whether addresses are blocks (SDHC and SDXC) or bytes (SDSC).
     block_addressed: bool,
 }
 
 impl Card {
-    /// Prepara el controlador i la targeta. `core_hz` és el resultat de
-    /// `mailbox::sd_clock`. S'ha de cridar des d'una tasca, i un sol cop alhora.
+    /// Sets up the controller and the card. `core_hz` is the result of
+    /// `mailbox::sd_clock`. Must be called from a task, and only once at a time.
     pub fn new(core_hz: Option<u32>) -> Result<Self, Error> {
         let mut card = Self {
             host: Host::new(core_hz.ok_or(Error::NoClock)?),
@@ -83,7 +83,7 @@ impl Card {
         card.host.set_clock(IDENTIFICATION_HZ);
 
         card.host.command(GO_IDLE, 0)?;
-        // Les targetes anteriors a la versió 2 no coneixen SEND_IF_COND.
+        // Cards older than version 2 do not know SEND_IF_COND.
         let version_2 = card
             .host
             .command(SEND_IF_COND, IF_COND)
@@ -116,19 +116,16 @@ impl Card {
         Ok(card)
     }
 
-    /// Omple `buffer`, que ha de fer un nombre enter de blocs, a partir del bloc
+    /// Fills `buffer`, which must be a whole number of blocks, starting at block
     /// `first`.
     pub fn read(&mut self, first: u32, buffer: &mut [u8]) -> Result<(), Error> {
-        assert!(
-            buffer.len().is_multiple_of(BLOCK),
-            "lectura de blocs a mitges"
-        );
+        assert!(buffer.len().is_multiple_of(BLOCK), "reading partial blocks");
         let mut block = first;
         for part in buffer.chunks_mut(MAX_BLOCKS * BLOCK) {
             let mut attempt = 1;
             while let Err(error) = self.read_part(block, part) {
-                // La targeta pot haver quedat a mig enviar. Si no era el cas,
-                // l'ordre falla i no passa res.
+                // The card may have been left halfway through sending. If that was not
+                // the case, the command fails and nothing happens.
                 let _ = self.host.command(STOP_TRANSMISSION, 0);
                 self.host.recover();
                 if attempt == ATTEMPTS {
