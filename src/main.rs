@@ -589,18 +589,41 @@ fn start_programs() -> Result<(), fat::Error> {
         None => list_programs()?,
     };
     for name in names {
-        let started = sched::spawn("program", move || {
-            let path = format!("{PROGRAMS}/{name}.elf");
-            match Process::load(&path, String::new()).map(Process::run) {
-                Ok(exit) => println!("program {name}: {exit}"),
-                Err(error) => println!("program {name}: {error}"),
-            }
-        });
-        if !started {
+        if !sched::spawn("program", move || keep_running(&name)) {
             return Err(fat::Error::NoMemory);
         }
     }
     Ok(())
+}
+
+/// Runs a program and, each time it fails, starts it again. The more it fails in a row, the
+/// longer it waits.
+fn keep_running(name: &str) {
+    const MIN_WAIT_MS: u64 = 1_000;
+    const MAX_WAIT_MS: u64 = 300_000;
+    /// A failure after running for this long has nothing to do with the previous ones.
+    const STABLE_MS: u64 = 60_000;
+    let path = format!("{PROGRAMS}/{name}.elf");
+    let mut wait = MIN_WAIT_MS;
+    loop {
+        let start = timer::uptime_ms();
+        let (end, must_repeat) = match Process::load(&path, String::new()).map(Process::run) {
+            Ok(exit) => (format!("{exit}"), exit.is_failure()),
+            Err(error) => (format!("{error}"), error.is_temporary()),
+        };
+        if !must_repeat {
+            return println!("program {name}: {end}");
+        }
+        if timer::uptime_ms() - start >= STABLE_MS {
+            wait = MIN_WAIT_MS;
+        }
+        println!(
+            "program {name}: {end}; starting it again in {} s",
+            wait / 1000
+        );
+        sched::sleep_ms(wait);
+        wait = (wait * 2).min(MAX_WAIT_MS);
+    }
 }
 
 /// Names of the programs on the microSD card, without the extension.

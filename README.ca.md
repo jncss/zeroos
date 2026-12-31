@@ -162,13 +162,19 @@ els fitxers acabats en `.elf`. Per triar-los, posa'n els noms al `settings.txt`:
 
 Sense aquesta línia, els executa tots; sense res després del `=`, cap. S'executen en mode
 usuari (EL0): cadascun només veu la seva memòria, i el kernel l'atura si prova de fer res
-més. N'hi ha cinc d'exemple:
+més. Si un programa falla (el kernel l'atura, o acaba amb un codi diferent de 0), el kernel el
+torna a engegar: al cap d'1 segon, després de 2, de 4, i així fins a 5 minuts, o d'1 segon un
+altre cop si havia funcionat un minut. Els que engega un altre programa són cosa seva.
+
+N'hi ha sis d'exemple:
 
 - `hello` escriu i dorm.
 - `files` llista una carpeta de la microSD i en llegeix un fitxer.
 - `primes` reparteix un càlcul entre quatre còpies d'ell mateix, una per nucli.
-- `intruder` prova de llegir la configuració i la memòria del kernel, que l'ha d'aturar.
+- `intruder` prova de llegir la configuració i, amb una còpia d'ell mateix, la memòria del
+  kernel, que no l'ha de deixar.
 - `fetch` demana una pàgina web a un servidor d'internet, `example.com`, i en mostra el títol.
+- `serve` és un servidor web, al port 8080.
 
 Per fer-ne un de nou, crea `programs/src/bin/nom.rs`:
 

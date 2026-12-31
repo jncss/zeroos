@@ -159,13 +159,20 @@ card: the files ending in `.elf`. To choose them, add their names to `settings.t
 
 Without this line, all of them run; with nothing after the `=`, none. They run in user mode
 (EL0): each one only sees its own memory, and the kernel stops it if it tries to do anything
-else. There are five examples:
+else. If a program fails (the kernel stops it, or it ends with a code other than 0), the kernel
+starts it again: after 1 second, then 2, then 4, and so on up to 5 minutes, or from 1 second
+again if it had been running for a minute. The programs that are started by another program are
+up to it.
+
+There are six examples:
 
 - `hello` prints and sleeps.
 - `files` lists a directory of the microSD card and reads a file from it.
 - `primes` splits a computation among four copies of itself, one per core.
-- `intruder` tries to read the settings and the kernel's memory, and the kernel must stop it.
+- `intruder` tries to read the settings and, with a copy of itself, the kernel's memory; the
+  kernel must not let it.
 - `fetch` asks an internet server, `example.com`, for a web page and shows its title.
+- `serve` is a web server, on port 8080.
 
 To make a new one, create `programs/src/bin/name.rs`:
 

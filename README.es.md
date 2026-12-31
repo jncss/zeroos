@@ -162,13 +162,19 @@ los archivos acabados en `.elf`. Para elegirlos, pon sus nombres en `settings.tx
 
 Sin esta línea, los ejecuta todos; sin nada después del `=`, ninguno. Se ejecutan en modo
 usuario (EL0): cada uno solo ve su memoria, y el kernel lo detiene si intenta hacer algo
-más. Hay cinco de ejemplo:
+más. Si un programa falla (el kernel lo detiene, o acaba con un código distinto de 0), el kernel
+lo vuelve a arrancar: al cabo de 1 segundo, luego de 2, de 4, y así hasta 5 minutos, o de 1
+segundo otra vez si había funcionado un minuto. Los que arranca otro programa son cosa suya.
+
+Hay seis de ejemplo:
 
 - `hello` escribe y duerme.
 - `files` lista una carpeta de la microSD y lee un archivo de ella.
 - `primes` reparte un cálculo entre cuatro copias de sí mismo, una por núcleo.
-- `intruder` intenta leer la configuración y la memoria del kernel, que lo debe detener.
+- `intruder` intenta leer la configuración y, con una copia de sí mismo, la memoria del kernel,
+  que no se lo debe permitir.
 - `fetch` pide una página web a un servidor de internet, `example.com`, y muestra su título.
+- `serve` es un servidor web, en el puerto 8080.
 
 Para hacer uno nuevo, crea `programs/src/bin/nombre.rs`:
 

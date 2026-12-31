@@ -65,6 +65,18 @@ pub enum Error {
     Memory(space::Error),
 }
 
+impl Error {
+    /// Whether it makes sense to try again without changing anything on the card.
+    pub fn is_temporary(&self) -> bool {
+        use fat::Error::{Card, NoMemory};
+        matches!(
+            self,
+            Error::File(Card(_) | NoMemory)
+                | Error::Memory(space::Error::NoMemory | space::Error::TooMany)
+        )
+    }
+}
+
 impl From<fat::Error> for Error {
     fn from(error: fat::Error) -> Self {
         Error::File(error)
@@ -125,6 +137,12 @@ impl fmt::Display for Error {
 pub enum Exit {
     Code(i32),
     Fault(Fault),
+}
+
+impl Exit {
+    pub fn is_failure(&self) -> bool {
+        !matches!(self, Exit::Code(0))
+    }
 }
 
 /// Error that stopped a program.
