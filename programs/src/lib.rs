@@ -19,14 +19,14 @@ pub mod web;
 pub use abi::Error;
 use core::{arch::asm, fmt, panic::PanicInfo};
 
-/// Tells which function the program must run: `programs::program!(main);`
+/// Tells which function the program must run: `programs::program!(main);`. It can return nothing or
+/// `Result<(), Error>`: an error is printed, and the program ends with code 1.
 #[macro_export]
 macro_rules! program {
     ($main:path) => {
         #[unsafe(no_mangle)]
         extern "C" fn _start() -> ! {
-            $main();
-            $crate::exit(0)
+            $crate::Outcome::end($main(), env!("CARGO_BIN_NAME"))
         }
     };
 }
@@ -37,6 +37,27 @@ macro_rules! println {
     ($($arg:tt)*) => {
         $crate::print(format_args!("{}\n", format_args!($($arg)*)))
     };
+}
+
+/// What the main function of a program can return.
+pub trait Outcome {
+    fn end(self, program: &str) -> !;
+}
+
+impl Outcome for () {
+    fn end(self, _: &str) -> ! {
+        exit(0)
+    }
+}
+
+impl Outcome for Result<(), Error> {
+    fn end(self, program: &str) -> ! {
+        if let Err(error) = self {
+            println!("{program}: {error}");
+            exit(1);
+        }
+        exit(0)
+    }
 }
 
 /// Ends the program.

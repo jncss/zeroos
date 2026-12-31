@@ -21,7 +21,7 @@ wifi.password=your-password
 
 # Optional: programs that start with the board, separated by commas and without ".elf".
 # Without this line, all of them; with nothing after the =, none.
-#programs.startup=hello,files
+#programs.startup=hello,web
 
 # Optional: key to update the board over the network. "make key" creates it. Without this
 # line, the board does not accept updates.

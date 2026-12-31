@@ -12,7 +12,7 @@ El código y los mensajes de la pantalla están en inglés.
 
 ## Uso
 
-    make          # genera build/kernel8.img y los programas de build/programs
+    make          # genera build/kernel8.img y los programas, en build/programs y build/examples
     make qemu     # lo ejecuta en QEMU (para salir: Ctrl-A y después X en el terminal)
     make sdcard   # prepara build/sdcard, descargando el firmware
     make objdump  # desensambla el kernel
@@ -37,7 +37,7 @@ Todo queda ordenado así:
     system/                                          el kernel y sus archivos
 
 Para actualizar ZeroOS, sustituye la carpeta `system`. De vez en cuando también pueden
-cambiar el `config.txt` o los programas de ejemplo.
+cambiar el `config.txt` o los programas.
 
 Debe salir el texto en la pantalla, y el LED verde debe quedarse encendido. Si no sale nada, la
 consola serie dice si el kernel ha arrancado.
@@ -97,6 +97,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/space.rs`     | Memoria que ve cada programa                                 |
 | `src/elf.rs`       | Lectura de ejecutables ELF                                   |
 | `programs/`        | Los programas y su biblioteca                                |
+| `examples/`        | Programas de ejemplo                                         |
 | `src/console.rs`   | `println!`, hacia la pantalla, la UART y el registro         |
 | `src/log.rs`       | Registro en la microSD, en varios archivos                   |
 | `src/fatal.rs`     | Guardar los errores que detienen el kernel, y reiniciar      |
@@ -164,7 +165,7 @@ limpiar o invalidar explícitamente.
 Al arrancar, el kernel ejecuta a la vez los programas de la carpeta `programs` de la microSD:
 los archivos acabados en `.elf`. Para elegirlos, pon sus nombres en `settings.txt`:
 
-    programs.startup=hello,files
+    programs.startup=hello,web
 
 Sin esta línea, los ejecuta todos; sin nada después del `=`, ninguno. Se ejecutan en modo
 usuario (EL0): cada uno solo ve su memoria, y el kernel lo detiene si intenta hacer algo
@@ -172,36 +173,53 @@ más. Si un programa falla (el kernel lo detiene, o acaba con un código distint
 lo vuelve a arrancar: al cabo de 1 segundo, luego de 2, de 4, y así hasta 5 minutos, o de 1
 segundo otra vez si había funcionado un minuto. Los que arranca otro programa son cosa suya.
 
-Hay nueve de ejemplo:
+En `programs` solo hay uno: `hello`, el más pequeño, que escribe "Hello, world!". En `examples` hay
+uno breve para cada cosa que pueden hacer los programas:
 
-- `hello` escribe y duerme.
-- `files` lista una carpeta de la microSD y lee un archivo de ella.
-- `primes` reparte un cálculo entre cuatro copias de sí mismo, una por núcleo.
-- `intruder` intenta leer la configuración, escribir fuera de su carpeta y, con una copia de sí
-  mismo, leer la memoria del kernel, que no se lo debe permitir.
-- `counter` cuenta cuántas veces se ha arrancado, aunque se desenchufe la placa, y guarda cuándo.
-- `fetch` pide una página web a un servidor de internet, `example.com`, y muestra su título.
-- `serve` es un servidor web, en el puerto 8080.
-- `switch` enciende y apaga un LED, en el GPIO 17, desde una página web en el puerto 8081 o con un
-  botón, en el GPIO 27.
-- `i2c` muestra los aparatos conectados por I2C.
+| Ejemplo     | Qué enseña                                                            |
+|-------------|-----------------------------------------------------------------------|
+| `time`      | La fecha y la hora, y medir cuánto tarda algo                         |
+| `memory`    | La memoria dinámica: listas y textos                                  |
+| `storage`   | Guardar archivos, y contar cuántas veces se ha arrancado              |
+| `processes` | Arrancar otros programas y esperar su resultado                       |
+| `client`    | Conectarse a un servidor de internet, `example.com`                   |
+| `server`    | Recibir conexiones, en el puerto 8081                                 |
+| `web`       | Una página web con un botón, en el puerto 8080                        |
+| `blink`     | El LED verde de la placa: lo hace parpadear                           |
+| `led`       | Salidas: hace parpadear un LED, en el GPIO 17                         |
+| `button`    | Entradas: avisa cuando se pulsa un botón, en el GPIO 27               |
+| `i2c`       | I2C: busca los aparatos conectados                                    |
 
-Para hacer uno nuevo, crea `programs/src/bin/nombre.rs`:
+`make` deja los ejemplos en `build/examples`, pero no van solos a la tarjeta. Añádelos desde
+"Programs" en la [página de administración](#página-de-administración), o elígelos:
+
+    make sdcard EXAMPLES="web led"
+    make update BOARD=192.168.1.42 EXAMPLES=web
+
+Para hacer uno nuevo, copia `hello.rs`, o un ejemplo, a `programs/src/bin` con un nombre propio:
 
     #![no_std]
     #![no_main]
 
-    use programs::{println, sleep_ms};
+    use programs::println;
 
     programs::program!(main);
 
     fn main() {
-        println!("buenos días");
-        sleep_ms(1000);
+        println!("Hello, world!");
     }
 
 `make sdcard` lo compila y lo deja en `build/sdcard/programs`. Para que el editor no marque
-errores falsos, añádelo también a `programs/Cargo.toml`, como los demás.
+errores falsos, añádelo también a `programs/Cargo.toml`, como `hello`.
+
+`main` también puede devolver un error. Entonces se escribe, y el programa acaba con el código 1:
+
+    use programs::{Error, file};
+
+    fn main() -> Result<(), Error> {
+        file::write("estado.txt", "on")?;
+        Ok(())
+    }
 
 La biblioteca, `programs`, ofrece:
 
@@ -296,6 +314,12 @@ Los programas también pueden usar los pines del conector de 40:
     led.set(true);
     let button = Input::open(27, Pull::Up)?;        // el botón va entre el pin y GND
     if !button.is_high() { /* está pulsado */ }
+
+El LED verde de la placa es una salida más, y no hay que conectar nada:
+
+    use programs::pin::BOARD_LED;
+
+    let mut led = Output::open(BOARD_LED, true)?;   // encendido, como cuando no lo usa ningún programa
 
 Los pines son los GPIO del 2 al 13 y del 16 al 27; los demás son de la placa, del puerto serie o
 de lo que identifica las placas que se enchufan encima. El 2 y el 3 tienen una resistencia fija
@@ -405,16 +429,16 @@ Para ver cómo están los programas de la placa:
     make programs BOARD=192.168.1.42
 
     * hello  ended with code 0, 2 min ago
-    * serve  running for 2 min
-      files  not started
+    * web    running for 2 min
+      led    not started
     (*: it starts with the board)
 
 El asterisco marca los que se arrancan con la placa. Para arrancar uno, detenerlo o ambas
 cosas, añade el nombre:
 
-    make programs BOARD=192.168.1.42 START=files
-    make programs BOARD=192.168.1.42 STOP=serve
-    make programs BOARD=192.168.1.42 RESTART=serve
+    make programs BOARD=192.168.1.42 START=led
+    make programs BOARD=192.168.1.42 STOP=web
+    make programs BOARD=192.168.1.42 RESTART=web
 
 Un programa se detiene haga lo que haga, junto con los que haya arrancado, y su memoria,
 conexiones, puertos y pines vuelven a quedar libres. Sigue detenido hasta que se vuelve a
@@ -434,12 +458,12 @@ Para reiniciar toda la placa, usa `make restart BOARD=192.168.1.42`.
 Para ver qué han guardado los programas, bajarlo al ordenador, enviarlo o borrarlo:
 
     make files BOARD=192.168.1.42
-    make files BOARD=192.168.1.42 GET=counter
-    make files BOARD=192.168.1.42 GET=counter/history.txt
-    make files BOARD=192.168.1.42 SEND=counter/count.txt
-    make files BOARD=192.168.1.42 REMOVE=counter/count.txt
+    make files BOARD=192.168.1.42 GET=storage
+    make files BOARD=192.168.1.42 GET=storage/starts.txt
+    make files BOARD=192.168.1.42 SEND=storage/starts.txt
+    make files BOARD=192.168.1.42 REMOVE=storage/starts.txt
 
-Se bajan a `build/files/counter/`, encima de los que ya haya, y se envían desde allí: se puede
+Se bajan a `build/files/storage/`, encima de los que ya haya, y se envían desde allí: se puede
 bajar un archivo, cambiarlo y volver a enviarlo. Para enviarlos, pueden ocupar hasta 1 MiB. Un
 programa en marcha no se da cuenta hasta que vuelve a leer el archivo, y puede escribir encima: es
 mejor detenerlo antes.

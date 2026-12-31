@@ -9,7 +9,7 @@ user mode, connects to a Wi-Fi network and writes to the HDMI screen and the UAR
 
 ## Usage
 
-    make          # builds build/kernel8.img and the programs in build/programs
+    make          # builds build/kernel8.img and the programs, in build/programs and build/examples
     make qemu     # runs it in QEMU (to quit: Ctrl-A and then X in the terminal)
     make sdcard   # prepares build/sdcard, downloading the firmware
     make objdump  # disassembles the kernel
@@ -33,7 +33,7 @@ Everything is laid out like this:
     programs/                                        your programs
     system/                                          the kernel and its files
 
-To update ZeroOS, replace the `system` directory. Now and then, `config.txt` or the example
+To update ZeroOS, replace the `system` directory. Now and then, `config.txt` or the
 programs may also change.
 
 The text should show up on the screen, and the green LED should stay lit. If nothing shows up, the
@@ -94,6 +94,7 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/space.rs`     | Memory seen by each program                                  |
 | `src/elf.rs`       | Reading ELF executables                                      |
 | `programs/`        | The programs and their library                               |
+| `examples/`        | Example programs                                             |
 | `src/console.rs`   | `println!`, to the screen, the UART and the log              |
 | `src/log.rs`       | Log on the microSD card, in several files                    |
 | `src/fatal.rs`     | Saving the errors that stop the kernel, and restarting       |
@@ -161,7 +162,7 @@ or invalidated explicitly.
 At boot, the kernel runs at once the programs in the `programs` directory of the microSD
 card: the files ending in `.elf`. To choose them, add their names to `settings.txt`:
 
-    programs.startup=hello,files
+    programs.startup=hello,web
 
 Without this line, all of them run; with nothing after the `=`, none. They run in user mode
 (EL0): each one only sees its own memory, and the kernel stops it if it tries to do anything
@@ -170,37 +171,53 @@ starts it again: after 1 second, then 2, then 4, and so on up to 5 minutes, or f
 again if it had been running for a minute. The programs that are started by another program are
 up to it.
 
-There are nine examples:
+There is only one in `programs`: `hello`, the smallest one, which prints "Hello, world!". In
+`examples` there is a short one for each thing that programs can do:
 
-- `hello` prints and sleeps.
-- `files` lists a directory of the microSD card and reads a file from it.
-- `primes` splits a computation among four copies of itself, one per core.
-- `intruder` tries to read the settings, to write outside its directory and, with a copy of
-  itself, to read the kernel's memory; the kernel must not let it.
-- `counter` counts how many times it has been started, even if the board is unplugged, and
-  saves when.
-- `fetch` asks an internet server, `example.com`, for a web page and shows its title.
-- `serve` is a web server, on port 8080.
-- `switch` turns on and off a LED, on GPIO 17, from a web page on port 8081 or with a button, on
-  GPIO 27.
-- `i2c` lists the devices connected through I2C.
+| Example     | What it shows                                                         |
+|-------------|-----------------------------------------------------------------------|
+| `time`      | The date and time, and measuring how long something takes             |
+| `memory`    | Dynamic memory: lists and texts                                       |
+| `storage`   | Saving files, and counting how many times it has been started         |
+| `processes` | Starting other programs and waiting for their results                 |
+| `client`    | Connecting to an internet server, `example.com`                       |
+| `server`    | Receiving connections, on port 8081                                   |
+| `web`       | A web page with a button, on port 8080                                |
+| `blink`     | The green LED of the board: makes it blink                            |
+| `led`       | Outputs: makes a LED blink, on GPIO 17                                |
+| `button`    | Inputs: tells when a button is pressed, on GPIO 27                    |
+| `i2c`       | I2C: looks for the devices that are connected                         |
 
-To make a new one, create `programs/src/bin/name.rs`:
+`make` leaves the examples in `build/examples`, but they do not go on the card by themselves. Add
+them from "Programs" on the [administration page](#administration-page), or choose them:
+
+    make sdcard EXAMPLES="web led"
+    make update BOARD=192.168.1.42 EXAMPLES=web
+
+To make a new one, copy `hello.rs`, or an example, to `programs/src/bin` with a name of its own:
 
     #![no_std]
     #![no_main]
 
-    use programs::{println, sleep_ms};
+    use programs::println;
 
     programs::program!(main);
 
     fn main() {
-        println!("good morning");
-        sleep_ms(1000);
+        println!("Hello, world!");
     }
 
 `make sdcard` builds it and leaves it in `build/sdcard/programs`. To keep the editor from
-showing false errors, also add it to `programs/Cargo.toml`, like the others.
+showing false errors, also add it to `programs/Cargo.toml`, like `hello`.
+
+`main` can also return an error. It is then printed, and the program ends with code 1:
+
+    use programs::{Error, file};
+
+    fn main() -> Result<(), Error> {
+        file::write("state.txt", "on")?;
+        Ok(())
+    }
 
 The library, `programs`, offers:
 
@@ -294,6 +311,12 @@ Programs can use the pins of the 40-pin connector too:
     led.set(true);
     let button = Input::open(27, Pull::Up)?;        // the button goes between the pin and GND
     if !button.is_high() { /* it is pressed */ }
+
+The green LED of the board is one more output, which needs nothing connected:
+
+    use programs::pin::BOARD_LED;
+
+    let mut led = Output::open(BOARD_LED, true)?;   // lit, as when no program uses it
 
 The pins are GPIO 2 to 13 and 16 to 27; the others belong to the board, to the serial port or to
 what identifies the boards plugged in on top. GPIO 2 and 3 have a fixed resistor that pulls them
@@ -402,15 +425,15 @@ To see how the programs of the board are:
     make programs BOARD=192.168.1.42
 
     * hello  ended with code 0, 2 min ago
-    * serve  running for 2 min
-      files  not started
+    * web    running for 2 min
+      led    not started
     (*: it starts with the board)
 
 To start one of them, stop it, or both, add its name:
 
-    make programs BOARD=192.168.1.42 START=files
-    make programs BOARD=192.168.1.42 STOP=serve
-    make programs BOARD=192.168.1.42 RESTART=serve
+    make programs BOARD=192.168.1.42 START=led
+    make programs BOARD=192.168.1.42 STOP=web
+    make programs BOARD=192.168.1.42 RESTART=web
 
 A program stops whatever it is doing, along with the ones it has started, and its memory,
 connections, ports and pins are free again. It stays stopped until it is started again or the
@@ -429,12 +452,12 @@ To restart the whole board, use `make restart BOARD=192.168.1.42`.
 To see what the programs have saved, bring it to the computer, send it or remove it:
 
     make files BOARD=192.168.1.42
-    make files BOARD=192.168.1.42 GET=counter
-    make files BOARD=192.168.1.42 GET=counter/history.txt
-    make files BOARD=192.168.1.42 SEND=counter/count.txt
-    make files BOARD=192.168.1.42 REMOVE=counter/count.txt
+    make files BOARD=192.168.1.42 GET=storage
+    make files BOARD=192.168.1.42 GET=storage/starts.txt
+    make files BOARD=192.168.1.42 SEND=storage/starts.txt
+    make files BOARD=192.168.1.42 REMOVE=storage/starts.txt
 
-They are brought to `build/files/counter/`, over those already there, and sent from there: a file
+They are brought to `build/files/storage/`, over those already there, and sent from there: a file
 can be brought, changed and sent back. They can be up to 1 MiB to be sent. A program that is
 running does not notice until it reads the file again, and may write over it: it is better to
 stop it first.

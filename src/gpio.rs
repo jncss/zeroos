@@ -9,8 +9,8 @@ const GPLEV0: usize = mmio::GPIO + 0x34;
 const GPPUD: usize = mmio::GPIO + 0x94;
 const GPPUDCLK0: usize = mmio::GPIO + 0x98;
 
-/// Green LED of the board: GPIO 29, active low (on the Zero 2 W).
-const LED: u32 = 29;
+/// Green LED of the board: active low (on the Zero 2 W).
+const LED: u32 = crate::abi::BOARD_LED;
 
 #[derive(Clone, Copy)]
 #[repr(u32)]
@@ -72,6 +72,14 @@ pub fn level(pin: u32) -> bool {
 
 /// It is the only light of the board: it tells that the kernel has started.
 pub fn turn_on_led() {
-    set_level(LED, false);
+    set_led(true);
     set_function(LED, Function::Output);
+}
+
+pub fn set_led(on: bool) {
+    set_level(LED, !on);
+}
+
+pub fn is_led_on() -> bool {
+    !level(LED)
 }

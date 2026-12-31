@@ -86,8 +86,8 @@ pub const ACCEPT: usize = 20;
 /// and the port is in the 16 bits above it.
 pub const REMOTE: usize = 21;
 
-/// Reserves a pin of the 40-pin connector. x0: GPIO number, from 2 to 13 or from 16 to 27; x1: one
-/// of the following modes. Returns the number.
+/// Reserves a pin of the 40-pin connector, or `BOARD_LED`. x0: GPIO number, from 2 to 13 or from 16
+/// to 27; x1: one of the following modes. Returns the number.
 pub const OPEN_PIN: usize = 22;
 /// Returns the level of a pin: 1 if it is high or 0 if it is low. x0: number.
 pub const READ_PIN: usize = 23;
@@ -134,6 +134,8 @@ pub const PIN_PULL_DOWN: usize = 2;
 /// Output, with its first level.
 pub const PIN_LOW: usize = 3;
 pub const PIN_HIGH: usize = 4;
+/// GPIO number of the green LED of the board. It can only be an output, and high turns it on.
+pub const BOARD_LED: u32 = 29;
 
 /// What is written in a single call comes out together, not mixed with anything else.
 pub const MAX_WRITE: usize = 256;

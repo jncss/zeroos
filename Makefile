@@ -6,6 +6,9 @@ IMG     := build/kernel8.img
 SLOT    := build/kernel-slot.img
 NAMES   := $(basename $(notdir $(wildcard programs/src/bin/*.rs)))
 PROGRAMS := $(NAMES:%=build/programs/%.elf)
+# They are built, but only those chosen with EXAMPLES="web led" go to the card or the board.
+EXAMPLE_NAMES := $(basename $(notdir $(wildcard examples/src/bin/*.rs)))
+CHOSEN   := $(EXAMPLES:%=build/examples/%.elf)
 SDCARD  := build/sdcard
 # Configuration of the firmware: the usual one and the one that tries the other kernel.
 CONFIGS := build/config.txt build/tryboot.txt
@@ -27,10 +30,10 @@ KEY     := update.key
 
 .PHONY: all qemu sdcard update settings programs files watch logs restart key objdump timezones clean FORCE
 
-all: $(IMG) $(PROGRAMS)
+all: $(IMG) $(PROGRAMS) $(EXAMPLE_NAMES:%=build/examples/%.elf)
 
 # Cargo already knows what needs rebuilding; that is why it always runs.
-$(ELF) $(NAMES:%=$(TARGET)/%) &: FORCE
+$(ELF) $(NAMES:%=$(TARGET)/%) $(EXAMPLE_NAMES:%=$(TARGET)/%) &: FORCE
 	cargo build --release --workspace
 
 $(IMG): $(ELF)
@@ -43,6 +46,10 @@ $(SLOT): $(IMG)
 
 # The programs that the kernel runs, without the debug information.
 build/programs/%.elf: $(TARGET)/%
+	@mkdir -p $(@D)
+	$(LLVM)/llvm-objcopy --strip-all $< $@
+
+build/examples/%.elf: $(TARGET)/%
 	@mkdir -p $(@D)
 	$(LLVM)/llvm-objcopy --strip-all $< $@
 
@@ -64,7 +71,12 @@ QEMU_DISPLAY ?= gtk
 qemu: $(IMG) $(SDIMG)
 	qemu-system-aarch64 -M raspi3ap -no-reboot -kernel $< -append zeroos.nowatchdog -drive file=$(SDIMG),if=sd,format=raw -display $(QEMU_DISPLAY) -serial mon:stdio
 
-$(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS)
+# Changes only when others are chosen, so that the card is made again.
+build/chosen.txt: FORCE
+	@mkdir -p $(@D)
+	@echo "$(EXAMPLES)" | cmp -s - $@ || echo "$(EXAMPLES)" > $@
+
+$(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS) $(CHOSEN) build/chosen.txt
 	rm -f $@
 	truncate -s 64M $@
 	echo 'start=2048, type=c' | sfdisk -q $@
@@ -74,13 +86,13 @@ $(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS)
 	mcopy -i $@@@1M $(SLOT) ::/system/kernel-a.img
 	mcopy -i $@@@1M $(SLOT) ::/system/kernel-b.img
 	mcopy -i $@@@1M sd/trial.txt ::/system/
-	mcopy -i $@@@1M $(PROGRAMS) ::/programs/
+	mcopy -i $@@@1M $(PROGRAMS) $(CHOSEN) ::/programs/
 
 # Leaves in build/sdcard everything that has to be copied to the microSD card.
-sdcard: $(SLOT) $(CONFIGS) $(PROGRAMS) $(FW) $(WIFI)
+sdcard: $(SLOT) $(CONFIGS) $(PROGRAMS) $(CHOSEN) $(FW) $(WIFI)
 	@mkdir -p $(SDCARD)/programs $(SDCARD)/system/wifi
 	cp $(FW) $(CONFIGS) $(SDCARD)/
-	cp $(PROGRAMS) $(SDCARD)/programs/
+	cp $(PROGRAMS) $(CHOSEN) $(SDCARD)/programs/
 	cp $(SLOT) $(SDCARD)/system/kernel-a.img
 	cp $(SLOT) $(SDCARD)/system/kernel-b.img
 	cp sd/trial.txt sd/settings-example.txt $(SDCARD)/system/
@@ -97,7 +109,7 @@ build/wifi/%:
 	curl -fL --no-progress-meter -o $@.tmp $(WIFI_URL)/$*
 	mv $@.tmp $@
 
-update_FILES   = $(IMG) $(PROGRAMS)
+update_FILES   = $(IMG) $(PROGRAMS) $(CHOSEN)
 settings_FILES = $(SDCARD)/settings.txt
 logs_FILES     = build/logs
 # Make has a GET of its own, from another time.
@@ -108,7 +120,7 @@ files_FILES    = build/files $(if $(GET),get $(GET))$(if $(SEND),send $(SEND))$(
 programs_FILES = $(if $(START),start $(START))$(if $(STOP),stop $(STOP))$(if $(RESTART),restart $(RESTART))
 
 # Sends the kernel and the programs to a board through the network: make update BOARD=192.168.1.50
-update: $(IMG) $(PROGRAMS)
+update: $(IMG) $(PROGRAMS) $(CHOSEN)
 # Sends the settings that are in build/sdcard: make settings BOARD=192.168.1.50
 # Brings the log of a board to build/logs: make logs BOARD=192.168.1.50
 # Shows how the programs of a board are: make programs BOARD=192.168.1.50. It also starts them or

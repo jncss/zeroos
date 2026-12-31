@@ -1,8 +1,9 @@
-//! Pins of the 40-pin connector for the programs. Each one is used by a single program, and when
-//! it ends, however it does, the pin goes back to how it was when the board started.
+//! Pins of the 40-pin connector for the programs, and the LED of the board. Each one is used by a
+//! single program, and when it ends, however it does, the pin goes back to how it was when the
+//! board started.
 
 use crate::{
-    abi::{self, Error},
+    abi::{self, BOARD_LED, Error},
     gpio::{self, Function, Pull},
 };
 use core::sync::atomic::{
@@ -11,8 +12,8 @@ use core::sync::atomic::{
 };
 
 /// GPIO 0 to 27 are in the connector, except these: 0 and 1 are to identify the boards that are
-/// plugged in on top, and 14 and 15 are the serial port.
-const AVAILABLE: u32 = 0x0FFF_FFFF & !(0b11 | 0b11 << 14);
+/// plugged in on top, and 14 and 15 are the serial port. The LED is not in the connector.
+const AVAILABLE: u32 = 0x0FFF_FFFF & !(0b11 | 0b11 << 14) | 1 << BOARD_LED;
 
 /// One bit for each pin in use.
 static USED: AtomicU32 = AtomicU32::new(0);
@@ -33,6 +34,12 @@ impl Pin {
             _ => return Err(Error::Invalid),
         };
         let mut pin = Self::reserve(number)?;
+        if pin.number == BOARD_LED {
+            // The kernel has already made it an output.
+            pin.is_output = is_output;
+            pin.set_level(mode == abi::PIN_HIGH)?;
+            return Ok(pin);
+        }
         gpio::set_pull(pin.number, pull);
         if is_output {
             pin.is_output = true;
@@ -67,7 +74,10 @@ impl Pin {
     }
 
     pub fn level(&self) -> bool {
-        gpio::level(self.number)
+        match self.number {
+            BOARD_LED => gpio::is_led_on(),
+            number => gpio::level(number),
+        }
     }
 
     /// It must be an output.
@@ -75,15 +85,22 @@ impl Pin {
         if !self.is_output {
             return Err(Error::Invalid);
         }
-        gpio::set_level(self.number, high);
+        match self.number {
+            BOARD_LED => gpio::set_led(high),
+            number => gpio::set_level(number, high),
+        }
         Ok(())
     }
 }
 
 impl Drop for Pin {
     fn drop(&mut self) {
-        gpio::set_function(self.number, Function::Input);
-        gpio::set_pull(self.number, usual_pull(self.number));
+        if self.number == BOARD_LED {
+            gpio::set_led(true);
+        } else {
+            gpio::set_function(self.number, Function::Input);
+            gpio::set_pull(self.number, usual_pull(self.number));
+        }
         USED.fetch_and(!(1 << self.number), Release);
     }
 }
@@ -94,9 +111,10 @@ fn usual_pull(number: u32) -> Pull {
 }
 
 /// Makes all the pins inputs, because of a fatal error: whatever the programs had turned on must
-/// not stay like that.
+/// not stay like that. The LED of the board, instead, is lit.
 pub fn stop_all() {
-    let used = USED.load(Relaxed);
+    gpio::set_led(true);
+    let used = USED.load(Relaxed) & !(1 << BOARD_LED);
     for number in (0..u32::BITS).filter(|number| used >> number & 1 != 0) {
         gpio::set_function(number, Function::Input);
     }

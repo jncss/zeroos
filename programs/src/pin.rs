@@ -7,6 +7,10 @@
 
 use crate::{Error, Handle, abi, call};
 
+/// The green LED of the board, to use it as an `Output`: high turns it on. It is not in the
+/// connector, and it is lit while no program uses it.
+pub use abi::BOARD_LED;
+
 /// What an input is connected to, inside the chip, when nothing else sets its level.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pull {

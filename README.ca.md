@@ -11,7 +11,7 @@ El codi i els missatges de la pantalla són en anglès.
 
 ## Ús
 
-    make          # genera build/kernel8.img i els programes de build/programs
+    make          # genera build/kernel8.img i els programes, a build/programs i build/examples
     make qemu     # l'executa a QEMU (per sortir: Ctrl-A i després X al terminal)
     make sdcard   # prepara build/sdcard, baixant-hi el firmware
     make objdump  # desassembla el kernel
@@ -36,7 +36,7 @@ Tot queda ordenat així:
     system/                                          el kernel i els seus fitxers
 
 Per actualitzar ZeroOS, substitueix la carpeta `system`. De tant en tant també poden canviar
-el `config.txt` o els programes d'exemple.
+el `config.txt` o els programes.
 
 Ha de sortir el text a la pantalla, i el LED verd ha de quedar encès. Si no surt res, la consola
 sèrie diu si el kernel ha arrencat.
@@ -96,6 +96,7 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/space.rs`     | Memòria que veu cada programa                                 |
 | `src/elf.rs`       | Lectura d'executables ELF                                     |
 | `programs/`        | Els programes i la seva biblioteca                            |
+| `examples/`        | Programes d'exemple                                           |
 | `src/console.rs`   | `println!`, cap a la pantalla, la UART i el registre          |
 | `src/log.rs`       | Registre a la microSD, en diversos fitxers                    |
 | `src/fatal.rs`     | Desar els errors que aturen el kernel, i reiniciar            |
@@ -164,7 +165,7 @@ l'ARM) s'haurà de netejar o invalidar explícitament.
 En arrencar, el kernel executa alhora els programes de la carpeta `programs` de la microSD:
 els fitxers acabats en `.elf`. Per triar-los, posa'n els noms al `settings.txt`:
 
-    programs.startup=hello,files
+    programs.startup=hello,web
 
 Sense aquesta línia, els executa tots; sense res després del `=`, cap. S'executen en mode
 usuari (EL0): cadascun només veu la seva memòria, i el kernel l'atura si prova de fer res
@@ -172,36 +173,53 @@ més. Si un programa falla (el kernel l'atura, o acaba amb un codi diferent de 0
 torna a engegar: al cap d'1 segon, després de 2, de 4, i així fins a 5 minuts, o d'1 segon un
 altre cop si havia funcionat un minut. Els que engega un altre programa són cosa seva.
 
-N'hi ha nou d'exemple:
+A `programs` només n'hi ha un: `hello`, el més petit, que escriu "Hello, world!". A `examples` n'hi
+ha un de breu per a cada cosa que poden fer els programes:
 
-- `hello` escriu i dorm.
-- `files` llista una carpeta de la microSD i en llegeix un fitxer.
-- `primes` reparteix un càlcul entre quatre còpies d'ell mateix, una per nucli.
-- `intruder` prova de llegir la configuració, d'escriure fora de la seva carpeta i, amb una còpia
-  d'ell mateix, de llegir la memòria del kernel, que no l'ha de deixar.
-- `counter` compta quantes vegades s'ha engegat, encara que es desendolli la placa, i desa quan.
-- `fetch` demana una pàgina web a un servidor d'internet, `example.com`, i en mostra el títol.
-- `serve` és un servidor web, al port 8080.
-- `switch` encén i apaga un LED, al GPIO 17, des d'una pàgina web al port 8081 o amb un botó, al
-  GPIO 27.
-- `i2c` mostra els aparells connectats per I2C.
+| Exemple     | Què ensenya                                                           |
+|-------------|-----------------------------------------------------------------------|
+| `time`      | La data i l'hora, i mesurar quant triga una cosa                      |
+| `memory`    | La memòria dinàmica: llistes i textos                                 |
+| `storage`   | Desar fitxers, i comptar quantes vegades s'ha engegat                 |
+| `processes` | Engegar altres programes i esperar-ne el resultat                     |
+| `client`    | Connectar-se a un servidor d'internet, `example.com`                  |
+| `server`    | Rebre connexions, al port 8081                                        |
+| `web`       | Una pàgina web amb un botó, al port 8080                              |
+| `blink`     | El LED verd de la placa: hi fa pampallugues                           |
+| `led`       | Sortides: fa pampallugues amb un LED, al GPIO 17                      |
+| `button`    | Entrades: avisa quan es prem un botó, al GPIO 27                      |
+| `i2c`       | I2C: busca els aparells connectats                                    |
 
-Per fer-ne un de nou, crea `programs/src/bin/nom.rs`:
+`make` deixa els exemples a `build/examples`, però no van sols a la targeta. Afegeix-los des de
+"Programs" a la [pàgina d'administració](#pàgina-dadministració), o tria'ls:
+
+    make sdcard EXAMPLES="web led"
+    make update BOARD=192.168.1.42 EXAMPLES=web
+
+Per fer-ne un de nou, copia `hello.rs`, o un exemple, a `programs/src/bin` amb un nom propi:
 
     #![no_std]
     #![no_main]
 
-    use programs::{println, sleep_ms};
+    use programs::println;
 
     programs::program!(main);
 
     fn main() {
-        println!("bon dia");
-        sleep_ms(1000);
+        println!("Hello, world!");
     }
 
 `make sdcard` el compila i el deixa a `build/sdcard/programs`. Perquè l'editor no hi
-marqui errors falsos, afegeix-lo també a `programs/Cargo.toml`, com els altres.
+marqui errors falsos, afegeix-lo també a `programs/Cargo.toml`, com el `hello`.
+
+`main` també pot retornar un error. Llavors s'escriu, i el programa acaba amb el codi 1:
+
+    use programs::{Error, file};
+
+    fn main() -> Result<(), Error> {
+        file::write("estat.txt", "on")?;
+        Ok(())
+    }
 
 La biblioteca, `programs`, ofereix:
 
@@ -296,6 +314,12 @@ Els programes també poden fer servir els pins del connector de 40:
     led.set(true);
     let button = Input::open(27, Pull::Up)?;        // el botó va entre el pin i GND
     if !button.is_high() { /* està premut */ }
+
+El LED verd de la placa és una sortida més, i no cal connectar-hi res:
+
+    use programs::pin::BOARD_LED;
+
+    let mut led = Output::open(BOARD_LED, true)?;   // encès, com quan no el fa servir cap programa
 
 Els pins són els GPIO del 2 al 13 i del 16 al 27; els altres són de la placa, del port sèrie o del
 que identifica les plaques que s'hi endollen a sobre. El 2 i el 3 tenen una resistència fixa cap
@@ -404,16 +428,16 @@ Per veure com estan els programes de la placa:
     make programs BOARD=192.168.1.42
 
     * hello  ended with code 0, 2 min ago
-    * serve  running for 2 min
-      files  not started
+    * web    running for 2 min
+      led    not started
     (*: it starts with the board)
 
 L'asterisc marca els que s'engeguen amb la placa. Per engegar-ne un, aturar-lo o totes dues
 coses, afegeix-hi el nom:
 
-    make programs BOARD=192.168.1.42 START=files
-    make programs BOARD=192.168.1.42 STOP=serve
-    make programs BOARD=192.168.1.42 RESTART=serve
+    make programs BOARD=192.168.1.42 START=led
+    make programs BOARD=192.168.1.42 STOP=web
+    make programs BOARD=192.168.1.42 RESTART=web
 
 Un programa s'atura faci el que faci, juntament amb els que hagi engegat, i la seva memòria,
 connexions, ports i pins tornen a quedar lliures. Continua aturat fins que es torna a engegar
@@ -432,12 +456,12 @@ Per reiniciar tota la placa, fes `make restart BOARD=192.168.1.42`.
 Per veure què han desat els programes, baixar-ho a l'ordinador, enviar-ho o esborrar-ho:
 
     make files BOARD=192.168.1.42
-    make files BOARD=192.168.1.42 GET=counter
-    make files BOARD=192.168.1.42 GET=counter/history.txt
-    make files BOARD=192.168.1.42 SEND=counter/count.txt
-    make files BOARD=192.168.1.42 REMOVE=counter/count.txt
+    make files BOARD=192.168.1.42 GET=storage
+    make files BOARD=192.168.1.42 GET=storage/starts.txt
+    make files BOARD=192.168.1.42 SEND=storage/starts.txt
+    make files BOARD=192.168.1.42 REMOVE=storage/starts.txt
 
-Es baixen a `build/files/counter/`, a sobre dels que ja hi hagi, i s'envien des d'allà: es pot
+Es baixen a `build/files/storage/`, a sobre dels que ja hi hagi, i s'envien des d'allà: es pot
 baixar un fitxer, canviar-lo i tornar-lo a enviar. Per enviar-los, poden fer fins a 1 MiB. Un
 programa en marxa no se n'adona fins que torna a llegir el fitxer, i hi pot escriure a sobre:
 val més aturar-lo abans.

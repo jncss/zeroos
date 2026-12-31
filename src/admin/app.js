@@ -1015,7 +1015,7 @@ function update(view) {
     show();
   };
   const zone = droppable(h('div', { class: 'drop' }, icon('update'), h('strong', {}, 'Drop kernel8.img and programs here'),
-    h('span', {}, '“make” leaves them in build/ and build/programs/'), button('Choose files', null, () => chooseFiles('.img,.elf', true, send), 'primary')), send);
+    h('span', {}, '“make” leaves them in build/, build/programs/ and build/examples/'), button('Choose files', null, () => chooseFiles('.img,.elf', true, send), 'primary')), send);
   view.main.append(card('Install', null, body(zone)), h('div', { class: 'grid' }, card('Kernel', null, body(state)), card('How it works', null, body(list))));
   list.append(h('p', { class: 'muted' }, 'The card has room for two kernels. The new one takes the place of the one that is not used, and the board tries it out only once. If it hangs, fails or cannot be reached, the board goes back to the previous one by itself. The firmware of the Raspberry Pi has to be copied to the card by hand.'));
   view.onstatus = () => state.replaceChildren(pairs([
