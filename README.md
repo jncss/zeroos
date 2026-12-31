@@ -56,6 +56,8 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/sdhost.rs`   | microSD card controller                                    |
 | `src/wifi.rs`     | Commands to the firmware of the Wi-Fi chip                 |
 | `src/net.rs`      | Network: ARP, IPv4 and ping replies                        |
+| `src/tcp.rs`      | TCP connections                                            |
+| `src/web.rs`      | Web page with the state of the board                       |
 | `src/dns.rs`      | Looking up the address of an internet name                 |
 | `src/ntp.rs`      | Asking an internet server for the time                     |
 | `src/clock.rs`    | Date, time and daylight saving                             |
@@ -215,6 +217,10 @@ Once connected, it asks the router for an IP address (DHCP) and shows it on the 
 that address you can check from another computer on the same network that the board is there:
 
     ping 192.168.1.42
+
+The same address opened in a browser, `http://192.168.1.42/`, shows a small page with the
+version, how long the board has been running, the time and the free memory. It is read-only,
+but anybody on the network can see it. Reload it to update it.
 
 If you want the address to be always the same, reserve it on the router or add it to
 `wifi.txt`:

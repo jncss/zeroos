@@ -58,6 +58,8 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/sdhost.rs` | Controlador de la microSD                                   |
 | `src/wifi.rs`   | Ordres al firmware del xip Wi-Fi                            |
 | `src/net.rs`    | Xarxa: ARP, IPv4 i resposta als pings                       |
+| `src/tcp.rs`    | Connexions TCP                                              |
+| `src/web.rs`    | Pàgina web amb l'estat de la placa                          |
 | `src/dns.rs`    | Cerca de l'adreça d'un nom d'internet                       |
 | `src/ntp.rs`    | Petició de l'hora a un servidor d'internet                  |
 | `src/clock.rs`  | Data, hora i horari d'estiu                                 |
@@ -220,6 +222,11 @@ aquesta adreça pots comprovar des d'un altre ordinador de la mateixa xarxa que 
 és:
 
     ping 192.168.1.42
+
+La mateixa adreça al navegador, `http://192.168.1.42/`, mostra una pàgina petita amb la
+versió, el temps que fa que la placa està engegada, l'hora i la memòria lliure. No permet
+canviar res, però la pot veure tothom qui sigui a la xarxa. Per actualitzar-la, torna-la a
+carregar.
 
 Si vols que l'adreça sigui sempre la mateixa, reserva-la al router o afegeix-la al
 `wifi.txt`:

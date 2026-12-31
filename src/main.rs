@@ -34,8 +34,10 @@ mod sdio;
 mod settings;
 mod smp;
 mod space;
+mod tcp;
 mod timer;
 mod uart;
+mod web;
 mod wifi;
 mod wpa;
 
@@ -100,8 +102,8 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     println!("cores running: {} of {}", smp::start(), smp::CORES);
 
     assert!(sched::spawn("led", blink));
-    // assert!(sched::spawn("status", report)); In this order: the self-test measures
-    // memory that nobody else must touch.
+    // assert!(sched::spawn("status", report));
+    // In this order: the self-test measures memory that nobody else must touch.
     assert!(sched::spawn("init", move || {
         self_test();
         let card = show_card(sd_clock);
@@ -302,26 +304,64 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
     }
 }
 
-/// Takes an IP address, or asks for one, answers pings and sets the clock. It only ends
-/// if the connection is lost.
+/// Takes an IP address, or asks for one, answers pings, sets the clock and shows a web
+/// page. It only ends if the connection is lost.
 fn serve_network(wifi: &mut Wifi, settings: &Settings) -> Result<Infallible, wifi::Error> {
-    let mut host = net::Host::new(wifi.mac_address(), settings.address, random_number);
+    let mut host = net::Host::new(
+        wifi.mac_address(),
+        settings.address,
+        web::PORT,
+        random_number,
+    );
     let zone = Zone::of_country(settings.country);
+    let mut has_visitors = false;
     loop {
-        host.poll(timer::uptime_ms());
+        let now = timer::uptime_ms();
+        let visitor = web::serve(host.connections(), now, || status_page(zone));
+        if let Some(visitor) = visitor
+            && !has_visitors
+        {
+            has_visitors = true;
+            println!("web: first visit, from {visitor}");
+        }
+        host.poll(now);
         while let Some(frame) = host.next_outgoing() {
             wifi.send_frame(&frame)?;
         }
         while let Some(notice) = host.next_notice() {
             match notice {
                 Notice::BootTime(boot_time) => show_time(boot_time, zone),
+                Notice::Address(config) | Notice::FixedAddress(config) => {
+                    println!("net: {notice}\nweb: http://{}/", config.address);
+                }
                 notice => println!("net: {notice}"),
             }
         }
-        if let Some(frame) = wifi.receive_frame(host.deadline())? {
+        let deadline = host.deadline().min(web::deadline(host.connections()));
+        if let Some(frame) = wifi.receive_frame(deadline)? {
             host.receive(&frame, timer::uptime_ms());
         }
     }
+}
+
+/// Web page with the state of the board. Anybody on the network can see it.
+fn status_page(zone: Zone) -> String {
+    let uptime = timer::uptime_ms();
+    let seconds = uptime / 1000;
+    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+    let time = match clock::at(uptime) {
+        Some(time) => format!("{}", Moment(time, zone)),
+        None => String::from("unknown"),
+    };
+    web::page(&[
+        ("Version", env!("CARGO_PKG_VERSION").into()),
+        (
+            "Running for",
+            format!("{hours} h {minutes} min {} s", seconds % 60),
+        ),
+        ("Time", time),
+        ("Free memory", format!("{} MB", heap::free_bytes() >> 20)),
+    ])
 }
 
 /// Sets the clock and shows the time.

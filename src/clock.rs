@@ -19,6 +19,14 @@ pub fn set(boot_time: u64) -> Option<i64> {
     }
 }
 
+/// Seconds from 1970 until `uptime_ms`, if the time is known.
+pub fn at(uptime_ms: u64) -> Option<u64> {
+    match BOOT_TIME.load(Relaxed) {
+        0 => None,
+        boot_time => Some((boot_time + uptime_ms) / 1000),
+    }
+}
+
 /// Time zone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Zone {

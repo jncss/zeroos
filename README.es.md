@@ -59,6 +59,8 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/sdhost.rs`   | Controlador de la microSD                                  |
 | `src/wifi.rs`     | Órdenes al firmware del chip Wi-Fi                         |
 | `src/net.rs`      | Red: ARP, IPv4 y respuesta a los pings                     |
+| `src/tcp.rs`      | Conexiones TCP                                             |
+| `src/web.rs`      | Página web con el estado de la placa                       |
 | `src/dns.rs`      | Búsqueda de la dirección de un nombre de internet          |
 | `src/ntp.rs`      | Petición de la hora a un servidor de internet              |
 | `src/clock.rs`    | Fecha, hora y horario de verano                            |
@@ -219,6 +221,11 @@ Una vez conectada, pide una dirección IP al router (DHCP) y la muestra en la pa
 dirección puedes comprobar desde otro ordenador de la misma red que la placa está ahí:
 
     ping 192.168.1.42
+
+La misma dirección en el navegador, `http://192.168.1.42/`, muestra una página pequeña con la
+versión, el tiempo que lleva encendida la placa, la hora y la memoria libre. No permite
+cambiar nada, pero la puede ver cualquiera que esté en la red. Para actualizarla, vuelve a
+cargarla.
 
 Si quieres que la dirección sea siempre la misma, resérvala en el router o añádela al
 `wifi.txt`:

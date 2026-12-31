@@ -1,9 +1,10 @@
-//! Network: gets an IP address, answers pings and asks for the time.
+//! Network: gets an IP address, answers pings, asks for the time and accepts TCP
+//! connections.
 //!
 //! It does not send or receive anything: the caller provides the time and the Ethernet
 //! frames, and sends the ones it returns.
 
-use crate::{dhcp, ntp};
+use crate::{dhcp, ntp, tcp};
 use alloc::{collections::VecDeque, vec::Vec};
 use core::{fmt, mem, net::Ipv4Addr};
 
@@ -20,6 +21,7 @@ const ARP_REPLY: [u8; 2] = [0, 2];
 
 const IPV4_HEADER: usize = 20;
 const PROTOCOL_ICMP: u8 = 1;
+const PROTOCOL_TCP: u8 = 6;
 const PROTOCOL_UDP: u8 = 17;
 const UDP_HEADER: usize = 8;
 const ICMP_ECHO: [u8; 2] = [8, 0];
@@ -143,6 +145,7 @@ pub struct Host {
     clock: Option<ntp::Client>,
     has_time_server: bool,
     has_time_warning: bool,
+    listener: tcp::Listener,
     /// Where the last DHCP message came from: the server, or the router leading to it.
     server_mac: [u8; 6],
     received: u64,
@@ -153,9 +156,9 @@ pub struct Host {
 }
 
 impl Host {
-    /// Without a fixed address, it asks the router for one. `random` must give random
-    /// numbers.
-    pub fn new(mac: [u8; 6], fixed: Option<Config>, random: fn() -> u64) -> Self {
+    /// Without a fixed address, it asks the router for one. It accepts TCP connections to
+    /// `port`. `random` must give random numbers.
+    pub fn new(mac: [u8; 6], fixed: Option<Config>, port: u16, random: fn() -> u64) -> Self {
         Self {
             mac,
             random,
@@ -173,6 +176,7 @@ impl Host {
             clock: None,
             has_time_server: false,
             has_time_warning: false,
+            listener: tcp::Listener::new(port, random),
             server_mac: EVERYONE,
             received: 0,
             has_warned: false,
@@ -189,7 +193,14 @@ impl Host {
             Addressing::Fixed { next, .. } => *next,
         };
         let clock = self.clock.as_ref().map(ntp::Client::deadline);
-        address.min(clock.unwrap_or(u64::MAX))
+        address
+            .min(clock.unwrap_or(u64::MAX))
+            .min(self.listener.deadline())
+    }
+
+    /// TCP connections that are open or closing.
+    pub fn connections(&mut self) -> &mut [tcp::Connection] {
+        self.listener.connections()
     }
 
     /// Does what is due at time `now`.
@@ -232,6 +243,19 @@ impl Host {
             Some(Err(failure)) => self.receive_time(ntp::Outcome::Failed(failure)),
             None => {}
         }
+        while let Some((destination, segment)) = self.listener.poll(now) {
+            self.send_segment(destination, segment, now);
+        }
+    }
+
+    fn send_segment(&mut self, destination: Ipv4Addr, mut segment: Vec<u8>, now: u64) {
+        let Some(config) = self.config() else {
+            return;
+        };
+        let sum = transport_checksum(PROTOCOL_TCP, config.address, destination, &segment);
+        segment[tcp::CHECKSUM].copy_from_slice(&sum.to_be_bytes());
+        let packet = ipv4(PROTOCOL_TCP, config.address, destination, &segment);
+        self.route(config, destination, packet, now);
     }
 
     fn receive_time(&mut self, outcome: ntp::Outcome) {
@@ -382,6 +406,7 @@ impl Host {
         self.neighbors.clear();
         self.waiting.clear();
         self.clock = None;
+        self.listener.clear();
         let Some(config) = self.config() else {
             return self.notices.push_back(Notice::AddressLost);
         };
@@ -459,6 +484,16 @@ impl Host {
         match packet.protocol {
             PROTOCOL_ICMP if is_own && self.address() == Some(packet.destination) => {
                 self.receive_ping(source_mac, &packet);
+            }
+            PROTOCOL_TCP if is_own && self.address() == Some(packet.destination) => {
+                let (source, segment) = (packet.source, packet.content);
+                let sum = transport_checksum(PROTOCOL_TCP, source, packet.destination, segment);
+                if sum != 0 || !is_host(source) || source == packet.destination {
+                    return;
+                }
+                if let Some(answer) = self.listener.receive(source, segment, now) {
+                    self.send_segment(source, answer, now);
+                }
             }
             PROTOCOL_UDP => {
                 let Some((from, to, content)) = packet.datagram() else {
@@ -570,7 +605,8 @@ impl<'a> Packet<'a> {
         let size = usize::from(u16::from_be_bytes([header[4], header[5]]));
         let datagram = self.content.get(..size)?;
         let has_checksum = header[6..8] != [0, 0];
-        if has_checksum && udp_checksum(self.source, self.destination, datagram) != 0 {
+        let sum = transport_checksum(PROTOCOL_UDP, self.source, self.destination, datagram);
+        if has_checksum && sum != 0 {
             return None;
         }
         let from = u16::from_be_bytes([header[0], header[1]]);
@@ -616,7 +652,7 @@ fn udp(source: (Ipv4Addr, u16), destination: (Ipv4Addr, u16), content: &[u8]) ->
     datagram.extend([0; 2]);
     datagram.extend(content);
     // 0 means that there is none.
-    let sum = match udp_checksum(source.0, destination.0, &datagram) {
+    let sum = match transport_checksum(PROTOCOL_UDP, source.0, destination.0, &datagram) {
         0 => 0xFFFF,
         sum => sum,
     };
@@ -624,14 +660,19 @@ fn udp(source: (Ipv4Addr, u16), destination: (Ipv4Addr, u16), content: &[u8]) ->
     ipv4(PROTOCOL_UDP, source.0, destination.0, &datagram)
 }
 
-/// The UDP checksum also covers the addresses.
-fn udp_checksum(source: Ipv4Addr, destination: Ipv4Addr, datagram: &[u8]) -> u16 {
-    let [a, b] = (datagram.len() as u16).to_be_bytes();
+/// The checksum of TCP and UDP also covers the addresses.
+fn transport_checksum(
+    protocol: u8,
+    source: Ipv4Addr,
+    destination: Ipv4Addr,
+    content: &[u8],
+) -> u16 {
+    let [a, b] = (content.len() as u16).to_be_bytes();
     checksum(&[
         &source.octets(),
         &destination.octets(),
-        &[0, PROTOCOL_UDP, a, b],
-        datagram,
+        &[0, protocol, a, b],
+        content,
     ])
 }
 
