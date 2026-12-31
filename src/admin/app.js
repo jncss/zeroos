@@ -627,7 +627,9 @@ function setSetting(text, name, value) {
 }
 
 async function saveSettings(old, text) {
-  const names = ['admin.port', 'net.address'];
+  // Opened by name, a new address does not matter, and the other way round.
+  const isByName = location.hostname.endsWith('.local');
+  const names = ['admin.port', isByName ? 'net.hostname' : 'net.address'];
   const moves = names.some((name) => (getSetting(old, name) || '') !== (getSetting(text, name) || ''));
   const isRisky = SETTINGS.flatMap(({ fields }) => fields).some(({ name }) => !name.startsWith('programs.') && getSetting(old, name) !== getSetting(text, name));
   if (isRisky && !await ask('Try out the new settings?', 'The board restarts with them. If this page can sign in again, they are kept. Otherwise, the board goes back to the previous ones by itself after 3 minutes.', 'Restart and try')) return false;
@@ -635,7 +637,9 @@ async function saveSettings(old, text) {
   if (answer.result === 'same') return toast('There is nothing to change'), true;
   if (answer.result === 'saved') return toast('Settings saved'), true;
   if (moves) {
-    const address = (getSetting(text, 'net.address') || '').split('/')[0] || location.hostname;
+    const address = isByName
+      ? `${(getSetting(text, 'net.hostname') || 'zeroos').replace(/\.local$/, '')}.local`
+      : (getSetting(text, 'net.address') || '').split('/')[0] || location.hostname;
     const url = `http://${address}:${getSetting(text, 'admin.port') || 88}/`;
     board.isLeaving = true;
     showCover('This page moves', 'The board is restarting at another address. Sign in there within 3 minutes and press “Keep”; otherwise, it goes back to this one.', true, h('a', { href: url }, url));
@@ -653,6 +657,7 @@ const SETTINGS = [
     { name: 'wifi.country', label: 'Country', hint: 'Two letters, such as ES.' },
   ] },
   { title: 'Network', note: 'Without a fixed address, the router gives one.', fields: [
+    { name: 'net.hostname', label: 'Name of the board', hint: 'Without it, zeroos: this page is then at zeroos.local.' },
     { name: 'net.address', label: 'Fixed address', hint: 'Such as 192.168.1.50/24.' },
     { name: 'net.gateway', label: 'Gateway', hint: 'Normally, the router.' },
     { name: 'net.dns', label: 'Name server (DNS)', hint: 'Without it, the gateway.' },
@@ -738,7 +743,7 @@ function overview(view) {
         ['Wi-Fi', link && h('span', {}, link.name, ' ', signalBars(link.signal))],
         ['Channel and security', link && `${link.channel}, ${link.security}`],
         ['Connected for', link && duration(link.seconds)],
-        ['Address', network && `${network.address}/${network.prefix}`],
+        ['Name', network?.name], ['Address', network && `${network.address}/${network.prefix}`],
         ['Gateway', network?.gateway], ['MAC', link && h('span', { class: 'mono' }, link.mac)],
       ]))), card('Cores', null, body(h('div', { class: 'cores' }, (status.load ?? status.cores.map(() => 0)).map((share, i) =>
         h('div', {}, h('span', { class: 'muted' }, `Core ${i}`), bar(share), h('span', {}, percent(share)))))))),
@@ -949,7 +954,7 @@ function wifi(view) {
     current.replaceChildren(link ? pairs([
       ['Network', link.name], ['Signal', h('span', {}, `${link.signal} dBm `, signalBars(link.signal))], ['Channel', link.channel], ['Security', link.security],
       ['Access point', h('span', { class: 'mono' }, link.access_point)], ['Connected for', duration(link.seconds)],
-      ['Address', network && `${network.address}/${network.prefix}`], ['Gateway', network?.gateway], ['Name server', network?.dns],
+      ['Name of the board', network?.name], ['Address', network && `${network.address}/${network.prefix}`], ['Gateway', network?.gateway], ['Name server', network?.dns],
     ]) : 'Not connected');
   };
   if (status) view.onstatus();

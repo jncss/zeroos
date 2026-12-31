@@ -1,5 +1,5 @@
-//! Network: gets an IP address, answers pings, asks for the time, looks up names, and opens
-//! and accepts TCP connections.
+//! Network: gets an IP address, answers pings and whoever looks for the name of the board, asks
+//! for the time, looks up names, and opens and accepts TCP connections.
 //!
 //! It does not send or receive anything: the caller provides the time and the Ethernet
 //! frames, and sends the ones it returns.
@@ -7,7 +7,7 @@
 use crate::{
     dhcp,
     dns::{self, Lookup},
-    ntp, tcp,
+    mdns, ntp, tcp,
 };
 use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::{fmt, mem, net::Ipv4Addr};
@@ -99,6 +99,7 @@ pub enum Refusal {
 pub enum Notice {
     Address(Config),
     FixedAddress(Config),
+    Name(mdns::Event),
     /// The device with this Ethernet address already has the fixed address.
     AddressTaken(Ipv4Addr, [u8; 6]),
     AddressLost,
@@ -122,6 +123,11 @@ impl fmt::Display for Notice {
                 f,
                 "another device already has the address {address} \
                  ({a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{g:02x}); not using it"
+            ),
+            Notice::Name(mdns::Event::Named(name)) => write!(f, "name {name}"),
+            Notice::Name(mdns::Event::Taken(name, address, next)) => write!(
+                f,
+                "another device already has the name {name} ({address}); trying {next}"
             ),
             Notice::AddressLost => write!(f, "the IP address has expired; asking for another one"),
             Notice::NoAddress(frames) => write!(
@@ -169,6 +175,8 @@ struct Neighbor {
 pub struct Host {
     mac: [u8; 6],
     random: fn() -> u64,
+    /// Name for the board, without `mdns::DOMAIN`.
+    name: String,
     /// Name or address of the time server.
     time_server: String,
     addressing: Addressing,
@@ -178,6 +186,7 @@ pub struct Host {
     waiting: VecDeque<(Ipv4Addr, Vec<u8>)>,
     /// While it has an address.
     clock: Option<ntp::Client>,
+    responder: Option<mdns::Responder>,
     has_time_server: bool,
     has_time_warning: bool,
     searches: Vec<Search>,
@@ -192,10 +201,12 @@ pub struct Host {
 }
 
 impl Host {
-    /// Without a fixed address, it asks the router for one. `time_server` can be a name or
-    /// an address. It accepts TCP connections to `port`. `random` must give random numbers.
+    /// `name` is the one for the board, for which `mdns::is_name` must be true. Without a fixed
+    /// address, it asks the router for one. `time_server` can be a name or an address. It accepts
+    /// TCP connections to `port`. `random` must give random numbers.
     pub fn new(
         mac: [u8; 6],
+        name: String,
         fixed: Option<Config>,
         time_server: String,
         port: u16,
@@ -212,11 +223,15 @@ impl Host {
                     next: 0,
                     is_ready: false,
                 },
-                None => Addressing::Automatic(dhcp::Client::new(mac, random() as u32)),
+                None => {
+                    Addressing::Automatic(dhcp::Client::new(mac, name.clone(), random() as u32))
+                }
             },
+            name,
             neighbors: VecDeque::new(),
             waiting: VecDeque::new(),
             clock: None,
+            responder: None,
             has_time_server: false,
             has_time_warning: false,
             searches: Vec::new(),
@@ -237,8 +252,10 @@ impl Host {
             Addressing::Fixed { next, .. } => *next,
         };
         let clock = self.clock.as_ref().map(ntp::Client::deadline);
+        let name = self.responder.as_ref().map(mdns::Responder::deadline);
         address
             .min(clock.unwrap_or(u64::MAX))
+            .min(name.unwrap_or(u64::MAX))
             .min(self.connections.deadline())
             .min(self.search_deadline())
     }
@@ -364,6 +381,10 @@ impl Host {
             Some(Err(failure)) => self.receive_time(ntp::Outcome::Failed(failure)),
             None => {}
         }
+        if let Some(request) = self.responder.as_mut().and_then(|name| name.poll(now)) {
+            self.send_request(&request, now);
+        }
+        self.take_name_event();
         let mut requests = Vec::new();
         for search in &mut self.searches {
             if search.result.is_none() {
@@ -380,6 +401,14 @@ impl Host {
         while let Some((destination, segment)) = self.connections.poll(now) {
             self.send_segment(destination, segment, now);
         }
+    }
+
+    fn take_name_event(&mut self) {
+        let event = self
+            .responder
+            .as_mut()
+            .and_then(mdns::Responder::take_event);
+        self.notices.extend(event.map(Notice::Name));
     }
 
     fn send_segment(&mut self, destination: Ipv4Addr, mut segment: Vec<u8>, now: u64) {
@@ -426,6 +455,9 @@ impl Host {
     /// Sends a packet towards `destination`, directly or through the gateway.
     fn route(&mut self, config: Config, destination: Ipv4Addr, packet: Vec<u8>, now: u64) {
         const MAX_WAITING: usize = 8;
+        if destination.is_multicast() {
+            return self.send(group_mac(destination), KIND_IPV4, &packet);
+        }
         let Some(hop) = config.next_hop(destination) else {
             return;
         };
@@ -495,7 +527,7 @@ impl Host {
         let source = [s0, s1, s2, s3, s4, s5];
         self.received += 1;
         let is_own = destination == self.mac;
-        if !is_own && destination != EVERYONE {
+        if !is_own && destination != EVERYONE && destination != group_mac(mdns::GROUP) {
             return;
         }
         match [k0, k1] {
@@ -519,7 +551,11 @@ impl Host {
         self.config().map(|config| config.address)
     }
 
-    /// Address currently in use.
+    /// Name by which the board can be reached, once it is known that nobody else has it.
+    pub fn name(&self) -> Option<String> {
+        self.responder.as_ref()?.name()
+    }
+
     /// The address in use, with those of the network.
     pub fn config(&self) -> Option<Config> {
         match &self.addressing {
@@ -542,6 +578,7 @@ impl Host {
         self.neighbors.clear();
         self.waiting.clear();
         self.clock = None;
+        self.responder = None;
         self.searches.clear();
         self.connections.clear();
         let Some(config) = self.config() else {
@@ -559,6 +596,7 @@ impl Host {
             name_server,
             self.random,
         ));
+        self.responder = Some(mdns::Responder::new(self.name.clone(), config.address));
     }
 
     /// Answers whoever asks who has our address, and checks whether somebody already has
@@ -638,6 +676,15 @@ impl Host {
                 let Some((from, to, content)) = packet.datagram() else {
                     return;
                 };
+                if to == mdns::PORT {
+                    let message = Reply {
+                        source: (packet.source, from),
+                        destination_port: to,
+                        content,
+                    };
+                    self.receive_name(packet.destination, &message, now);
+                    return;
+                }
                 if (from, to) != (dhcp::SERVER_PORT, dhcp::CLIENT_PORT) {
                     if is_own && self.address() == Some(packet.destination) {
                         let reply = Reply {
@@ -663,6 +710,24 @@ impl Host {
             }
             _ => {}
         }
+    }
+
+    /// Handles a message about the names of the network.
+    fn receive_name(&mut self, destination: Ipv4Addr, message: &Reply, now: u64) {
+        let Some(config) = self.config() else {
+            return;
+        };
+        let source = message.source.0;
+        let is_for_us = destination == mdns::GROUP || destination == config.address;
+        let is_near = is_host(source) && config.next_hop(source) == Some(source);
+        if !is_for_us || !is_near || source == config.address {
+            return;
+        }
+        let responder = self.responder.as_mut();
+        if let Some(answer) = responder.and_then(|name| name.receive(message, now)) {
+            self.send_request(&answer, now);
+        }
+        self.take_name_event();
     }
 
     fn receive_reply(&mut self, reply: &Reply, now: u64) {
@@ -772,7 +837,8 @@ pub fn ethernet(destination: [u8; 6], source: [u8; 6], kind: [u8; 2], content: &
 fn ipv4(protocol: u8, source: Ipv4Addr, destination: Ipv4Addr, content: &[u8]) -> Vec<u8> {
     const VERSION_AND_SIZE: u8 = 0x45;
     const DO_NOT_FRAGMENT: u8 = 0x40;
-    const MAX_HOPS: u8 = 64;
+    /// The messages about names must have this one.
+    const MAX_HOPS: u8 = 255;
     let size = (IPV4_HEADER + content.len()) as u16;
     let mut packet = Vec::with_capacity(size.into());
     packet.extend([VERSION_AND_SIZE, 0]);
@@ -848,6 +914,12 @@ pub fn is_host(address: Ipv4Addr) -> bool {
         && !address.is_loopback()
         && !address.is_multicast()
         && !address.is_broadcast()
+}
+
+/// Ethernet address for a group of devices.
+pub fn group_mac(group: Ipv4Addr) -> [u8; 6] {
+    let [_, a, b, c] = group.octets();
+    [0x01, 0x00, 0x5E, a & 0x7F, b, c]
 }
 
 /// Whether the address is that of a single device, and not of a group.

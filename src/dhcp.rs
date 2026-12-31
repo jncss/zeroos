@@ -3,14 +3,11 @@
 //! It does not send or receive anything: the caller provides the time and the messages.
 
 use crate::net::{self, Config};
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 use core::net::Ipv4Addr;
 
 pub const SERVER_PORT: u16 = 67;
 pub const CLIENT_PORT: u16 = 68;
-
-/// Name usually shown in the router's list of devices.
-const HOST_NAME: &[u8] = b"zeroos";
 
 const COOKIE: [u8; 4] = [99, 130, 83, 99];
 /// Where the options start, after the header and the magic cookie.
@@ -68,6 +65,7 @@ pub struct Message {
 
 pub struct Client {
     mac: [u8; 6],
+    name: String,
     state: State,
     transaction: u32,
     /// Messages sent in this state, and when the next one is due.
@@ -78,10 +76,12 @@ pub struct Client {
 }
 
 impl Client {
-    /// `transaction` must be a random number.
-    pub fn new(mac: [u8; 6], transaction: u32) -> Self {
+    /// `name` is usually shown in the router's list of devices: at most 255 bytes. `transaction`
+    /// must be a random number.
+    pub fn new(mac: [u8; 6], name: String, transaction: u32) -> Self {
         Self {
             mac,
+            name,
             state: State::Searching,
             transaction,
             sent: 0,
@@ -201,8 +201,8 @@ impl Client {
             content.extend([OPTION_SERVER, 4]);
             content.extend(server.octets());
         }
-        content.extend([OPTION_HOST_NAME, HOST_NAME.len() as u8]);
-        content.extend(HOST_NAME);
+        content.extend([OPTION_HOST_NAME, self.name.len() as u8]);
+        content.extend(self.name.as_bytes());
         content.extend([OPTION_WANTED, 3]);
         content.extend([OPTION_MASK, OPTION_GATEWAY, OPTION_NAME_SERVER]);
         content.push(255);

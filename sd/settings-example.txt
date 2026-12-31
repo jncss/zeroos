@@ -6,6 +6,10 @@ wifi.country=ES
 wifi.ssid=your-network
 wifi.password=your-password
 
+# Optional: name of the board on the network, with letters, numbers and hyphens. Without it, zeroos: the
+# board is then reached as zeroos.local. With several boards, give each one its own.
+#net.hostname=zeroos
+
 # Optional: fixed IP address. Without it, the board asks the router for one. Choose one that
 # the router does not give to anybody, and remove the # from both lines.
 #net.address=192.168.1.50/24
@@ -27,8 +31,8 @@ wifi.password=your-password
 # line, the board does not accept updates.
 #update.key=
 
-# Optional: web page to manage the board, at http://<address of the board>:88/. It needs a user and
-# a password, from 8 to 64 characters. Without them, there is no page.
+# Optional: web page to manage the board, at http://zeroos.local:88/. It needs a user and a password,
+# from 8 to 64 characters. Without them, there is no page.
 #admin.user=admin
 #admin.password=
 # Also optional: another port, from 1 to 49151 except 80.

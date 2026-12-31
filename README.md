@@ -18,8 +18,8 @@ a keyboard.
 - **Updates over the network.** The kernel, the programs and the settings are changed without taking
   out the card. A new kernel, or new settings, are tried out first: if the board does not come back to
   the network with them, it returns to the previous ones by itself.
-- **Network.** 2.4 GHz Wi-Fi with WPA2, automatic or fixed address, and time from the internet.
-  Programs can connect to servers and be servers.
+- **Network.** 2.4 GHz Wi-Fi with WPA2, automatic or fixed address, a name such as `zeroos.local`, and
+  time from the internet. Programs can connect to servers and be servers.
 - **It looks after itself.** It keeps a log on the card, restarts after a fatal error or if it hangs,
   and is written so that a power cut does not leave files halfway.
 - **Screen.** The messages come out through HDMI and the serial port, but neither is needed.
@@ -56,9 +56,10 @@ computer with `make`, `curl` and `rustup`, which installs everything else by its
 3. Format the first partition of the card (MBR table) as FAT32, and copy the **content** of
    `build/sdcard/` to its root.
 4. Put the card in the board and plug it in. The green LED stays lit, and in about 10 seconds the board
-   is on the network. Its address comes out on the screen, if there is one; otherwise, look for
-   `zeroos` in the router's list of devices.
-5. Open `http://192.168.1.42:88/` in a browser, with the address of the board, and sign in.
+   is on the network.
+5. Open `http://zeroos.local:88/` in a browser and sign in. If your computer does not find the name,
+   use the address of the board: it comes out on the screen, if there is one, and in the router's list
+   of devices, as `zeroos`. See [Name and address](#name-and-address).
 
 From here on, the card can stay in the board: programs, settings and new versions go through the
 [administration page](#administration-page) or [from the computer](#from-the-computer).
@@ -124,7 +125,7 @@ move it to `programs`, in "Files" on the [administration page](#administration-p
 leaves them in `build/examples`, and can put them with the programs, on the card or on a board:
 
     make sdcard EXAMPLES="web led"
-    make update BOARD=192.168.1.42 EXAMPLES=web
+    make update EXAMPLES=web
 
 To make a new one, copy `hello.rs`, or an example, to `programs/src/bin` with a name of its own:
 
@@ -296,8 +297,7 @@ from 8 to 64 characters, to `settings.txt`:
     admin.user=admin
     admin.password=...
 
-Then open `http://192.168.1.42:88/`, with the address of the board: it shows it on the screen when
-it starts. For another port, from 1 to 49151 except 80, there is `admin.port`. Without a user and a
+Then open `http://zeroos.local:88/`, or the same with the address of the board. For another port, from 1 to 49151 except 80, there is `admin.port`. Without a user and a
 password there is no page.
 
 | Section  | What it is for                                                                  |
@@ -349,8 +349,13 @@ for 30 seconds, and a session ends after 10 minutes without use. Even so:
 
 ## From the computer
 
-The same things can be done with `make`, from the directory of the project. `BOARD` is the address of
-the board, and the key of `make key` proves that it is you.
+The same things can be done with `make`, from the directory of the project. The key of
+`make key` proves that it is you. The orders go to `zeroos.local`: if the board has another name, or
+the computer does not find it by name, add `BOARD` with the name or the address:
+
+    make logs BOARD=192.168.1.50
+
+To avoid writing it each time, `export BOARD=192.168.1.50` leaves it chosen in that terminal.
 
 ### Updating
 
@@ -363,7 +368,7 @@ It shows a line such as `update.key=...`, which must be added to `settings.txt` 
 The computer keeps the key in the file `update.key`, which is not part of the project. From
 then on:
 
-    make update BOARD=192.168.1.42
+    make update
 
 It builds the kernel and the programs and sends them. If the kernel has changed, the board
 checks it, writes it to the card, restarts to try it out and, if the computer can connect to
@@ -392,7 +397,7 @@ hand.
 
 To see how the programs of the board are:
 
-    make programs BOARD=192.168.1.42
+    make programs
 
     * hello  ended with code 0, 2 min ago
     * web    running for 2 min
@@ -401,38 +406,38 @@ To see how the programs of the board are:
 
 To start one of them, stop it, or both, add its name:
 
-    make programs BOARD=192.168.1.42 START=led
-    make programs BOARD=192.168.1.42 STOP=web
-    make programs BOARD=192.168.1.42 RESTART=web
+    make programs START=led
+    make programs STOP=web
+    make programs RESTART=web
 
 A program stops whatever it is doing, along with the ones it has started, and its memory,
 connections, ports and pins are free again. It stays stopped until it is started again or the
 board restarts: what starts with the board is chosen in `programs.startup`. What the programs
 write is in the [log](#log), and can also be seen as it comes out:
 
-    make watch BOARD=192.168.1.42
+    make watch
 
 It starts with the last messages, and goes on until Ctrl+C, even if the board restarts. They are
 those of the screen, so there are those of the kernel too.
 
 To remove programs from the card, when they are not running:
 
-    make programs BOARD=192.168.1.42 REMOVE="led web"
+    make programs REMOVE="led web"
 
 What they have saved stays: see [Files of the programs](#files-of-the-programs). If they are in
 `programs.startup`, take them out of there too.
 
-To restart the whole board, use `make restart BOARD=192.168.1.42`.
+To restart the whole board, use `make restart`.
 
 ### Files of the programs
 
 To see what the programs have saved, bring it to the computer, send it or remove it:
 
-    make files BOARD=192.168.1.42
-    make files BOARD=192.168.1.42 GET=storage
-    make files BOARD=192.168.1.42 GET=storage/starts.txt
-    make files BOARD=192.168.1.42 SEND=storage/starts.txt
-    make files BOARD=192.168.1.42 REMOVE=storage/starts.txt
+    make files
+    make files GET=storage
+    make files GET=storage/starts.txt
+    make files SEND=storage/starts.txt
+    make files REMOVE=storage/starts.txt
 
 They are brought to `build/files/storage/`, over those already there, and sent from there: a file
 can be brought, changed and sent back. They can be up to 1 MiB to be sent. A program that is
@@ -447,7 +452,7 @@ seen on the way.
 The settings can be changed over the network too. Edit `build/sdcard/settings.txt`, on the
 computer, and send it:
 
-    make settings BOARD=192.168.1.42
+    make settings
 
 The whole file replaces the one on the card, so it must have all the settings, including the
 same `update.key`: the key can only be changed on the card. The board refuses the file if
@@ -457,8 +462,8 @@ goes back to the previous settings by itself after 3 minutes, or when it is unpl
 plugged in again.
 
 If `net.address` changes, the computer looks for the board at the new address too. If the
-board stops having a fixed address and the router gives it a different one, the computer does
-not find it and the change is undone.
+board stops having a fixed address, it looks for it by name; if it does not find it, the change
+is undone.
 
 The file is sent encrypted with the key, as it has the password of the network. The command
 shows which settings change, but not their values.
@@ -472,7 +477,7 @@ the earlier messages too. Without internet, there are only the seconds. This way
 before unplugging the board is not lost. To bring them to the computer, with the same key as the
 updates:
 
-    make logs BOARD=192.168.1.42
+    make logs
 
 It leaves them in `build/logs/`, one file for each start of the board. The last one is that
 of the current start. If the board does not connect to the network, the files can also be
@@ -512,6 +517,7 @@ with `#` are comments. The file can be changed in "Settings", on the administrat
 | `wifi.country`     | Country, with two letters, such as `ES`         | Required                        |
 | `wifi.ssid`        | Name of the Wi-Fi network                       | Required                        |
 | `wifi.password`    | Its password                                    | Required                        |
+| `net.hostname`     | Name on the network, without `.local`           | `zeroos`                        |
 | `net.address`      | Fixed IP address, such as `192.168.1.50/24`     | The router gives one            |
 | `net.gateway`      | The router, with a fixed address                | It only reaches its own network |
 | `net.dns`          | Name server, with a fixed address               | The router                      |
@@ -541,14 +547,31 @@ finds, from strongest to weakest. To find them it only listens: it does not tran
 The network must accept WPA2 with a password (WPA2 or WPA2/3) and AES encryption. WPA3-only,
 open and hidden networks do not work.
 
-Once connected, it asks the router for an IP address (DHCP) and shows it on the screen. With
-that address you can check from another computer on the same network that the board is there:
+### Name and address
 
-    ping 192.168.1.42
+Once connected, the board asks the router for an IP address (DHCP) and shows it on the screen. It
+can also be reached by name, from any computer on the same network:
 
-The same address opened in a browser, `http://192.168.1.42/`, shows a small page with the
-version, how long the board has been running, the time and the free memory. It is read-only,
-but anybody on the network can see it. Reload it to update it.
+    ping zeroos.local
+
+To choose another name, with letters without accents, numbers and hyphens, add it to `settings.txt`.
+With this one, the board is `kitchen.local`:
+
+    net.hostname=kitchen
+
+With several boards, give each one its own name. If the name is already taken, the board says so in
+the messages and adds a number: `zeroos-2.local`. The router shows it in its list of devices with the
+name in the settings.
+
+Nothing has to be set up for the names that end in `.local`: whoever looks for one asks the whole
+network, and the board answers (mDNS). Windows, macOS, iOS, recent Android versions and most Linux
+distributions know how to do it; on Linux it takes Avahi, or systemd-resolved with mDNS turned on. The
+board itself does not look for these names: the programs that connect to another device of the
+network need its address.
+
+In a browser, `http://zeroos.local/` shows a small page with the version, how long the board has been
+running, the time and the free memory. It is read-only, but anybody on the network can see it. Reload
+it to update it.
 
 If you want the address to be always the same, reserve it on the router or add it to
 `settings.txt`:
@@ -563,9 +586,8 @@ has it; if so, it does not take it and checks again every minute. With a fixed a
 internet names are asked to the gateway; if you want another server, add `net.dns=1.1.1.1`,
 for example.
 
-When it asks for its address, it shows up as `zeroos` in the router's list of devices. Many
-guest networks do not let devices see each other: the board gets an address there, but pings
-do not reach it. It does not answer pings larger than 1472 bytes, which arrive in pieces.
+Many guest networks do not let devices see each other: the board gets an address there, but
+neither its name nor pings reach it. It does not answer pings larger than 1472 bytes, which arrive in pieces.
 
 The board has no clock of its own. Once it has an address, it asks a time server (NTP) and
 shows the date and time. It adjusts them again every 6 hours. The server and the time zone
@@ -674,6 +696,7 @@ It starts on the bare hardware, with no other system below, and does not use any
 | `src/link.rs`      | State of the Wi-Fi connection and scans                      |
 | `src/net.rs`       | Network: ARP, IPv4 and ping replies                          |
 | `src/dhcp.rs`      | Requesting and renewing the IP address                       |
+| `src/mdns.rs`      | Name of the board on the local network, `zeroos.local`       |
 | `src/dns.rs`       | Looking up the address of an internet name                   |
 | `src/tcp.rs`       | TCP connections                                              |
 | `src/socket.rs`    | Network connections of the programs                          |

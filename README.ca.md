@@ -19,8 +19,8 @@ El codi, els missatges i la pàgina d'administració són en anglès.
 - **Actualitzacions per xarxa.** El kernel, els programes i la configuració es canvien sense treure la
   targeta. Un kernel nou o una configuració nova primer es proven: si la placa no torna a la xarxa,
   recupera sola els anteriors.
-- **Xarxa.** Wi-Fi de 2,4 GHz amb WPA2, adreça automàtica o fixa, i hora d'internet. Els programes es
-  poden connectar a servidors i fer de servidor.
+- **Xarxa.** Wi-Fi de 2,4 GHz amb WPA2, adreça automàtica o fixa, un nom com `zeroos.local`, i hora
+  d'internet. Els programes es poden connectar a servidors i fer de servidor.
 - **Es cuida sola.** Desa un registre a la targeta, es reinicia després d'un error fatal o si es penja,
   i està feta perquè un tall de corrent no deixi fitxers a mitges.
 - **Pantalla.** Els missatges surten per HDMI i pel port sèrie, però no calen ni l'una ni l'altre.
@@ -57,9 +57,10 @@ Linux que tingui `make`, `curl` i `rustup`, que instal·la sol tota la resta.
 3. Formata la primera partició de la targeta (taula MBR) en FAT32 i copia-hi, a l'arrel, el
    **contingut** de `build/sdcard/`.
 4. Posa la targeta a la placa i endolla-la. El LED verd queda encès, i en uns 10 segons la placa és
-   a la xarxa. L'adreça surt a la pantalla, si n'hi ha; si no, busca `zeroos` a la llista d'aparells
-   del router.
-5. Obre `http://192.168.1.42:88/` al navegador, amb l'adreça de la placa, i entra-hi.
+   a la xarxa.
+5. Obre `http://zeroos.local:88/` al navegador i entra-hi. Si l'ordinador no troba el nom, fes servir
+   l'adreça de la placa: surt a la pantalla, si n'hi ha, i a la llista d'aparells del router, amb el
+   nom `zeroos`. Vegeu [Nom i adreça](#nom-i-adreça).
 
 A partir d'aquí, la targeta es pot quedar a la placa: els programes, la configuració i les versions
 noves van per la [pàgina d'administració](#pàgina-dadministració) o
@@ -125,7 +126,7 @@ a `programs`, a "Files" de la [pàgina d'administració](#pàgina-dadministraci�
 deixa a `build/examples`, i els pot posar amb els programes, a la targeta o a una placa:
 
     make sdcard EXAMPLES="web led"
-    make update BOARD=192.168.1.42 EXAMPLES=web
+    make update EXAMPLES=web
 
 Per fer-ne un de nou, copia `hello.rs`, o un exemple, a `programs/src/bin` amb un nom propi:
 
@@ -299,8 +300,7 @@ usuari i una contrasenya, de 8 a 64 caràcters, a `settings.txt`:
     admin.user=admin
     admin.password=...
 
-Després obre `http://192.168.1.42:88/`, amb l'adreça de la placa: la mostra a la pantalla quan
-arrenca. Per a un altre port, de l'1 al 49151 excepte el 80, hi ha `admin.port`. Sense usuari i
+Després obre `http://zeroos.local:88/`, o el mateix amb l'adreça de la placa. Per a un altre port, de l'1 al 49151 excepte el 80, hi ha `admin.port`. Sense usuari i
 contrasenya no hi ha pàgina.
 
 | Apartat  | Per a què serveix                                                               |
@@ -353,8 +353,13 @@ així:
 
 ## Des de l'ordinador
 
-El mateix es pot fer amb `make`, des de la carpeta del projecte. `BOARD` és l'adreça de la placa, i la
-clau de `make key` demostra que ets tu.
+El mateix es pot fer amb `make`, des de la carpeta del projecte. La clau de `make key`
+demostra que ets tu. Les ordres van a `zeroos.local`: si la placa té un altre nom, o l'ordinador no la
+troba pel nom, afegeix-hi `BOARD` amb el nom o l'adreça:
+
+    make logs BOARD=192.168.1.50
+
+Per no escriure-ho cada vegada, `export BOARD=192.168.1.50` la deixa triada en aquell terminal.
 
 ### Actualitzar
 
@@ -367,7 +372,7 @@ Mostra una línia com `update.key=...`, que s'ha d'afegir al `settings.txt` de l
 L'ordinador desa la clau al fitxer `update.key`, que no forma part del projecte. A partir
 d'aquí:
 
-    make update BOARD=192.168.1.42
+    make update
 
 Compila el kernel i els programes i els envia. Si el kernel ha canviat, la placa el
 comprova, l'escriu a la targeta, es reinicia per provar-lo i, si l'ordinador s'hi pot tornar
@@ -395,7 +400,7 @@ Els programes que ja no són al projecte no s'esborren de la targeta: mira
 
 Per veure com estan els programes de la placa:
 
-    make programs BOARD=192.168.1.42
+    make programs
 
     * hello  ended with code 0, 2 min ago
     * web    running for 2 min
@@ -405,38 +410,38 @@ Per veure com estan els programes de la placa:
 L'asterisc marca els que s'engeguen amb la placa. Per engegar-ne un, aturar-lo o totes dues
 coses, afegeix-hi el nom:
 
-    make programs BOARD=192.168.1.42 START=led
-    make programs BOARD=192.168.1.42 STOP=web
-    make programs BOARD=192.168.1.42 RESTART=web
+    make programs START=led
+    make programs STOP=web
+    make programs RESTART=web
 
 Un programa s'atura faci el que faci, juntament amb els que hagi engegat, i la seva memòria,
 connexions, ports i pins tornen a quedar lliures. Continua aturat fins que es torna a engegar
 o es reinicia la placa: el que s'engega amb la placa es tria a `programs.startup`. El que
 escriuen els programes és al [registre](#registre), i també es pot veure a mesura que surt:
 
-    make watch BOARD=192.168.1.42
+    make watch
 
 Comença pels últims missatges i continua fins que es prem Ctrl+C, encara que la placa es
 reiniciï. Són els de la pantalla: també hi ha els del kernel.
 
 Per esborrar programes de la targeta, quan són aturats:
 
-    make programs BOARD=192.168.1.42 REMOVE="led web"
+    make programs REMOVE="led web"
 
 El que han desat s'hi queda: mira [Fitxers dels programes](#fitxers-dels-programes). Si són a
 `programs.startup`, treu-los també d'allà.
 
-Per reiniciar tota la placa, fes `make restart BOARD=192.168.1.42`.
+Per reiniciar tota la placa, fes `make restart`.
 
 ### Fitxers dels programes
 
 Per veure què han desat els programes, baixar-ho a l'ordinador, enviar-ho o esborrar-ho:
 
-    make files BOARD=192.168.1.42
-    make files BOARD=192.168.1.42 GET=storage
-    make files BOARD=192.168.1.42 GET=storage/starts.txt
-    make files BOARD=192.168.1.42 SEND=storage/starts.txt
-    make files BOARD=192.168.1.42 REMOVE=storage/starts.txt
+    make files
+    make files GET=storage
+    make files GET=storage/starts.txt
+    make files SEND=storage/starts.txt
+    make files REMOVE=storage/starts.txt
 
 Es baixen a `build/files/storage/`, a sobre dels que ja hi hagi, i s'envien des d'allà: es pot
 baixar un fitxer, canviar-lo i tornar-lo a enviar. Per enviar-los, poden fer fins a 1 MiB. Un
@@ -451,7 +456,7 @@ pel camí.
 La configuració també es pot canviar per la xarxa. Edita `build/sdcard/settings.txt`, a
 l'ordinador, i envia'l:
 
-    make settings BOARD=192.168.1.42
+    make settings
 
 El fitxer sencer substitueix el de la targeta. Per tant, hi ha de ser tota la configuració,
 inclosa la mateixa `update.key`: la clau només es pot canviar a la targeta. Si el fitxer té
@@ -461,8 +466,7 @@ no és bona, la placa torna sola a la configuració anterior al cap de 3 minuts,
 desendolla i es torna a endollar.
 
 Si canvia `net.address`, l'ordinador també busca la placa a l'adreça nova. Si la placa deixa
-de tenir una adreça fixa i el router n'hi dona una de diferent, l'ordinador no la troba i el
-canvi es desfà.
+de tenir una adreça fixa, la busca pel nom; si no la troba, el canvi es desfà.
 
 El fitxer s'envia xifrat amb la clau, perquè conté la contrasenya de la xarxa. L'ordre mostra
 quins paràmetres canvien, però no els valors.
@@ -475,7 +479,7 @@ que li arriba d'internet, uns segons després d'arrencar: llavors també l'afege
 anteriors. Sense internet, només hi ha els segons. Així no es perd el que ha passat abans de
 desendollar-la. Per baixar-los a l'ordinador, amb la mateixa clau que les actualitzacions:
 
-    make logs BOARD=192.168.1.42
+    make logs
 
 Els deixa a `build/logs/`, un fitxer per cada arrencada de la placa. L'últim és el de
 l'arrencada actual. Si la placa no es connecta a la xarxa, els fitxers també es poden llegir
@@ -516,6 +520,7 @@ amb `#` són comentaris. El fitxer es pot canviar a "Settings", a la pàgina d'a
 | `wifi.country`     | País, amb dues lletres, com `ES`                     | Obligatori                    |
 | `wifi.ssid`        | Nom de la xarxa Wi-Fi                                | Obligatori                    |
 | `wifi.password`    | La seva contrasenya                                  | Obligatori                    |
+| `net.hostname`     | Nom a la xarxa, sense `.local`                       | `zeroos`                      |
 | `net.address`      | Adreça IP fixa, com `192.168.1.50/24`                | La dona el router             |
 | `net.gateway`      | El router, amb una adreça fixa                       | Només arriba a la seva xarxa  |
 | `net.dns`          | Servidor de noms, amb una adreça fixa                | El router                     |
@@ -545,13 +550,29 @@ troba, de més forta a més fluixa. Per buscar-les només escolta: no emet res.
 La xarxa ha d'acceptar WPA2 amb contrasenya (WPA2 o WPA2/3) i xifratge AES. No funciona
 amb les que són només WPA3, les obertes ni les de nom ocult.
 
-Un cop connectat, demana una adreça IP al router (DHCP) i la mostra a la pantalla. Amb
-aquesta adreça pots comprovar des d'un altre ordinador de la mateixa xarxa que la placa hi
-és:
+### Nom i adreça
 
-    ping 192.168.1.42
+Un cop connectada, la placa demana una adreça IP al router (DHCP) i la mostra a la pantalla. També
+s'hi pot arribar pel nom, des de qualsevol ordinador de la mateixa xarxa:
 
-La mateixa adreça al navegador, `http://192.168.1.42/`, mostra una pàgina petita amb la
+    ping zeroos.local
+
+Per triar un altre nom, amb lletres sense accents, números i guions, afegeix-lo al `settings.txt`.
+Amb aquest, la placa és `cuina.local`:
+
+    net.hostname=cuina
+
+Si tens més d'una placa, posa un nom propi a cadascuna. Si el nom ja està agafat, la placa ho diu als
+missatges i hi afegeix un número: `zeroos-2.local`. A la llista d'aparells del router surt amb el nom
+de la configuració.
+
+Per als noms que acaben en `.local` no cal preparar res: qui en busca un ho pregunta a tota la xarxa,
+i la placa respon (mDNS). En saben Windows, macOS, iOS, les versions recents d'Android i la majoria
+de distribucions de Linux; a Linux cal l'Avahi, o systemd-resolved amb mDNS activat. La placa, en canvi,
+no busca aquests noms: els programes que es connecten a un altre aparell de la xarxa en necessiten
+l'adreça.
+
+Al navegador, `http://zeroos.local/` mostra una pàgina petita amb la
 versió, el temps que fa que la placa està engegada, l'hora i la memòria lliure. No permet
 canviar res, però la pot veure tothom qui sigui a la xarxa. Per actualitzar-la, torna-la a
 carregar.
@@ -568,9 +589,8 @@ ningú. Abans de fer-la servir, la placa pregunta uns segons si ja la té algú;
 no l'agafa i ho torna a mirar cada minut. Amb una adreça fixa, els noms d'internet els
 pregunta al gateway; si vols un altre servidor, afegeix-hi `net.dns=1.1.1.1`, per exemple.
 
-Quan demana l'adreça, a la llista d'aparells del router surt amb el nom `zeroos`. Moltes
-xarxes de convidats no deixen que els aparells es vegin entre ells: la placa hi té adreça,
-però el ping no li arriba. No respon als pings de més de 1472 bytes, que arriben a
+Moltes xarxes de convidats no deixen que els aparells es vegin entre ells: la placa hi té
+adreça, però no s'hi arriba ni pel nom ni amb el ping. No respon als pings de més de 1472 bytes, que arriben a
 trossos.
 
 La placa no té rellotge propi. Quan té adreça, demana l'hora a un servidor (NTP) i mostra la
@@ -678,6 +698,7 @@ Arrenca directament sobre el maquinari, sense cap altre sistema a sota, i no fa 
 | `src/link.rs`      | Estat de la connexió Wi-Fi i cerques de xarxes                |
 | `src/net.rs`       | Xarxa: ARP, IPv4 i resposta als pings                         |
 | `src/dhcp.rs`      | Petició i renovació de l'adreça IP                            |
+| `src/mdns.rs`      | Nom de la placa a la xarxa local, `zeroos.local`              |
 | `src/dns.rs`       | Cerca de l'adreça d'un nom d'internet                         |
 | `src/tcp.rs`       | Connexions TCP                                                |
 | `src/socket.rs`    | Connexions de xarxa dels programes                            |

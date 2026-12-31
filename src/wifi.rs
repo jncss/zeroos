@@ -6,7 +6,7 @@
 pub use crate::chip::Pins;
 use crate::{
     chip::Chip,
-    emmc, fat,
+    emmc, fat, mdns,
     net::{self, ETHERNET_HEADER},
     println, random,
     scan::{self, Event, Network},
@@ -531,11 +531,32 @@ impl Wifi {
                 Err(cause) => return Err(cause),
             }
         }
+        self.join_groups()?;
         self.set_variable("wpaie", &handshake.own_element())?;
         for (name, value) in [("auth", 0), ("wsec", ciphers), ("wpa_auth", WPA2_PASSWORD)] {
             self.set_variable(name, &value.to_le_bytes())?;
         }
         Ok(())
+    }
+
+    /// Asks for the messages sent to a group of devices that the network needs. Otherwise, the
+    /// firmware discards all of them.
+    fn join_groups(&mut self) -> Result<(), Cause> {
+        let mut list = Vec::from(1u32.to_le_bytes()); // how many
+        list.extend(net::group_mac(mdns::GROUP));
+        let result = match self.set_variable("mcast_list", &list) {
+            // Like Linux: if it cannot choose, all of them.
+            Err(Cause::Refused(_)) => self.set_variable("allmulti", &1u32.to_le_bytes()),
+            result => result,
+        };
+        match result {
+            // Everything else works without them.
+            Err(Cause::Refused(code)) => {
+                println!("wifi: the name of the board will not work: rejected ({code})");
+                Ok(())
+            }
+            result => result,
+        }
     }
 
     fn start_join(&mut self, network: &Network) -> Result<(), Cause> {

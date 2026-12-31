@@ -1,16 +1,17 @@
-//! Talks to a board through the network, from the computer:
+//! Talks to a board through the network, from the computer. It is `zeroos.local`, unless `make`
+//! is given another name or address, such as `BOARD=192.168.1.50`:
 //!
-//! - `make update BOARD=192.168.1.50` sends the kernel, the programs and the examples. It
+//! - `make update` sends the kernel, the programs and the examples. It
 //!   confirms the kernel when it works.
-//! - `make settings BOARD=192.168.1.50` sends `build/sdcard/settings.txt`, and confirms it when
+//! - `make settings` sends `build/sdcard/settings.txt`, and confirms it when
 //!   the board connects with it.
-//! - `make programs BOARD=192.168.1.50` shows how the programs are, and starts, stops or
+//! - `make programs` shows how the programs are, and starts, stops or
 //!   removes them.
-//! - `make files BOARD=192.168.1.50` lists what the programs have saved, and brings, sends or
+//! - `make files` lists what the programs have saved, and brings, sends or
 //!   removes it.
-//! - `make watch BOARD=192.168.1.50` shows the messages of the board as they come out.
-//! - `make logs BOARD=192.168.1.50` brings the log.
-//! - `make restart BOARD=192.168.1.50` restarts the board.
+//! - `make watch` shows the messages of the board as they come out.
+//! - `make logs` brings the log.
+//! - `make restart` restarts the board.
 //!
 //! See `src/update.rs`.
 
@@ -90,11 +91,9 @@ fn run() -> Result<()> {
         return Err(USAGE.into());
     };
     let key = fs::read_to_string(key).map_err(|error| format!("{key}: {error}"))?;
-    let address = (*board, 80)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut addresses| addresses.find(SocketAddr::is_ipv4))
-        .ok_or_else(|| format!("{board}: unknown address"))?;
+    let address = find_address(board).ok_or_else(|| {
+        format!("{board}: not found on the network; try with its address: BOARD=192.168.1.50")
+    })?;
     let board = Board {
         address,
         key: key.trim(),
@@ -145,6 +144,12 @@ fn run() -> Result<()> {
         ("logs", [directory]) => bring_logs(&board, Path::new(directory)),
         _ => Err(USAGE.into()),
     }
+}
+
+/// Address of a board, by name or address.
+fn find_address(board: &str) -> Option<SocketAddr> {
+    let mut addresses = (board, 80).to_socket_addrs().ok()?;
+    addresses.find(SocketAddr::is_ipv4)
 }
 
 /// Reads programs, with their names.
@@ -243,12 +248,16 @@ fn send_settings(board: &Board, path: &str) -> Result<()> {
         changes => println!("{changes}"),
     }
     println!("the board is restarting to try them out...");
-    // With a fixed address, it may be another one from now on.
-    let address = lines::find(&file, "net.address").and_then(|address| {
-        let ip = address.split('/').next()?.trim().parse().ok()?;
-        Some(SocketAddr::new(ip, board.address.port()))
-    });
-    let (board, now) = board.wait_restart(&before, address)?;
+    // It may have another address from now on: the fixed one, or any if the router gives it.
+    let find = |name| lines::find(&file, name).filter(|value| !value.is_empty());
+    let other = match find("net.address") {
+        Some(address) => address.split('/').next().unwrap_or_default().trim().into(),
+        None => {
+            let name = find("net.hostname").unwrap_or("zeroos");
+            format!("{}.local", name.trim_end_matches(".local"))
+        }
+    };
+    let (board, now) = board.wait_restart(&before, Some(&other))?;
     if now.state != "trial" {
         return Err(
             "the board could not be reached with the new settings, and it has gone back to the \
@@ -670,25 +679,26 @@ impl Board<'_> {
         }
     }
 
-    /// Waits until the board answers after having restarted. It may do so at another address:
-    /// returns the board with the right one.
-    fn wait_restart(&self, before: &Status, other: Option<SocketAddr>) -> Result<(Self, Status)> {
-        let other = other.filter(|other| *other != self.address);
-        let boards = [Some(self.address), other].map(|address| {
-            address.map(|address| Board {
-                address,
-                key: self.key,
-            })
-        });
-        let mut boards = boards.iter().flatten().cycle();
+    /// Waits until the board answers after having restarted. It may do so at another address or
+    /// name: returns the board with the right address.
+    fn wait_restart(&self, before: &Status, other: Option<&str>) -> Result<(Self, Status)> {
         let start = Instant::now();
+        let mut is_other_next = false;
         while start.elapsed() < MAX_WAIT {
             thread::sleep(Duration::from_secs(1));
+            // A name has to be looked up each time, as its address may have just changed.
+            let address = match other {
+                Some(other) if is_other_next => find_address(other),
+                _ => Some(self.address),
+            };
+            is_other_next = !is_other_next;
+            let Some(address) = address else { continue };
+            let key = self.key;
+            let board = Self { address, key };
             // Until it connects to the Wi-Fi again, it does not answer.
-            let Some(board) = boards.next() else { break };
             let Ok(now) = board.status() else { continue };
             if now.start != before.start {
-                return Ok((*board, now));
+                return Ok((board, now));
             }
             if now.state == "usual" {
                 let error = now.error.unwrap_or_else(|| "unknown error".into());

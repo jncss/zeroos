@@ -172,7 +172,9 @@ fn network() -> String {
         return "null".into();
     };
     let optional = |address: Option<_>| address.map(text).unwrap_or_default();
+    let name = socket::with_host(|host| host.name()).flatten();
     Object::new()
+        .text("name", &name.unwrap_or_default())
         .text("address", &text(config.address))
         .number("prefix", config.prefix)
         .text("gateway", &optional(config.gateway))

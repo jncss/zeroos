@@ -20,8 +20,8 @@ El código, los mensajes y la página de administración están en inglés.
 - **Actualizaciones por red.** El kernel, los programas y la configuración se cambian sin sacar la
   tarjeta. Un kernel nuevo o una configuración nueva primero se prueban: si la placa no vuelve a la
   red, recupera sola los anteriores.
-- **Red.** Wi-Fi de 2,4 GHz con WPA2, dirección automática o fija, y hora de internet. Los programas se
-  pueden conectar a servidores y hacer de servidor.
+- **Red.** Wi-Fi de 2,4 GHz con WPA2, dirección automática o fija, un nombre como `zeroos.local`, y hora
+  de internet. Los programas se pueden conectar a servidores y hacer de servidor.
 - **Se cuida sola.** Guarda un registro en la tarjeta, se reinicia después de un error fatal o si se
   cuelga, y está hecha para que un corte de corriente no deje archivos a medias.
 - **Pantalla.** Los mensajes salen por HDMI y por el puerto serie, pero no hacen falta ni una ni otro.
@@ -58,9 +58,10 @@ Linux que tenga `make`, `curl` y `rustup`, que instala solo todo lo demás.
 3. Formatea la primera partición de la tarjeta (tabla MBR) en FAT32 y copia en su raíz el **contenido**
    de `build/sdcard/`.
 4. Pon la tarjeta en la placa y enchúfala. El LED verde queda encendido, y en unos 10 segundos la placa
-   está en la red. La dirección sale en la pantalla, si la hay; si no, busca `zeroos` en la lista
-   de dispositivos del router.
-5. Abre `http://192.168.1.42:88/` en el navegador, con la dirección de la placa, y entra.
+   está en la red.
+5. Abre `http://zeroos.local:88/` en el navegador y entra. Si el ordenador no encuentra el nombre, usa la
+   dirección de la placa: sale en la pantalla, si la hay, y en la lista de dispositivos del router, con
+   el nombre `zeroos`. Véase [Nombre y dirección](#nombre-y-dirección).
 
 A partir de aquí, la tarjeta se puede quedar en la placa: los programas, la configuración y las
 versiones nuevas van por la [página de administración](#página-de-administración) o
@@ -127,7 +128,7 @@ también los deja en `build/examples`, y los puede poner con los programas, en l
 placa:
 
     make sdcard EXAMPLES="web led"
-    make update BOARD=192.168.1.42 EXAMPLES=web
+    make update EXAMPLES=web
 
 Para hacer uno nuevo, copia `hello.rs`, o un ejemplo, a `programs/src/bin` con un nombre propio:
 
@@ -302,8 +303,7 @@ usuario y una contraseña, de 8 a 64 caracteres, a `settings.txt`:
     admin.user=admin
     admin.password=...
 
-Después abre `http://192.168.1.42:88/`, con la dirección de la placa: la muestra en la pantalla al
-arrancar. Para otro puerto, del 1 al 49151 excepto el 80, está `admin.port`. Sin usuario y
+Después abre `http://zeroos.local:88/`, o lo mismo con la dirección de la placa. Para otro puerto, del 1 al 49151 excepto el 80, está `admin.port`. Sin usuario y
 contraseña no hay página.
 
 | Apartado | Para qué sirve                                                                  |
@@ -356,8 +356,13 @@ que esperar 30 segundos, y una sesión termina tras 10 minutos sin usarse. Aun a
 
 ## Desde el ordenador
 
-Lo mismo se puede hacer con `make`, desde la carpeta del proyecto. `BOARD` es la dirección de la placa,
-y la clave de `make key` demuestra que eres tú.
+Lo mismo se puede hacer con `make`, desde la carpeta del proyecto. La clave de `make key`
+demuestra que eres tú. Las órdenes van a `zeroos.local`: si la placa tiene otro nombre, o el ordenador
+no la encuentra por el nombre, añade `BOARD` con el nombre o la dirección:
+
+    make logs BOARD=192.168.1.50
+
+Para no escribirlo cada vez, `export BOARD=192.168.1.50` la deja elegida en ese terminal.
 
 ### Actualizar
 
@@ -370,7 +375,7 @@ Muestra una línea como `update.key=...`, que hay que añadir al `settings.txt` 
 El ordenador guarda la clave en el archivo `update.key`, que no forma parte del proyecto. A
 partir de ahí:
 
-    make update BOARD=192.168.1.42
+    make update
 
 Compila el kernel y los programas y los envía. Si el kernel ha cambiado, la placa lo
 comprueba, lo escribe en la tarjeta, se reinicia para probarlo y, si el ordenador puede
@@ -399,7 +404,7 @@ Los programas que ya no están en el proyecto no se borran de la tarjeta: mira
 
 Para ver cómo están los programas de la placa:
 
-    make programs BOARD=192.168.1.42
+    make programs
 
     * hello  ended with code 0, 2 min ago
     * web    running for 2 min
@@ -409,9 +414,9 @@ Para ver cómo están los programas de la placa:
 El asterisco marca los que se arrancan con la placa. Para arrancar uno, detenerlo o ambas
 cosas, añade el nombre:
 
-    make programs BOARD=192.168.1.42 START=led
-    make programs BOARD=192.168.1.42 STOP=web
-    make programs BOARD=192.168.1.42 RESTART=web
+    make programs START=led
+    make programs STOP=web
+    make programs RESTART=web
 
 Un programa se detiene haga lo que haga, junto con los que haya arrancado, y su memoria,
 conexiones, puertos y pines vuelven a quedar libres. Sigue detenido hasta que se vuelve a
@@ -419,29 +424,29 @@ arrancar o se reinicia la placa: lo que se arranca con la placa se elige en
 `programs.startup`. Lo que escriben los programas está en el [registro](#registro), y también se
 puede ver a medida que sale:
 
-    make watch BOARD=192.168.1.42
+    make watch
 
 Empieza por los últimos mensajes y sigue hasta que se pulsa Ctrl+C, aunque la placa se reinicie.
 Son los de la pantalla: también están los del kernel.
 
 Para borrar programas de la tarjeta, cuando están detenidos:
 
-    make programs BOARD=192.168.1.42 REMOVE="led web"
+    make programs REMOVE="led web"
 
 Lo que han guardado se queda: mira [Archivos de los programas](#archivos-de-los-programas). Si están
 en `programs.startup`, quítalos también de allí.
 
-Para reiniciar toda la placa, usa `make restart BOARD=192.168.1.42`.
+Para reiniciar toda la placa, usa `make restart`.
 
 ### Archivos de los programas
 
 Para ver qué han guardado los programas, bajarlo al ordenador, enviarlo o borrarlo:
 
-    make files BOARD=192.168.1.42
-    make files BOARD=192.168.1.42 GET=storage
-    make files BOARD=192.168.1.42 GET=storage/starts.txt
-    make files BOARD=192.168.1.42 SEND=storage/starts.txt
-    make files BOARD=192.168.1.42 REMOVE=storage/starts.txt
+    make files
+    make files GET=storage
+    make files GET=storage/starts.txt
+    make files SEND=storage/starts.txt
+    make files REMOVE=storage/starts.txt
 
 Se bajan a `build/files/storage/`, encima de los que ya haya, y se envían desde allí: se puede
 bajar un archivo, cambiarlo y volver a enviarlo. Para enviarlos, pueden ocupar hasta 1 MiB. Un
@@ -456,7 +461,7 @@ pueden ver por el camino.
 La configuración también se puede cambiar por la red. Edita `build/sdcard/settings.txt`, en
 el ordenador, y envíalo:
 
-    make settings BOARD=192.168.1.42
+    make settings
 
 El archivo entero sustituye al de la tarjeta. Por tanto, debe contener toda la configuración,
 incluida la misma `update.key`: la clave solo se puede cambiar en la tarjeta. Si el archivo
@@ -466,8 +471,8 @@ contraseña no es correcta, la placa vuelve sola a la configuración anterior al
 minutos, o cuando se desenchufa y se vuelve a enchufar.
 
 Si cambia `net.address`, el ordenador también busca la placa en la dirección nueva. Si la
-placa deja de tener una dirección fija y el router le da otra distinta, el ordenador no la
-encuentra y el cambio se deshace.
+placa deja de tener una dirección fija, la busca por el nombre; si no la encuentra, el cambio
+se deshace.
 
 El archivo se envía cifrado con la clave, porque contiene la contraseña de la red. La orden
 muestra qué parámetros cambian, pero no sus valores.
@@ -481,7 +486,7 @@ añade a los mensajes anteriores. Sin internet, solo están los segundos. Así n
 ha pasado antes de desenchufarla. Para bajarlos al ordenador, con la misma clave que las
 actualizaciones:
 
-    make logs BOARD=192.168.1.42
+    make logs
 
 Los deja en `build/logs/`, un archivo por cada arranque de la placa. El último es el del
 arranque actual. Si la placa no se conecta a la red, los archivos también se pueden leer
@@ -524,6 +529,7 @@ con `#` son comentarios. El archivo se puede cambiar en "Settings", en la págin
 | `wifi.country`     | País, con dos letras, como `ES`                      | Obligatorio                   |
 | `wifi.ssid`        | Nombre de la red Wi-Fi                               | Obligatorio                   |
 | `wifi.password`    | Su contraseña                                        | Obligatorio                   |
+| `net.hostname`     | Nombre en la red, sin `.local`                       | `zeroos`                      |
 | `net.address`      | Dirección IP fija, como `192.168.1.50/24`            | La da el router               |
 | `net.gateway`      | El router, con una dirección fija                    | Solo llega a su propia red    |
 | `net.dns`          | Servidor de nombres, con una dirección fija          | El router                     |
@@ -553,12 +559,29 @@ encuentra, de más fuerte a más débil. Para buscarlas solo escucha: no emite n
 La red debe aceptar WPA2 con contraseña (WPA2 o WPA2/3) y cifrado AES. No funciona con las
 que son solo WPA3, las abiertas ni las de nombre oculto.
 
-Una vez conectada, pide una dirección IP al router (DHCP) y la muestra en la pantalla. Con
-esa dirección puedes comprobar desde otro ordenador de la misma red que la placa está ahí:
+### Nombre y dirección
 
-    ping 192.168.1.42
+Una vez conectada, la placa pide una dirección IP al router (DHCP) y la muestra en la pantalla. También
+se puede llegar a ella por el nombre, desde cualquier ordenador de la misma red:
 
-La misma dirección en el navegador, `http://192.168.1.42/`, muestra una página pequeña con la
+    ping zeroos.local
+
+Para elegir otro nombre, con letras sin acentos, números y guiones, añádelo a `settings.txt`. Con este,
+la placa es `cocina.local`:
+
+    net.hostname=cocina
+
+Si tienes más de una placa, pon un nombre propio a cada una. Si el nombre ya está cogido, la placa lo
+dice en los mensajes y le añade un número: `zeroos-2.local`. En la lista de dispositivos del router sale
+con el nombre de la configuración.
+
+Para los nombres que terminan en `.local` no hay que preparar nada: quien busca uno lo pregunta a toda
+la red, y la placa responde (mDNS). Saben hacerlo Windows, macOS, iOS, las versiones recientes de
+Android y la mayoría de distribuciones de Linux; en Linux hace falta Avahi, o systemd-resolved con mDNS
+activado. La placa, en cambio, no busca estos nombres: los programas que se conectan a otro aparato de
+la red necesitan su dirección.
+
+En el navegador, `http://zeroos.local/` muestra una página pequeña con la
 versión, el tiempo que lleva encendida la placa, la hora y la memoria libre. No permite
 cambiar nada, pero la puede ver cualquiera que esté en la red. Para actualizarla, vuelve a
 cargarla.
@@ -576,9 +599,8 @@ es así, no la usa y lo vuelve a mirar cada minuto. Con una dirección fija, los
 internet los pregunta al gateway; si quieres otro servidor, añade `net.dns=1.1.1.1`, por
 ejemplo.
 
-Cuando pide la dirección, en la lista de dispositivos del router sale con el nombre `zeroos`.
 Muchas redes de invitados no dejan que los dispositivos se vean entre ellos: la placa tiene
-dirección, pero el ping no le llega. No responde a los pings de más de 1472 bytes, que llegan
+dirección, pero no se llega a ella ni por el nombre ni con el ping. No responde a los pings de más de 1472 bytes, que llegan
 a trozos.
 
 La placa no tiene reloj propio. Cuando tiene dirección, pide la hora a un servidor (NTP) y
@@ -686,6 +708,7 @@ Arranca directamente sobre el hardware, sin ningún otro sistema debajo, y no us
 | `src/link.rs`      | Estado de la conexión Wi-Fi y búsquedas de redes             |
 | `src/net.rs`       | Red: ARP, IPv4 y respuesta a los pings                       |
 | `src/dhcp.rs`      | Petición y renovación de la dirección IP                     |
+| `src/mdns.rs`      | Nombre de la placa en la red local, `zeroos.local`           |
 | `src/dns.rs`       | Búsqueda de la dirección de un nombre de internet            |
 | `src/tcp.rs`       | Conexiones TCP                                               |
 | `src/socket.rs`    | Conexiones de red de los programas                           |

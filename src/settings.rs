@@ -3,7 +3,7 @@
 mod lines;
 
 use crate::{
-    dns,
+    dns, mdns,
     net::{self, Config},
     ntp, tcp, web,
     zone::Zone,
@@ -19,10 +19,11 @@ pub const OLD_FILE: &str = "wifi.txt";
 pub const MISPLACED_FILE: &str = "system/settings.txt";
 
 /// Names of all the settings.
-const NAMES: [&str; 13] = [
+const NAMES: [&str; 14] = [
     "wifi.country",
     "wifi.ssid",
     "wifi.password",
+    "net.hostname",
     "net.address",
     "net.gateway",
     "net.dns",
@@ -42,6 +43,8 @@ pub struct Settings {
     pub country: [u8; 2],
     pub ssid: String,
     pub password: String,
+    /// Name of the board on the network, without `mdns::DOMAIN`.
+    pub hostname: String,
     /// Fixed address. If there is none, the router is asked for one.
     pub address: Option<Config>,
     /// Name or address of the server that is asked for the time.
@@ -66,6 +69,7 @@ pub enum Error {
     Country,
     Ssid,
     Password,
+    HostName,
     Address,
     Gateway,
     NameServer,
@@ -84,6 +88,9 @@ impl fmt::Display for Error {
             Error::Country => "\"wifi.country\" is missing: a two-letter code",
             Error::Ssid => "\"wifi.ssid\" is missing: from 1 to 32 bytes",
             Error::Password => "\"wifi.password\" is missing: from 8 to 63 characters",
+            Error::HostName => {
+                "\"net.hostname\" must be up to 63 letters without accents, numbers and hyphens"
+            }
             Error::Address => "\"net.address\" is not valid: it must be like 192.168.1.50/24",
             Error::Gateway => {
                 "\"net.gateway\" must be another address in the network of \"net.address\""
@@ -120,6 +127,12 @@ impl Settings {
         }
         // If they are left blank, it is as if they were not there.
         let optional = |key| value(key).filter(|value| !value.is_empty());
+        // It can also be written as it is used.
+        let hostname = optional("net.hostname").unwrap_or(mdns::DEFAULT_NAME);
+        let hostname = hostname.strip_suffix(mdns::DOMAIN).unwrap_or(hostname);
+        if !mdns::is_name(hostname) {
+            return Err(Error::HostName);
+        }
         let (gateway, name_server) = (optional("net.gateway"), optional("net.dns"));
         let address = match optional("net.address") {
             Some(ip) => Some(parse_address(ip, gateway, name_server)?),
@@ -148,6 +161,7 @@ impl Settings {
             country,
             ssid: ssid.into(),
             password: password.into(),
+            hostname: hostname.into(),
             address,
             time_server: time_server.into(),
             zone,

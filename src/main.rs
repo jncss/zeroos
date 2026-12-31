@@ -28,6 +28,7 @@ mod link;
 mod lock;
 mod log;
 mod mailbox;
+mod mdns;
 mod mmio;
 mod mmu;
 mod net;
@@ -300,6 +301,7 @@ fn serve_network(
 ) -> Result<(), wifi::Error> {
     socket::start(net::Host::new(
         wifi.mac_address(),
+        settings.hostname.clone(),
         settings.address,
         settings.time_server.clone(),
         web::PORT,
@@ -313,7 +315,7 @@ fn serve_network(
     result
 }
 
-/// Takes an IP address, or asks for one, answers pings, sets the clock, shows a web page,
+/// Takes an IP address, or asks for one, and a name, answers pings, sets the clock, shows a web page,
 /// receives updates and handles the connections of the programs.
 fn attend_network(
     wifi: &mut Wifi,
@@ -355,6 +357,12 @@ fn attend_network(
                     println!("net: {notice}\nweb: http://{}/", config.address);
                     if let Some(port) = admin::port() {
                         println!("admin: http://{}:{port}/", config.address);
+                    }
+                }
+                Notice::Name(mdns::Event::Named(ref name)) => {
+                    println!("net: {notice}\nweb: http://{name}/");
+                    if let Some(port) = admin::port() {
+                        println!("admin: http://{name}:{port}/");
                     }
                 }
                 notice => println!("net: {notice}"),
