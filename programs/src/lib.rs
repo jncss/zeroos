@@ -132,6 +132,7 @@ impl fmt::Display for Error {
             Error::Timeout => "there is no answer",
             Error::Refused => "the other end refuses it",
             Error::Lost => "the connection has been lost",
+            Error::Forbidden => "programs are not allowed to open it",
         })
     }
 }

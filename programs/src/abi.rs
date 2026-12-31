@@ -5,7 +5,8 @@
 //! fails, the result is an `Error`.
 //!
 //! Texts are UTF-8 and are passed as two arguments: address and size. Paths start at the
-//! root of the microSD card and are separated by `/`.
+//! root of the microSD card and are separated by `/`. The ones that could give away the
+//! password of the Wi-Fi network cannot be used: see `Error::Forbidden`.
 //!
 //! Files, directories, started programs and connections are identified by a number given by
 //! the kernel, which is valid until `CLOSE` is called or the program ends.
@@ -102,12 +103,14 @@ pub enum Error {
     Refused,
     /// The connection has been lost.
     Lost,
+    /// Programs cannot open `system`, anything whose name starts with a dot, nor the settings.
+    Forbidden,
 }
 
 // Each side only uses a part of it.
 #[allow(dead_code)]
 impl Error {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Invalid,
         Self::NotFound,
         Self::NotAFile,
@@ -120,6 +123,7 @@ impl Error {
         Self::Timeout,
         Self::Refused,
         Self::Lost,
+        Self::Forbidden,
     ];
 
     /// The value of x0 for a result.

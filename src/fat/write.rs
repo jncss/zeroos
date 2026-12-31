@@ -10,7 +10,7 @@
 
 use super::{
     ATTRIBUTE_DIRECTORY, ATTRIBUTE_LONG_NAME, ENTRY_SIZE, Entry, Error, MAX_DIRECTORY_SIZE, Run,
-    Volume, parse_entries, same_name, u32_at,
+    Volume, lowercase, parse_entries, u32_at,
 };
 use crate::{clock, sd::BLOCK};
 use alloc::{format, string::String, vec, vec::Vec};
@@ -165,7 +165,7 @@ impl Volume {
         let directory = Directory::read(self, parent.first_cluster)?;
         let old = parse_entries(&directory.data)?
             .into_iter()
-            .find(|entry| same_name(&entry.name, name));
+            .find(|entry| lowercase(&entry.name) == lowercase(name));
         Ok((directory, name, old))
     }
 

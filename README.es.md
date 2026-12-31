@@ -165,7 +165,7 @@ más. Hay cinco de ejemplo:
 - `hello` escribe y duerme.
 - `files` lista una carpeta de la microSD y lee un archivo de ella.
 - `primes` reparte un cálculo entre cuatro copias de sí mismo, una por núcleo.
-- `intruder` intenta leer la memoria del kernel, que lo debe detener.
+- `intruder` intenta leer la configuración y la memoria del kernel, que lo debe detener.
 - `fetch` pide una página web a un servidor de internet, `example.com`, y muestra su título.
 
 Para hacer uno nuevo, crea `programs/src/bin/nombre.rs`:
@@ -242,7 +242,14 @@ de exactamente el mismo tamaño, sin tocar la estructura del sistema de archivos
 nuevo se escribe en espacio libre y solo después ocupa el lugar del antiguo, de modo que, si
 se corta la corriente, siempre hay un archivo entero, el antiguo o el nuevo. `fat::append`
 alarga un archivo y `fat::create_directory` crea una carpeta. Todas comprueban lo que
-escriben. Los programas solo pueden leer.
+escriben.
+
+Los programas solo pueden leer, y no todo: como pueden usar la red, el kernel no les deja
+abrir nada que pueda revelar la contraseña de la Wi-Fi o la clave de las actualizaciones. Es
+decir, la carpeta `system`, los archivos y las carpetas que empiezan por un punto (como la
+papelera que algunos ordenadores dejan en la tarjeta) y los archivos que se llaman
+`settings.txt` o `wifi.txt`, en cualquier carpeta. Si guardas en la tarjeta una copia de la
+configuración con otro nombre, los programas la podrán leer.
 
 ## Actualizar por red
 
@@ -271,8 +278,8 @@ y vuelve a enchufarla.
 
 Solo puede actualizar la placa quien tenga la clave: cada actualización va firmada y no se
 puede repetir. No va cifrada, pero ni el kernel ni los programas tienen nada secreto. Como
-la contraseña, la clave la pueden leer quien tenga la tarjeta y los programas. Sin
-`update.key` en `settings.txt`, la placa no acepta actualizaciones.
+la contraseña, la clave la puede leer quien tenga la tarjeta. Sin `update.key` en
+`settings.txt`, la placa no acepta actualizaciones.
 
 Los programas que ya no están en el proyecto no se borran de la tarjeta. El firmware hay que
 seguir copiándolo a mano.
@@ -334,10 +341,8 @@ vuelve a conectar si se corta. Para crear el archivo, copia
     wifi.password=tu-contraseña
 
 El país (`wifi.country`) decide los canales y la potencia con que puede emitir. La
-contraseña queda **sin cifrar**: la puede leer quien tenga la tarjeta, y también los
-programas que se ejecuten en ella, que además la podrían enviar a alguien. Pon en la tarjeta
-solo programas de confianza y, si puedes, usa una red de invitados. Sin `settings.txt`, solo
-se buscan redes.
+contraseña queda **sin cifrar**: la puede leer quien tenga la tarjeta, pero no los programas.
+Si puedes, usa una red de invitados. Sin `settings.txt`, solo se buscan redes.
 
 La red debe aceptar WPA2 con contraseña (WPA2 o WPA2/3) y cifrado AES. No funciona con las
 que son solo WPA3, las abiertas ni las de nombre oculto.

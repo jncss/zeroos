@@ -162,7 +162,7 @@ else. There are five examples:
 - `hello` prints and sleeps.
 - `files` lists a directory of the microSD card and reads a file from it.
 - `primes` splits a computation among four copies of itself, one per core.
-- `intruder` tries to read the kernel's memory, and the kernel must stop it.
+- `intruder` tries to read the settings and the kernel's memory, and the kernel must stop it.
 - `fetch` asks an internet server, `example.com`, for a web page and shows its title.
 
 To make a new one, create `programs/src/bin/name.rs`:
@@ -238,7 +238,13 @@ one of exactly the same size, without touching the structure of the file system.
 written in free space and only then takes the place of the old one, so if the power is cut
 there is always a whole file, either the old one or the new one. `fat::append` makes a file
 longer and `fat::create_directory` creates a directory. All of them check what they write.
-Programs can only read.
+
+Programs can only read, and not everything: as they can use the network, the kernel does not
+let them open anything that could give away the password of the Wi-Fi network or the key of
+the updates. That is the `system` directory, files and directories whose name starts with a
+dot (such as the trash that some computers leave on the card), and the files called
+`settings.txt` or `wifi.txt`, in any directory. If you keep a copy of the settings on the card
+with another name, programs can read it.
 
 ## Updating over the network
 
@@ -267,8 +273,8 @@ plug it in again.
 
 Only whoever has the key can update the board: each update is signed, and cannot be
 repeated. It is not encrypted, but neither the kernel nor the programs have anything secret.
-Like the password, the key can be read by anyone who has the card and by the programs.
-Without `update.key` in `settings.txt`, the board does not accept updates.
+Like the password, the key can be read by anyone who has the card. Without `update.key` in
+`settings.txt`, the board does not accept updates.
 
 Programs that are no longer in the project are not deleted from the card. The firmware still
 has to be copied to the card by hand.
@@ -330,9 +336,8 @@ card, and connects again if the connection is lost. To create the file, copy
     wifi.password=your-password
 
 The country determines the channels and power it may use to transmit. The password is **not
-encrypted**: anyone who has the card can read it, and so can the programs that run on it,
-which could also send it to somebody. Only put programs you trust on the card and, if you
-can, use a guest network. Without `settings.txt`, it only looks for networks.
+encrypted**: anyone who has the card can read it, although programs cannot. If you can, use a
+guest network. Without `settings.txt`, it only looks for networks.
 
 The network must accept WPA2 with a password (WPA2 or WPA2/3) and AES encryption. WPA3-only,
 open and hidden networks do not work.

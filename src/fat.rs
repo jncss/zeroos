@@ -115,6 +115,12 @@ pub fn mount(card: sd::Card) -> Result<(), Error> {
     Ok(())
 }
 
+/// Names that make up a path, all in lowercase. Two paths with the same ones are the same.
+pub fn names(path: &str) -> impl Iterator<Item = String> {
+    let names = path.split('/').filter(|name| !name.is_empty());
+    names.map(lowercase)
+}
+
 /// Content of a directory. Paths are separated by `/`, always start at the root and are not
 /// case-sensitive.
 pub fn list(path: &str) -> Result<Vec<Entry>, Error> {
@@ -257,14 +263,14 @@ impl Volume {
             first_cluster: self.root,
             position: 0,
         };
-        for name in path.split('/').filter(|name| !name.is_empty()) {
+        for name in names(path) {
             if !current.is_directory {
                 return Err(Error::NotADirectory);
             }
             current = self
                 .entries(current.first_cluster)?
                 .into_iter()
-                .find(|entry| same_name(&entry.name, name))
+                .find(|entry| lowercase(&entry.name) == name)
                 .ok_or(Error::NotFound)?;
         }
         Ok(current)
@@ -546,13 +552,8 @@ fn short_name(raw: &[u8]) -> String {
     name
 }
 
-fn same_name(a: &str, b: &str) -> bool {
-    let lowercase = |name: &str| {
-        name.chars()
-            .flat_map(char::to_lowercase)
-            .collect::<String>()
-    };
-    lowercase(a) == lowercase(b)
+fn lowercase(name: &str) -> String {
+    name.chars().flat_map(char::to_lowercase).collect()
 }
 
 fn u16_at(bytes: &[u8], offset: usize) -> u16 {

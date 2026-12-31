@@ -5,7 +5,7 @@
 //! anything it is not allowed to, only that program stops and the kernel goes on.
 
 use crate::{
-    abi, console, elf, fat, heap, irq, println, sched,
+    abi, console, elf, fat, heap, irq, println, sched, settings,
     socket::{self, Socket},
     space::{self, AddressSpace, USER},
     timer,
@@ -297,11 +297,11 @@ impl Running<'_> {
             abi::FREE => check(space.free(a)),
 
             abi::OPEN_FILE => {
-                let path = read_text(space, a, b)?;
+                let path = read_path(space, a, b)?;
                 self.open(|| Ok(Handle::File(fat::open(&path)?)))
             }
             abi::OPEN_DIRECTORY => {
-                let path = read_text(space, a, b)?;
+                let path = read_path(space, a, b)?;
                 self.open(|| Ok(Handle::Directory(encode_directory(&fat::list(&path)?)?)))
             }
             abi::SIZE => match self.handle(a)? {
@@ -328,7 +328,7 @@ impl Running<'_> {
             }
 
             abi::START => {
-                let path = read_text(space, a, b)?;
+                let path = read_path(space, a, b)?;
                 let arguments = read_text(space, c, d)?;
                 self.open(|| Ok(Handle::Child(start(path, arguments)?)))
             }
@@ -424,6 +424,30 @@ fn read_text(space: &AddressSpace, address: usize, size: usize) -> Result<String
     let mut text = vec![0; size];
     check(space.read(address, &mut text))?;
     String::from_utf8(text).map_err(|_| abi::Error::Invalid)
+}
+
+/// Copies a path from the memory of the program, and checks that it can be used.
+fn read_path(space: &AddressSpace, address: usize, size: usize) -> Result<String, abi::Error> {
+    let path = read_text(space, address, size)?;
+    match is_private(&path) {
+        true => Err(abi::Error::Forbidden),
+        false => Ok(path),
+    }
+}
+
+/// Whether what is there could give away the password of the Wi-Fi network or the key of the
+/// updates: programs can use the network.
+fn is_private(path: &str) -> bool {
+    /// It has the settings on trial and the log.
+    const SYSTEM: &str = "system";
+    fat::names(path).enumerate().any(|(depth, name)| {
+        (depth == 0 && name == SYSTEM)
+            // Computers keep there what has been deleted, for example.
+            || name.starts_with('.')
+            // Also the copies that some editors make, such as `settings.txt~`.
+            || name.starts_with(settings::FILE)
+            || name.starts_with(settings::OLD_FILE)
+    })
 }
 
 /// Starts a program in its own task. Errors while loading it are seen here; the result

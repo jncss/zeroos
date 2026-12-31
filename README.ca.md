@@ -164,7 +164,7 @@ més. N'hi ha cinc d'exemple:
 - `hello` escriu i dorm.
 - `files` llista una carpeta de la microSD i en llegeix un fitxer.
 - `primes` reparteix un càlcul entre quatre còpies d'ell mateix, una per nucli.
-- `intruder` prova de llegir la memòria del kernel, que l'ha d'aturar.
+- `intruder` prova de llegir la configuració i la memòria del kernel, que l'ha d'aturar.
 - `fetch` demana una pàgina web a un servidor d'internet, `example.com`, i en mostra el títol.
 
 Per fer-ne un de nou, crea `programs/src/bin/nom.rs`:
@@ -239,8 +239,14 @@ un altre d'exactament la mateixa mida, sense tocar l'estructura del sistema de f
 `fat::write` crea un fitxer, o el substitueix per un altre de qualsevol mida: el contingut
 nou s'escriu en espai lliure i només després ocupa el lloc de l'antic, de manera que, si es
 talla el corrent, sempre hi ha un fitxer sencer, l'antic o el nou. `fat::append` allarga un
-fitxer i `fat::create_directory` crea una carpeta. Totes comproven el que escriuen. Els
-programes només poden llegir.
+fitxer i `fat::create_directory` crea una carpeta. Totes comproven el que escriuen.
+
+Els programes només poden llegir, i no pas tot: com que poden fer servir la xarxa, el kernel
+no els deixa obrir res que pugui revelar la contrasenya de la Wi-Fi o la clau de les
+actualitzacions. És a dir, la carpeta `system`, els fitxers i les carpetes que comencen amb un
+punt (com la paperera que alguns ordinadors deixen a la targeta) i els fitxers que es diuen
+`settings.txt` o `wifi.txt`, a qualsevol carpeta. Si deses a la targeta una còpia de la
+configuració amb un altre nom, els programes la podran llegir.
 
 ## Actualitzar per xarxa
 
@@ -269,8 +275,8 @@ endollar.
 
 Només pot actualitzar la placa qui tingui la clau: cada actualització va signada i no es pot
 repetir. No va xifrada, però ni el kernel ni els programes tenen res de secret. Com la
-contrasenya, la clau la poden llegir qui tingui la targeta i els programes. Sense
-`update.key` al `settings.txt`, la placa no accepta actualitzacions.
+contrasenya, la clau la pot llegir qui tingui la targeta. Sense `update.key` al
+`settings.txt`, la placa no accepta actualitzacions.
 
 Els programes que ja no són al projecte no s'esborren de la targeta. El firmware s'ha de
 continuar copiant a mà.
@@ -332,10 +338,9 @@ s'hi torna a connectar si es talla. Per crear el fitxer, copia
     wifi.password=la-teva-contrasenya
 
 El país (`wifi.country`) decideix els canals i la potència amb què pot emetre. La
-contrasenya queda **sense xifrar**: la pot llegir qui tingui la targeta, i també els
-programes que s'hi executin, que a més la podrien enviar a algú. Posa a la targeta només
-programes de confiança i, si pots, fes servir una xarxa de convidats. Sense `settings.txt`,
-només es busquen xarxes.
+contrasenya queda **sense xifrar**: la pot llegir qui tingui la targeta, però no els
+programes. Si pots, fes servir una xarxa de convidats. Sense `settings.txt`, només es busquen
+xarxes.
 
 La xarxa ha d'acceptar WPA2 amb contrasenya (WPA2 o WPA2/3) i xifratge AES. No funciona
 amb les que són només WPA3, les obertes ni les de nom ocult.
