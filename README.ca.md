@@ -93,6 +93,7 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `programs/`        | Els programes i la seva biblioteca                            |
 | `src/console.rs`   | `println!`, cap a la pantalla, la UART i el registre          |
 | `src/log.rs`       | Registre a la microSD, en diversos fitxers                    |
+| `src/fatal.rs`     | Desar a la targeta els errors que aturen el kernel            |
 | `src/screen.rs`    | Pantalla de text per HDMI                                     |
 | `src/restart.rs`   | Reinici de la placa i el seu watchdog                         |
 | `src/trial.rs`     | Prova d'un altre kernel o d'una altra configuració            |
@@ -316,8 +317,13 @@ posant la targeta a l'ordinador.
 
 Hi ha 16 fitxers de fins a 64 KB: quan ja s'han fet servir tots, s'escriu sobre el més vell.
 Les novetats es desen un cop per segon, de manera que en desendollar la placa es perd com a
-molt l'últim segon. El missatge d'un error que atura el kernel (`***`) no es desa: només es
-veu a la pantalla.
+molt l'últim segon.
+
+Si un error atura el kernel (`***`), el missatge també es desa, a `system/logs/error.bin`.
+L'arrencada següent l'afegeix al final del registre de la que ha fallat, i ho diu al seu. El
+fitxer es reserva quan arrenca la placa, i s'hi escriu sense fer servir el sistema de
+fitxers, que podria ser el que ha fallat. Els errors d'abans que comenci el registre, més o
+menys un segon després d'arrencar, només es veuen a la pantalla.
 
 El registre no té contrasenyes ni claus, però sí els noms de les xarxes Wi-Fi del voltant.
 Per això cal la clau per llegir-lo.

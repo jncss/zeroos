@@ -94,6 +94,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `programs/`        | Los programas y su biblioteca                                |
 | `src/console.rs`   | `println!`, hacia la pantalla, la UART y el registro         |
 | `src/log.rs`       | Registro en la microSD, en varios archivos                   |
+| `src/fatal.rs`     | Guardar en la tarjeta los errores que detienen el kernel     |
 | `src/screen.rs`    | Pantalla de texto por HDMI                                   |
 | `src/restart.rs`   | Reinicio de la placa y su watchdog                           |
 | `src/trial.rs`     | Prueba de otro kernel o de otra configuración                |
@@ -319,8 +320,14 @@ poniendo la tarjeta en el ordenador.
 
 Hay 16 archivos de hasta 64 KB: cuando ya se han usado todos, se escribe sobre el más
 antiguo. Las novedades se guardan una vez por segundo, de modo que al desenchufar la placa
-se pierde como mucho el último segundo. El mensaje de un error que detiene el kernel (`***`)
-no se guarda: solo se ve en la pantalla.
+se pierde como mucho el último segundo.
+
+Si un error detiene el kernel (`***`), el mensaje también se guarda, en
+`system/logs/error.bin`. El arranque siguiente lo añade al final del registro del que ha
+fallado, y lo dice en el suyo. El archivo se reserva cuando arranca la placa, y se escribe
+sin usar el sistema de archivos, que podría ser lo que ha fallado. Los errores de antes de
+que empiece el registro, más o menos un segundo después de arrancar, solo se ven en la
+pantalla.
 
 El registro no tiene contraseñas ni claves, pero sí los nombres de las redes Wi-Fi de
 alrededor. Por eso hace falta la clave para leerlo.

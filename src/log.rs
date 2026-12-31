@@ -4,8 +4,14 @@
 //! full, the next one is used, and in the end the oldest one is written over. The first line
 //! of each file has its number, which never goes back.
 
-use crate::{console, fat, lock::Mutex, println, restart, sched, timer};
+use crate::{
+    console, fat,
+    fatal::{self, Record},
+    lock::Mutex,
+    println, restart, sched, timer,
+};
 use alloc::{format, string::String, vec, vec::Vec};
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 const DIRECTORY: &str = "system/logs";
 const FILES: usize = 16;
@@ -22,6 +28,9 @@ const CHECK_MS: u64 = 100;
 /// There is none until `run` starts it, or if it cannot be written.
 static LOG: Mutex<Option<Log>> = Mutex::new(None);
 
+/// Number of the file, in the high half, and up to which message it is saved, for `fatal`.
+static SAVED: AtomicU64 = AtomicU64::new(0);
+
 struct Log {
     number: u32,
     file: usize,
@@ -30,8 +39,17 @@ struct Log {
     position: usize,
 }
 
-/// Task: saves the messages, including those from before it started. The card must be mounted.
-pub fn run() {
+/// Task: saves the messages, including those from before it started. The card must be mounted,
+/// and `clock` is its own.
+pub fn run(clock: Option<u32>) {
+    let recovered = recover();
+    match &recovered {
+        Ok(Some(number)) => {
+            println!("log: the previous start ended with an error: see the end of number {number}");
+        }
+        Ok(None) => {}
+        Err(error) => println!("log: last error of the kernel: {error}"),
+    }
     let result = LOG.with(|log| {
         *log = Some(Log::start()?);
         Ok(log.as_ref().map(|log| (log.file, log.number)))
@@ -40,6 +58,12 @@ pub fn run() {
         Ok(Some((file, number))) => println!("log: number {number}, in {}", path(file)),
         Ok(None) => {}
         Err::<_, fat::Error>(error) => return println!("log: {error}"),
+    }
+    // If the last error could not be read, it is left for the next start.
+    if recovered.is_ok()
+        && let Err(error) = fatal::prepare(clock)
+    {
+        println!("log: {error}; the errors that stop the kernel will not be saved");
     }
     let mut next = 0;
     // The last ones are saved by whoever restarts the board.
@@ -59,6 +83,38 @@ pub fn run() {
 /// Saves the messages that are not saved yet.
 pub fn save() -> Result<(), fat::Error> {
     LOG.with(|log| log.as_mut().map_or(Ok(()), Log::save))
+}
+
+/// Number of the current file, or 0 if there is none, and up to which message it is saved.
+pub fn saved() -> (u32, usize) {
+    let saved = SAVED.load(Relaxed);
+    ((saved >> 32) as u32, saved as u32 as usize)
+}
+
+/// Adds to the log the error that ended the previous start, if there was one. Returns the
+/// number of the file where it is.
+fn recover() -> Result<Option<u32>, fat::Error> {
+    let Some(Record { log, lost, text }) = fatal::last()? else {
+        return Ok(None);
+    };
+    let mut content = Vec::new();
+    if lost > 0 {
+        content.extend(format!("({lost} bytes lost)\n").bytes());
+    }
+    content.extend(text);
+
+    match files()?.last() {
+        Some(&(number, file, size)) if number == log && size + content.len() <= MAX_SIZE => {
+            fat::append(&path(file), &content)?;
+            Ok(Some(number))
+        }
+        // It had not started, or it was full.
+        _ => {
+            let mut own = Log::start()?;
+            own.append(&content)?;
+            Ok(Some(own.number))
+        }
+    }
 }
 
 /// Number and size of each file, from oldest to newest.
@@ -130,7 +186,13 @@ impl Log {
         let header = format!("{HEADER}{}{note}\n", self.number);
         fat::write(&path(self.file), header.as_bytes(), None)?;
         self.size = header.len();
+        self.note_saved();
         Ok(())
+    }
+
+    fn note_saved(&self) {
+        let saved = (self.number as u64) << 32 | self.position as u32 as u64;
+        SAVED.store(saved, Relaxed);
     }
 
     fn save(&mut self) -> Result<(), fat::Error> {
@@ -147,6 +209,7 @@ impl Log {
             let count = line_end.map_or(count, |end| end + 1);
             self.append(&piece[..count])?;
             self.position += lost + count;
+            self.note_saved();
         }
         Ok(())
     }

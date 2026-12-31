@@ -175,6 +175,17 @@ pub fn open(path: &str) -> Result<File, Error> {
     with_volume(|volume| volume.open_file(path))
 }
 
+/// Blocks of the card where a file is, in order. It is only true until somebody replaces it.
+pub fn blocks(path: &str) -> Result<Vec<u32>, Error> {
+    with_volume(|volume| {
+        let file = volume.open_file(path)?;
+        let extents = volume.extents(&file.runs, 0, file.size.div_ceil(BLOCK));
+        Ok(extents
+            .flat_map(|(first, count)| first..first + count as u32)
+            .collect())
+    })
+}
+
 impl File {
     /// Reads `size` bytes from position `offset`, or fewer if the file ends
     /// before that.

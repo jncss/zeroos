@@ -91,6 +91,7 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `programs/`        | The programs and their library                               |
 | `src/console.rs`   | `println!`, to the screen, the UART and the log              |
 | `src/log.rs`       | Log on the microSD card, in several files                    |
+| `src/fatal.rs`     | Saving on the card the errors that stop the kernel           |
 | `src/screen.rs`    | Text screen over HDMI                                        |
 | `src/restart.rs`   | Restarting the board, and its watchdog                       |
 | `src/trial.rs`     | Trying out another kernel or other settings                  |
@@ -314,8 +315,12 @@ read by putting the card in the computer.
 
 There are 16 files of up to 64 KB: when they are all used, the oldest one is written over.
 What is new is saved once per second, so unplugging the board loses the last second at most.
-The message of an error that stops the kernel (`***`) is not saved: it can only be seen on
-the screen.
+
+If an error stops the kernel (`***`), its message is also saved, in `system/logs/error.bin`.
+The next start adds it to the end of the log of the start that failed, and says so in its
+own. The file is reserved when the board starts, and written without using the file system,
+which might be what failed. Errors from before the log starts, about one second after the
+board does, can only be seen on the screen.
 
 The log has no passwords or keys, but it does have the names of the Wi-Fi networks nearby.
 That is why the key is needed to read it.

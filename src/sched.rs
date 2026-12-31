@@ -201,14 +201,23 @@ pub fn run() -> ! {
 }
 
 /// Yields to another task, if there is one ready.
-#[allow(dead_code)]
+///
+/// After a fatal error it does nothing: whoever reports it uses the card without any other
+/// task running.
 pub fn yield_now() {
+    if smp::is_fatal() {
+        return;
+    }
     give_up_core(Fate::Ready);
 }
 
 /// Puts the current task to sleep for at least `ms` milliseconds; it may take up to one
-/// tick longer, or more if all cores are busy. The core is left free for the others.
+/// tick longer, or more if all cores are busy. The core is left free for the others, except
+/// after a fatal error.
 pub fn sleep_ms(ms: u64) {
+    if smp::is_fatal() {
+        return timer::delay_us(ms * 1000);
+    }
     give_up_core(Fate::Sleeping(timer::now() + timer::from_ms(ms)));
 }
 

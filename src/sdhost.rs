@@ -99,7 +99,12 @@ impl Host {
         mmio::write(POWER, 1);
         sched::sleep_ms(20);
         mmio::write(CONFIG, CONFIG_BASE);
-        Self { core_hz }
+        let mut host = Self { core_hz };
+        if words_available() != 0 {
+            // From a transfer that was cut short: they would be taken as part of the next one.
+            host.recover();
+        }
+        host
     }
 
     /// Sets the card clock as fast as possible without exceeding `hz`.
