@@ -5,7 +5,7 @@
 //! frames, and sends the ones it returns.
 
 use crate::{dhcp, ntp, tcp};
-use alloc::{collections::VecDeque, vec::Vec};
+use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::{fmt, mem, net::Ipv4Addr};
 
 /// Ethernet header: destination, source and type.
@@ -74,7 +74,7 @@ pub enum Notice {
     /// First ping since it has had the address.
     Ping(Ipv4Addr),
     /// First time server found.
-    TimeServer(Ipv4Addr),
+    TimeServer(String, Ipv4Addr),
     /// Milliseconds from 1970 until the board was started.
     BootTime(u64),
     NoTime(ntp::Failure),
@@ -96,7 +96,7 @@ impl fmt::Display for Notice {
                 "nobody gives me an IP address ({frames} frames received); still trying"
             ),
             Notice::Ping(source) => write!(f, "first ping, from {source}"),
-            Notice::TimeServer(server) => write!(f, "{} is {server}", ntp::SERVER),
+            Notice::TimeServer(name, server) => write!(f, "{name} is {server}"),
             Notice::BootTime(time) => write!(f, "started {time} ms after 1970"),
             Notice::NoTime(failure) => {
                 write!(f, "the time is unknown: {failure}; still trying")
@@ -136,6 +136,8 @@ struct Neighbor {
 pub struct Host {
     mac: [u8; 6],
     random: fn() -> u64,
+    /// Name or address of the time server.
+    time_server: String,
     addressing: Addressing,
     neighbors: VecDeque<Neighbor>,
     /// Packets waiting for the Ethernet address of a device. If it does not answer, they
@@ -156,12 +158,19 @@ pub struct Host {
 }
 
 impl Host {
-    /// Without a fixed address, it asks the router for one. It accepts TCP connections to
-    /// `port`. `random` must give random numbers.
-    pub fn new(mac: [u8; 6], fixed: Option<Config>, port: u16, random: fn() -> u64) -> Self {
+    /// Without a fixed address, it asks the router for one. `time_server` can be a name or
+    /// an address. It accepts TCP connections to `port`. `random` must give random numbers.
+    pub fn new(
+        mac: [u8; 6],
+        fixed: Option<Config>,
+        time_server: String,
+        port: u16,
+        random: fn() -> u64,
+    ) -> Self {
         Self {
             mac,
             random,
+            time_server,
             addressing: match fixed {
                 Some(config) => Addressing::Fixed {
                     config,
@@ -260,11 +269,11 @@ impl Host {
 
     fn receive_time(&mut self, outcome: ntp::Outcome) {
         match outcome {
-            ntp::Outcome::Server(server) if !self.has_time_server => {
+            ntp::Outcome::Server(name, server) if !self.has_time_server => {
                 self.has_time_server = true;
-                self.notices.push_back(Notice::TimeServer(server));
+                self.notices.push_back(Notice::TimeServer(name, server));
             }
-            ntp::Outcome::Server(_) => {}
+            ntp::Outcome::Server(..) => {}
             ntp::Outcome::BootTime(time) => {
                 self.has_time_warning = false;
                 self.notices.push_back(Notice::BootTime(time));
@@ -416,10 +425,12 @@ impl Host {
             Addressing::Automatic(_) => Notice::Address(config),
             Addressing::Fixed { .. } => Notice::FixedAddress(config),
         });
-        match config.name_server.or(config.gateway) {
-            Some(server) => self.clock = Some(ntp::Client::new(server, self.random)),
-            None => self.receive_time(ntp::Outcome::Failed(ntp::Failure::NoNameServer)),
-        }
+        let name_server = config.name_server.or(config.gateway);
+        self.clock = Some(ntp::Client::new(
+            self.time_server.clone(),
+            name_server,
+            self.random,
+        ));
     }
 
     /// Answers whoever asks who has our address, and checks whether somebody already has

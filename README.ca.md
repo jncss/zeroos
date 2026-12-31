@@ -62,7 +62,8 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/web.rs`    | Pàgina web amb l'estat de la placa                          |
 | `src/dns.rs`    | Cerca de l'adreça d'un nom d'internet                       |
 | `src/ntp.rs`    | Petició de l'hora a un servidor d'internet                  |
-| `src/clock.rs`  | Data, hora i horari d'estiu                                 |
+| `src/clock.rs`  | Data i hora                                                 |
+| `src/zone.rs`   | Zones horàries i horari d'estiu                             |
 | `src/dhcp.rs`   | Petició i renovació de l'adreça IP                          |
 | `src/wpa.rs`    | Negociació de claus amb la xarxa Wi-Fi (WPA2)               |
 | `src/crypto.rs` | SHA-1, HMAC, PBKDF2 i AES, per a WPA2                       |
@@ -245,11 +246,22 @@ xarxes de convidats no deixen que els aparells es vegin entre ells: la placa hi 
 però el ping no li arriba. No respon als pings de més de 1472 bytes, que arriben a
 trossos. Els programes encara no poden fer servir la xarxa.
 
-La placa no té rellotge propi. Quan té adreça, busca `pool.ntp.org`, un grup de servidors
-públics d'hora, i mostra la data i l'hora. S'hi torna a ajustar cada 6 hores. Surt en hora
-central europea, amb el canvi d'estiu, si el país de `wifi.txt` la fa servir (per a ES, la
-de la península); si no, en UTC. L'hora no va xifrada: no serveix per a res que depengui
-que sigui segura.
+La placa no té rellotge propi. Quan té adreça, demana l'hora a un servidor (NTP) i mostra la
+data i l'hora. S'hi torna a ajustar cada 6 hores. El servidor i la zona horària es poden
+triar al `wifi.txt`:
+
+    ntp=pool.ntp.org
+    timezone=Europe/Madrid
+
+`ntp` és un nom o una adreça IP. Si no hi és, fa servir `pool.ntp.org`, un grup de servidors
+públics. `timezone` és un nom de la
+[llista habitual](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), i ja inclou
+el canvi d'estiu. Si no hi és, val l'hora central europea si el país la fa servir (per a ES,
+la de la península; per a les Canàries, posa-hi `Atlantic/Canary`); si no, UTC.
+
+L'hora no va xifrada: no serveix per a res que depengui que sigui segura. Les regles de les
+zones són a `src/timezones.txt`; si un país les canvia, `make timezones` actualitza el fitxer
+amb les del teu ordinador.
 
 QEMU no simula el xip, i hi surt `the chip does not answer`.
 

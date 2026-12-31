@@ -1,6 +1,6 @@
 //! Internet names: asks for the address of a name (RFC 1035).
 
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 use core::net::Ipv4Addr;
 
 pub const PORT: u16 = 53;
@@ -21,15 +21,31 @@ pub enum Error {
     Refused(u8),
 }
 
+/// Whether it can be the name of a server.
+pub fn is_name(name: &str) -> bool {
+    const MAX_NAME: usize = 253;
+    let is_label = |label: &str| {
+        (1..=63).contains(&label.len())
+            && label
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    };
+    // If it ends in a number, it is a wrong address.
+    let is_number = |label: &str| label.bytes().all(|c| c.is_ascii_digit());
+    name.len() <= MAX_NAME
+        && name.split('.').all(is_label)
+        && !name.rsplit('.').next().is_some_and(is_number)
+}
+
 /// Query in progress.
 pub struct Query {
-    name: &'static str,
+    name: String,
     id: u16,
 }
 
 impl Query {
     /// `id` must be a random number: this makes it harder to forge the answer.
-    pub fn new(name: &'static str, id: u16) -> Self {
+    pub fn new(name: String, id: u16) -> Self {
         Self { name, id }
     }
 

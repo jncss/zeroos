@@ -40,9 +40,10 @@ mod uart;
 mod web;
 mod wifi;
 mod wpa;
+mod zone;
 
 use alloc::{format, string::String, sync::Arc};
-use clock::{Moment, Zone};
+use clock::Moment;
 use core::{
     arch::{asm, global_asm},
     convert::Infallible,
@@ -57,6 +58,7 @@ use net::Notice;
 use process::Process;
 use settings::Settings;
 use wifi::Wifi;
+use zone::Zone;
 
 global_asm!(include_str!("boot.s"));
 
@@ -310,10 +312,11 @@ fn serve_network(wifi: &mut Wifi, settings: &Settings) -> Result<Infallible, wif
     let mut host = net::Host::new(
         wifi.mac_address(),
         settings.address,
+        settings.time_server.clone(),
         web::PORT,
         random_number,
     );
-    let zone = Zone::of_country(settings.country);
+    let zone = settings.zone;
     let mut has_visitors = false;
     loop {
         let now = timer::uptime_ms();

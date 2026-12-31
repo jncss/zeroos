@@ -12,3 +12,9 @@ password=your-password
 #gateway=192.168.1.1
 # Also optional, with a fixed IP: the name server (DNS). Without it, the router (gateway) is used.
 #dns=192.168.1.1
+
+# Optional: server that is asked for the time, by name or address. Without it, pool.ntp.org.
+#ntp=pool.ntp.org
+# Optional: time zone. Without it, that of the country if it uses Central European Time, or
+# else UTC.
+#timezone=Europe/Madrid

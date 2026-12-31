@@ -1,6 +1,11 @@
 //! Wi-Fi network settings, which are written in a file on the microSD card.
 
-use crate::net::{self, Config};
+use crate::{
+    dns,
+    net::{self, Config},
+    ntp,
+    zone::Zone,
+};
 use alloc::string::String;
 use core::{fmt, net::Ipv4Addr};
 
@@ -14,6 +19,10 @@ pub struct Settings {
     pub password: String,
     /// Fixed address. If there is none, the router is asked for one.
     pub address: Option<Config>,
+    /// Name or address of the server that is asked for the time.
+    pub time_server: String,
+    /// That of the country, if no other one is chosen.
+    pub zone: Zone,
 }
 
 #[derive(Debug, PartialEq)]
@@ -25,6 +34,8 @@ pub enum Error {
     Address,
     Gateway,
     NameServer,
+    TimeServer,
+    Zone,
 }
 
 impl fmt::Display for Error {
@@ -37,6 +48,8 @@ impl fmt::Display for Error {
             Error::Address => "\"address\" is not valid: it must be like 192.168.1.50/24",
             Error::Gateway => "\"gateway\" must be another address in the network of \"address\"",
             Error::NameServer => "\"dns\" must be an address like 192.168.1.1",
+            Error::TimeServer => "\"ntp\" is not valid: it must be like pool.ntp.org",
+            Error::Zone => "\"timezone\" is unknown: it must be like Europe/Madrid",
         })
     }
 }
@@ -78,11 +91,26 @@ impl Settings {
             None if gateway.is_some() || name_server.is_some() => return Err(Error::Address),
             None => None,
         };
+        let time_server = optional("ntp").unwrap_or(ntp::DEFAULT_SERVER);
+        let is_valid = match time_server.parse() {
+            Ok(address) => net::is_host(address),
+            Err(_) => dns::is_name(time_server),
+        };
+        if !is_valid {
+            return Err(Error::TimeServer);
+        }
+        let country = country.map(|letter| letter.to_ascii_uppercase());
+        let zone = match optional("timezone") {
+            Some(name) => Zone::find(name).ok_or(Error::Zone)?,
+            None => Zone::of_country(country),
+        };
         Ok(Self {
-            country: country.map(|letter| letter.to_ascii_uppercase()),
+            country,
             ssid: ssid.into(),
             password: password.into(),
             address,
+            time_server: time_server.into(),
+            zone,
         })
     }
 }

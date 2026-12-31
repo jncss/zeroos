@@ -17,7 +17,7 @@ LLVM    := $(shell rustc --print sysroot)/lib/rustlib/$(HOST)/bin
 # except for the firmware.
 SDIMG   := build/sd.img
 
-.PHONY: all qemu sdcard objdump clean FORCE
+.PHONY: all qemu sdcard objdump timezones clean FORCE
 
 all: $(IMG) $(PROGRAMS)
 
@@ -75,3 +75,14 @@ objdump: $(ELF)
 clean:
 	cargo clean
 	rm -rf build
+
+# Updates src/timezones.txt with the rules of this computer: the last line of each file is
+# the rule for the future.
+ZONEINFO := /usr/share/zoneinfo
+timezones:
+	@{ echo "# Time zones, from tzdata $$(sed -n '1s/.* //p' $(ZONEINFO)/tzdata.zi). Made by \"make timezones\"."; \
+	awk '$$1 == "Z" { print $$2 } $$1 == "L" { print $$3 }' $(ZONEINFO)/tzdata.zi \
+	| LC_ALL=C sort \
+	| while read -r zone; do echo "$$(tail -n 1 $(ZONEINFO)/$$zone) $$zone"; done \
+	| awk '{ names[$$1] = names[$$1] " " $$2 } END { for (rule in names) print rule names[rule] }' \
+	| LC_ALL=C sort; } > src/timezones.txt

@@ -60,7 +60,8 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/web.rs`      | Web page with the state of the board                       |
 | `src/dns.rs`      | Looking up the address of an internet name                 |
 | `src/ntp.rs`      | Asking an internet server for the time                     |
-| `src/clock.rs`    | Date, time and daylight saving                             |
+| `src/clock.rs`    | Date and time                                              |
+| `src/zone.rs`     | Time zones and daylight saving                             |
 | `src/dhcp.rs`     | Requesting and renewing the IP address                     |
 | `src/wpa.rs`      | Key negotiation with the Wi-Fi network (WPA2)              |
 | `src/crypto.rs`   | SHA-1, HMAC, PBKDF2 and AES, for WPA2                      |
@@ -239,11 +240,22 @@ guest networks do not let devices see each other: the board gets an address ther
 do not reach it. It does not answer pings larger than 1472 bytes, which arrive in pieces.
 Programs cannot use the network yet.
 
-The board has no clock of its own. Once it has an address, it looks up `pool.ntp.org`, a
-group of public time servers, and shows the date and time. It adjusts them again every 6
-hours. They are shown in Central European Time, with daylight saving, if the country in
-`wifi.txt` uses it (for ES, that of the mainland); otherwise, in UTC. The time is not
-encrypted: do not use it for anything that depends on it being secure.
+The board has no clock of its own. Once it has an address, it asks a time server (NTP) and
+shows the date and time. It adjusts them again every 6 hours. The server and the time zone
+can be chosen in `wifi.txt`:
+
+    ntp=pool.ntp.org
+    timezone=Europe/Madrid
+
+`ntp` is a name or an IP address. Without it, `pool.ntp.org` is used, a group of public
+servers. `timezone` is a name from the
+[usual list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), and includes
+daylight saving. Without it, Central European Time is used if the country does (for ES, that
+of the mainland; for the Canary Islands, set `Atlantic/Canary`); otherwise, UTC.
+
+The time is not encrypted: do not use it for anything that depends on it being secure. The
+rules of the time zones are in `src/timezones.txt`; if a country changes them,
+`make timezones` updates the file with those of your computer.
 
 QEMU does not simulate the chip, and shows `the chip does not answer`.
 

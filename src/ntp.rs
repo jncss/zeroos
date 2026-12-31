@@ -6,11 +6,12 @@ use crate::{
     dns::{self, Query},
     net,
 };
-use alloc::{vec, vec::Vec};
+use alloc::{string::String, vec, vec::Vec};
 use core::{fmt, net::Ipv4Addr};
 
-/// Volunteer servers from all over the world: the name resolves to a few nearby ones.
-pub const SERVER: &str = "pool.ntp.org";
+/// Used if no other one is chosen. They are volunteer servers from all over the world: the
+/// name resolves to a few nearby ones.
+pub const DEFAULT_SERVER: &str = "pool.ntp.org";
 const PORT: u16 = 123;
 const MESSAGE: usize = 48;
 /// Version 4, from a client.
@@ -43,19 +44,19 @@ pub struct Reply<'a> {
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
-    /// A server has been found.
-    Server(Ipv4Addr),
+    /// The address of the server with this name has been found.
+    Server(String, Ipv4Addr),
     /// Milliseconds from 1970 until the board was started.
     BootTime(u64),
     Failed(Failure),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum Failure {
     /// There is nobody to ask for names.
     NoNameServer,
     NamesSilent(Ipv4Addr),
-    NameNotFound,
+    NameNotFound(String),
     NamesRefused(Ipv4Addr, u8),
     TimeSilent(Ipv4Addr),
     TimeRefused(Ipv4Addr),
@@ -68,7 +69,7 @@ impl fmt::Display for Failure {
             Failure::NamesSilent(server) => {
                 write!(f, "name server {server} does not answer")
             }
-            Failure::NameNotFound => write!(f, "{SERVER} was not found"),
+            Failure::NameNotFound(name) => write!(f, "{name} was not found"),
             Failure::NamesRefused(server, code) => {
                 write!(f, "name server {server} cannot tell (code {code})")
             }
@@ -86,6 +87,7 @@ enum State {
     Idle,
     /// Looking up the address of the server.
     Naming {
+        name_server: Ipv4Addr,
         port: u16,
         query: Query,
     },
@@ -99,8 +101,21 @@ enum State {
     },
 }
 
+impl State {
+    fn asking(server: Ipv4Addr) -> Self {
+        State::Asking {
+            server,
+            port: 0,
+            nonce: [0; 8],
+            sent_at: 0,
+        }
+    }
+}
+
 pub struct Client {
-    name_server: Ipv4Addr,
+    /// Name or address of the time server.
+    server: String,
+    name_server: Option<Ipv4Addr>,
     random: fn() -> u64,
     state: State,
     /// Messages sent in this state, and when the next one is due.
@@ -111,8 +126,9 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(name_server: Ipv4Addr, random: fn() -> u64) -> Self {
+    pub fn new(server: String, name_server: Option<Ipv4Addr>, random: fn() -> u64) -> Self {
         Self {
+            server,
             name_server,
             random,
             state: State::Idle,
@@ -134,27 +150,39 @@ impl Client {
         }
         if self.attempts == MAX_ATTEMPTS {
             let failure = match self.state {
+                State::Idle => unreachable!(),
+                State::Naming { name_server, .. } => Failure::NamesSilent(name_server),
                 State::Asking { server, .. } => Failure::TimeSilent(server),
-                _ => Failure::NamesSilent(self.name_server),
             };
             self.fail(now);
             return Some(Err(failure));
         }
-        self.attempts += 1;
-        self.next = now + ANSWER_WAIT_MS;
-
         if let State::Idle = self.state {
-            let number = (self.random)();
-            self.state = State::Naming {
-                port: net::random_port(number),
-                query: Query::new(SERVER, (number >> 32) as u16),
+            self.state = if let Ok(server) = self.server.parse() {
+                State::asking(server)
+            } else if let Some(name_server) = self.name_server {
+                let number = (self.random)();
+                State::Naming {
+                    name_server,
+                    port: net::random_port(number),
+                    query: Query::new(self.server.clone(), (number >> 32) as u16),
+                }
+            } else {
+                self.fail(now);
+                return Some(Err(Failure::NoNameServer));
             };
         }
+        self.attempts += 1;
+        self.next = now + ANSWER_WAIT_MS;
         Some(Ok(match &mut self.state {
             State::Idle => unreachable!(),
-            State::Naming { port, query } => Request {
+            State::Naming {
+                name_server,
+                port,
+                query,
+            } => Request {
                 source_port: *port,
-                destination: (self.name_server, dns::PORT),
+                destination: (*name_server, dns::PORT),
                 content: query.message(),
             },
             State::Asking {
@@ -182,23 +210,19 @@ impl Client {
     /// Handles a datagram. Those that are not the expected reply are discarded.
     pub fn receive(&mut self, reply: &Reply, now: u64) -> Option<Outcome> {
         match &self.state {
-            State::Naming { port, query }
-                if reply.source == (self.name_server, dns::PORT)
-                    && reply.destination_port == *port =>
-            {
+            State::Naming {
+                name_server,
+                port,
+                query,
+            } if reply.source == (*name_server, dns::PORT) && reply.destination_port == *port => {
                 let failure = match query.answer(reply.content)? {
                     Ok(server) if net::is_host(server) => {
-                        self.state = State::Asking {
-                            server,
-                            port: 0,
-                            nonce: [0; 8],
-                            sent_at: 0,
-                        };
+                        self.state = State::asking(server);
                         (self.attempts, self.next) = (0, now);
-                        return Some(Outcome::Server(server));
+                        return Some(Outcome::Server(self.server.clone(), server));
                     }
-                    Ok(_) | Err(dns::Error::NotFound) => Failure::NameNotFound,
-                    Err(dns::Error::Refused(code)) => Failure::NamesRefused(self.name_server, code),
+                    Ok(_) | Err(dns::Error::NotFound) => Failure::NameNotFound(self.server.clone()),
+                    Err(dns::Error::Refused(code)) => Failure::NamesRefused(*name_server, code),
                 };
                 self.fail(now);
                 Some(Outcome::Failed(failure))
