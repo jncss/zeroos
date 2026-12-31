@@ -330,7 +330,7 @@ impl Program {
         let end = &self.end;
         let mut text = match self.state.as_str() {
             "running" => format!("running for {time}"),
-            "held" => format!("waiting for {end} for {time}"),
+            "held" => format!("waiting for {end}, {time} so far"),
             "waiting" => format!("{end}, {time} ago; it will be started again"),
             "ended" => format!("{end}, {time} ago"),
             "stopped" => format!("stopped {time} ago"),

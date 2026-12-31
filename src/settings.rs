@@ -20,7 +20,7 @@ pub const OLD_FILE: &str = "wifi.txt";
 pub const MISPLACED_FILE: &str = "system/settings.txt";
 
 /// Names of all the settings.
-const NAMES: [&str; 16] = [
+const NAMES: [&str; 17] = [
     "wifi.country",
     "wifi.ssid",
     "wifi.password",
@@ -33,6 +33,7 @@ const NAMES: [&str; 16] = [
     "programs.startup",
     "programs.network",
     "programs.time",
+    "programs.delay",
     "update.key",
     "admin.port",
     "admin.user",
@@ -83,6 +84,7 @@ pub enum Error {
     NameServer,
     TimeServer,
     Zone,
+    Delay,
     UpdateKey,
     AdminPort,
     AdminUser,
@@ -106,6 +108,9 @@ impl fmt::Display for Error {
             Error::NameServer => "\"net.dns\" must be an address like 192.168.1.1",
             Error::TimeServer => "\"time.ntp\" is not valid: it must be like pool.ntp.org",
             Error::Zone => "\"time.zone\" is unknown: it must be like Europe/Madrid",
+            Error::Delay => {
+                "\"programs.delay\" must be like web:5,client:30, with up to 3600 seconds"
+            }
             Error::UpdateKey => "\"update.key\" must be from 16 to 64 characters",
             Error::AdminPort => "\"admin.port\" must be a number from 1 to 49151",
             Error::AdminUser => "\"admin.user\" must be from 1 to 32 characters",
@@ -173,17 +178,19 @@ impl Settings {
     }
 }
 
-/// Programs that must be started, separated by commas. Returns `None` if they are not
+/// Programs that must be started, in order, separated by commas. Returns `None` if they are not
 /// chosen: then it must be all of them.
 pub fn startup(file: &[u8]) -> Option<impl Iterator<Item = &str>> {
     names(file, "programs.startup")
 }
 
 /// What a program that starts with the board waits for.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct Needs {
     pub network: bool,
     pub time: bool,
+    /// Seconds since the previous program has started.
+    pub delay: u32,
 }
 
 pub fn needs(file: &[u8], program: &str) -> Needs {
@@ -194,7 +201,32 @@ pub fn needs(file: &[u8], program: &str) -> Needs {
     Needs {
         network: has("programs.network"),
         time: has("programs.time"),
+        delay: delays(file)
+            .flatten()
+            .find(|(name, _)| name.eq_ignore_ascii_case(program))
+            .map_or(0, |(_, seconds)| seconds),
     }
+}
+
+/// Whether all the delays are well written. Those that are not do not count.
+pub fn check_delays(file: &[u8]) -> Result<(), Error> {
+    match delays(file).all(|delay| delay.is_some()) {
+        true => Ok(()),
+        false => Err(Error::Delay),
+    }
+}
+
+/// Programs with a delay, and its seconds, written as `web:5`.
+fn delays(file: &[u8]) -> impl Iterator<Item = Option<(&str, u32)>> {
+    const MAX_SECONDS: u32 = 3600;
+    names(file, "programs.delay")
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let (name, seconds) = item.split_once(':')?;
+            let seconds = seconds.trim().parse().ok()?;
+            (seconds <= MAX_SECONDS).then_some((name.trim(), seconds))
+        })
 }
 
 fn names<'a>(file: &'a [u8], key: &str) -> Option<impl Iterator<Item = &'a str> + use<'a>> {
@@ -243,7 +275,9 @@ pub fn access(file: &[u8]) -> Result<Access, Error> {
 
 /// Whether the board can use a file, and every line of it. Otherwise, returns the reason.
 pub fn check(file: &[u8]) -> Result<(), String> {
-    Settings::parse(file).map_err(|error| format!("{error}"))?;
+    Settings::parse(file)
+        .and_then(|_| check_delays(file))
+        .map_err(|error| format!("{error}"))?;
     let unknown = unknown_lines(file);
     match unknown.is_empty() {
         true => Ok(()),

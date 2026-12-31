@@ -118,7 +118,12 @@ textarea { font-family: var(--mono); font-size: 12.5px; line-height: 1.6; resize
 .days input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .preview { min-height: 38px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .preview.bad { color: var(--bad); }
-.needs { display: inline-grid; gap: 3px; margin-left: 12px; vertical-align: middle; }
+.order { list-style: none; margin: 0; padding: 0; }
+.order li { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; padding: 8px 18px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.order li:last-child { border-bottom: 0; }
+.order .row { gap: 2px; }
+.needs { display: flex; align-items: center; gap: 6px 18px; flex-wrap: wrap; }
+.needs input[type="number"] { width: 74px; padding: 4px 8px; border-radius: 8px; }
 .needs label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .switch { position: relative; display: inline-flex; width: 36px; height: 21px; padding: 0; border: 0; border-radius: 20px; background: var(--line); vertical-align: middle; }
 .switch:hover { background: var(--line); }
@@ -208,7 +213,10 @@ button .spinner { width: 15px; height: 15px; border-width: 2px; }
   .stat .value { font-size: 23px; }
   .logs { grid-template-columns: minmax(0, 1fr); }
   .logs aside { border-right: 0; border-bottom: 1px solid var(--line); max-height: 150px; }
-  th, td { padding: 10px 12px; }
+  th, td { padding: 10px; }
+  th, td .badge { white-space: normal; }
+  .order li { padding: 10px 12px; }
+  .order .needs { order: 1; width: 100%; padding-left: 22px; }
   .wide-only { display: none; }
   .narrow-only { display: block; }
 }

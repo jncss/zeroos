@@ -96,25 +96,29 @@ Si la placa no llega a la red y no hay pantalla, aquí se ve por qué.
 
 ## Programas
 
-Al arrancar, el kernel ejecuta a la vez los programas de la carpeta `programs` de la microSD:
+Al arrancar, el kernel pone en marcha los programas de la carpeta `programs` de la microSD:
 los archivos acabados en `.elf`. Para elegirlos, pon sus nombres en `settings.txt`:
 
     programs.startup=hello,web
 
-Sin esta línea, los ejecuta todos; sin nada después del `=`, ninguno. Se ejecutan en modo
+Arrancan uno detrás de otro, en este orden, y después funcionan todos a la vez. Sin esta línea, arrancan
+todos, tal como están en la tarjeta; sin nada después del `=`, ninguno. Se ejecutan en modo
 usuario (EL0): cada uno solo ve su memoria, y el kernel lo detiene si intenta hacer algo
 más. Si un programa falla (el kernel lo detiene, o acaba con un código distinto de 0), el kernel
 lo vuelve a arrancar: al cabo de 1 segundo, luego de 2, de 4, y así hasta 5 minutos, o de 1
 segundo otra vez si había funcionado un minuto. Los que arranca otro programa son cosa suya.
 
-Los programas arrancan enseguida, unos segundos antes de que haya red. Cada uno también puede esperar a
-que la placa tenga dirección, a que sepa la fecha y la hora, o a ambas cosas. Se marca en "Programs", en
-la página de administración, o en la configuración:
+Los programas arrancan unos segundos antes de que haya red. Cada uno también puede esperar a que la placa
+tenga dirección, a que sepa la fecha y la hora, o a ambas cosas, y después unos segundos más (hasta 3600)
+desde que ha arrancado el anterior. El orden y todo esto se cambian en "Programs", en la página de
+administración, o en la configuración:
 
     programs.network=web,client
     programs.time=client
+    programs.delay=web:5
 
-Los demás no los esperan. La hora viene de internet, justo después de la red: si no hay, un programa que
+Mientras un programa espera a la red o a la hora, los de detrás pasan; mientras espera su retardo, también
+esperan. La hora viene de internet, justo después de la red: si no hay, un programa que
 espera la hora no arranca, si no se reinicia a mano.
 
 En `programs` solo hay uno: `hello`, el más pequeño, que escribe "Hello, world!". En `examples` hay
@@ -592,9 +596,10 @@ con `#` son comentarios. El archivo se puede cambiar en "Settings", en la págin
 | `net.dns`          | Servidor de nombres, con una dirección fija          | El router                     |
 | `time.ntp`         | Servidor de la hora                                  | `pool.ntp.org`                |
 | `time.zone`        | Zona horaria, como `Europe/Madrid`                   | La del país, o UTC            |
-| `programs.startup` | Programas que se arrancan con la placa, entre comas  | Todos los de `programs`       |
+| `programs.startup` | Programas que arrancan con la placa, en orden        | Todos los de `programs`       |
 | `programs.network` | Cuáles esperan a la red para arrancar                | No espera ninguno             |
 | `programs.time`    | Cuáles esperan a la fecha y la hora                  | No espera ninguno             |
+| `programs.delay`   | Segundos después del anterior, como `web:5`          | Sin retardo                   |
 | `update.key`       | Clave del ordenador                                  | Nada va desde el ordenador    |
 | `admin.user`       | Usuario de la página de administración               | No hay página                 |
 | `admin.password`   | Su contraseña, de 8 a 64 caracteres                  | No hay página                 |

@@ -204,9 +204,10 @@ fn list_programs() -> Result<String, String> {
         let own = own.filter(|task| task.program != 0 && task.program == program.mark);
         Object::new()
             .text("name", &program.name)
-            .number("startup", program.is_startup)
+            .option("place", program.place)
             .number("network", program.needs.network)
             .number("time", program.needs.time)
+            .number("delay", program.needs.delay)
             .text("state", program.state)
             .number("seconds", program.seconds)
             .number("failures", program.failures)

@@ -93,26 +93,30 @@ If the board does not get to the network and there is no screen, this tells why.
 
 ## Programs
 
-At boot, the kernel runs at once the programs in the `programs` directory of the microSD
+At boot, the kernel starts the programs in the `programs` directory of the microSD
 card: the files ending in `.elf`. To choose them, add their names to `settings.txt`:
 
     programs.startup=hello,web
 
-Without this line, all of them run; with nothing after the `=`, none. They run in user mode
+They start one after another, in this order, and then they all run at once. Without this line, all of
+them start, as they are on the card; with nothing after the `=`, none. They run in user mode
 (EL0): each one only sees its own memory, and the kernel stops it if it tries to do anything
 else. If a program fails (the kernel stops it, or it ends with a code other than 0), the kernel
 starts it again: after 1 second, then 2, then 4, and so on up to 5 minutes, or from 1 second
 again if it had been running for a minute. The programs that are started by another program are
 up to it.
 
-Programs start at once, a few seconds before there is network. Each one can also wait until the board has
-an address, until it knows the date and time, or both. It can be marked in "Programs", on the
-administration page, or in the settings:
+Programs start a few seconds before there is network. Each one can also wait until the board has an
+address, until it knows the date and time, or both, and then for some seconds more (up to 3600) since the
+previous one has started. The order and all of this can be changed in "Programs", on the administration
+page, or in the settings:
 
     programs.network=web,client
     programs.time=client
+    programs.delay=web:5
 
-The others do not wait for them. The time comes from the internet, just after the network: without it, a
+While a program waits for the network or the time, those after it go ahead; while it waits for its
+delay, they wait too. The time comes from the internet, just after the network: without it, a
 program that waits for the time does not start, unless it is restarted by hand.
 
 There is only one in `programs`: `hello`, the smallest one, which prints "Hello, world!". In
@@ -580,9 +584,10 @@ with `#` are comments. The file can be changed in "Settings", on the administrat
 | `net.dns`          | Name server, with a fixed address               | The router                      |
 | `time.ntp`         | Time server                                     | `pool.ntp.org`                  |
 | `time.zone`        | Time zone, such as `Europe/Madrid`              | That of the country, or UTC     |
-| `programs.startup` | Programs that start with it, split by commas    | All those in `programs`         |
+| `programs.startup` | Programs that start with it, in order           | All those in `programs`         |
 | `programs.network` | Which of them wait for the network              | None waits                      |
 | `programs.time`    | Which of them wait for the date and time        | None waits                      |
+| `programs.delay`   | Seconds after the previous one, as in `web:5`   | No delay                        |
 | `update.key`       | Key of the computer                             | Nothing works from the computer |
 | `admin.user`       | User of the administration page                 | There is no page                |
 | `admin.password`   | Its password, from 8 to 64 characters           | There is no page                |

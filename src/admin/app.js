@@ -278,6 +278,7 @@ const ICONS = {
   card: 'M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM10 6v3M13 6v3',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
   up: 'M12 19V6M6 11l6-6 6 6',
+  down: 'M12 5v13M6 13l6 6 6-6',
 };
 
 /** Creates an element. In `attributes`, those that start with `on` are functions. */
@@ -668,9 +669,10 @@ const SETTINGS = [
     { name: 'time.ntp', label: 'Time server', hint: 'Without it, pool.ntp.org.' },
   ] },
   { title: 'Programs', fields: [
-    { name: 'programs.startup', label: 'Start with the board', canBeEmpty: true, hint: 'Names separated by commas. Empty: none. It is also in Programs.' },
+    { name: 'programs.startup', label: 'Start with the board', canBeEmpty: true, hint: 'Names separated by commas, in the order in which they start. Empty: none. It is also in Programs.' },
     { name: 'programs.network', label: 'Wait for the network', hint: 'Those of them that start when the board has an address. Names separated by commas.' },
     { name: 'programs.time', label: 'Wait for the time', hint: 'Those of them that start when the board knows the date and time. Names separated by commas.' },
+    { name: 'programs.delay', label: 'Delays', hint: 'Seconds that some of them wait after the previous one, such as web:5,client:30.' },
   ] },
   { title: 'Administration', note: 'This page.', fields: [
     { name: 'admin.user', label: 'User' },
@@ -771,7 +773,9 @@ function programs(view) {
   view.actions.append(button('Add program', 'plus', () => chooseFiles('.elf', true, send), 'primary'));
   const list = h('section', { class: 'card' }), tasks = h('div', {});
   const system = card('Tasks of the kernel', h('span', { class: 'muted small' }, 'They cannot be stopped'), tasks);
-  view.main.append(droppable(list, send), system);
+  const order = h('ol', { class: 'order' });
+  const atStart = card('At the start', h('span', { class: 'muted small' }, 'One after another, in this order'), order);
+  view.main.append(droppable(list, send), atStart, system);
 
   let last = null;
   const STATES = { running: 'good', held: 'warn', waiting: 'warn', stopping: 'warn' };
@@ -786,16 +790,73 @@ function programs(view) {
     }
     throw new Error(`${name} does not stop`);
   };
-  /** Adds a program to those of a setting, or takes it out. */
-  const choose = (setting, all, field, name, isOn, done) => attempt(async () => {
-    const text = decoder.decode(await board.ask('settings'));
-    const names = all.filter((program) => program.name === name ? isOn : program[field]).map((program) => program.name);
-    await board.ask('save-settings', [], utf8(setSetting(text, setting, names.join(','))));
-    await refresh();
-  }, done);
-  const setStartup = (all, name, isOn) => choose('programs.startup', all, 'startup', name, isOn, isOn ? `${name} will start with the board` : `${name} will not start with the board`);
-  const setNeed = (need, what, all, name, isOn) => choose(`programs.${need}`, all, need, name, isOn, isOn ? `${name} will wait for ${what} before starting` : `${name} will not wait for ${what}`);
-  const needBox = (need, what, all, program) => h('label', {}, h('input', { type: 'checkbox', checked: program[need], onchange: (event) => setNeed(need, what, all, program.name, event.target.checked) }), `waits for ${what}`);
+  const isStartup = (program) => program.place !== null;
+  const inOrder = (all) => all.filter(isStartup).sort((a, b) => a.place - b.place);
+  const MAX_DELAY = 3600;
+  /** What `order` shows, so that it only changes when there is something new. */
+  let drawn = '';
+  let saving = Promise.resolve();
+  /** Changes one of the settings of the programs, once the previous change is saved. `change` gets the
+   *  programs as they are then, and returns the new value and what to tell, or nothing. */
+  const choose = (setting, change) => {
+    saving = saving.then(() => attempt(async () => {
+      try {
+        const [items, done] = change((await board.json('programs')).programs) ?? [];
+        if (!items) return;
+        const text = decoder.decode(await board.ask('settings'));
+        await board.ask('save-settings', [], utf8(setSetting(text, `programs.${setting}`, items.join(','))));
+        toast(done);
+      } finally {
+        drawn = '';
+        await refresh();
+      }
+    }));
+  };
+  const names = (programs) => programs.map(({ name }) => name);
+  const setStartup = (name, isOn) => choose('startup', (all) => {
+    const others = names(inOrder(all)).filter((other) => other !== name);
+    return isOn ? [[...others, name], `${name} will start with the board${others.length ? ', after the others' : ''}`] : [others, `${name} will not start with the board`];
+  });
+  const move = (name, step) => choose('startup', (all) => {
+    const list = names(inOrder(all)), from = list.indexOf(name), to = from + step;
+    if (from < 0 || to < 0 || to >= list.length) return null;
+    list.splice(to, 0, ...list.splice(from, 1));
+    return [list, to ? `${name} will start after ${list[to - 1]}` : `${name} will be the first one to start`];
+  });
+  const setNeed = (need, what, name, isOn) => choose(need, (all) =>
+    [names(all.filter((program) => program.name === name ? isOn : program[need])), isOn ? `${name} will wait for ${what} before starting` : `${name} will not wait for ${what}`]);
+  const setDelay = (name, input) => {
+    const delay = Math.min(MAX_DELAY, Math.max(0, Math.round(Number(input.value)) || 0));
+    input.value = delay;
+    choose('delay', (all) => {
+      const delays = all.map((program) => program.name === name ? { name, delay } : program).filter((program) => program.delay);
+      return [delays.map((program) => `${program.name}:${program.delay}`), delay ? `${name} will wait for ${delay} s before starting` : `${name} will start without a delay`];
+    });
+  };
+  const needBox = (need, what, program) => h('label', {}, h('input', { type: 'checkbox', checked: program[need], 'aria-label': `${program.name} waits for ${what}`, onchange: (event) => setNeed(need, what, program.name, event.target.checked) }), `waits for ${what}`);
+  const drawOrder = (all) => {
+    const shape = JSON.stringify(all.map(({ name, place, network, time, delay }) => [name, place, network, time, delay]));
+    const focused = order.contains(document.activeElement) ? document.activeElement : null;
+    const isWriting = focused?.type === 'number' && !all.some(({ name, delay }) => focused.name === name && focused.value === String(delay));
+    // Not under the hands of somebody who is using it.
+    if (shape === drawn || isWriting || order.matches(':active')) return;
+    drawn = shape;
+    const programs = inOrder(all);
+    atStart.classList.toggle('hidden', !programs.length);
+    order.replaceChildren(...programs.map((program, i) => {
+      const { name } = program;
+      const arrow = (title, icon, step, isPossible) => {
+        const arrow = iconButton(`${title} ${name}`, icon, () => move(name, step));
+        arrow.disabled = !isPossible;
+        return arrow;
+      };
+      return h('li', {}, h('span', { class: 'muted' }, i + 1), h('span', { class: 'name grow' }, name),
+        h('div', { class: 'needs small muted' }, needBox('network', 'the network', program), needBox('time', 'the time', program),
+          h('label', {}, 'delay', h('input', { type: 'number', name, min: 0, max: MAX_DELAY, value: program.delay, 'aria-label': `Seconds that ${name} waits`, onchange: (event) => setDelay(name, event.target) }), 's')),
+        h('div', { class: 'row' }, arrow('Move up', 'up', -1, i > 0), arrow('Move down', 'down', 1, i < programs.length - 1)));
+    }));
+    if (focused) order.querySelector(`[aria-label="${focused.getAttribute('aria-label')}"]`)?.focus();
+  };
 
   const refresh = async () => {
     const now = await board.json('programs');
@@ -804,10 +865,10 @@ function programs(view) {
       const before = last?.[kind].find((other) => other[key] === item[key]);
       return elapsed && before ? percent(Math.max(0, item.busy - before.busy) / elapsed) : '…';
     };
-    list.replaceChildren(now.programs.length ? table(['Program', 'State', ['Processor', 'right wide-only'], ['Memory', 'right wide-only'], ['Starts with the board', 'wide-only'], ''], now.programs.map((program) => {
+    list.replaceChildren(now.programs.length ? table(['Program', 'State', ['Processor', 'right wide-only'], ['Memory', 'right wide-only'], 'Starts with the board', ''], now.programs.map((program) => {
       const { name, state } = program;
       const isActive = ['running', 'held', 'waiting', 'stopping'].includes(state) || program.children > 0;
-      const since = { running: `for ${duration(program.seconds)}`, held: `for ${duration(program.seconds)}`, idle: '' }[state] ?? `${duration(program.seconds)} ago`;
+      const since = { running: `for ${duration(program.seconds)}`, held: `${duration(program.seconds)} so far`, idle: '' }[state] ?? `${duration(program.seconds)} ago`;
       const details = [since, state !== 'held' && program.end, program.failures && `failed ${program.failures} ${program.failures === 1 ? 'time' : 'times'}`, program.children && `with ${program.children} more`];
       return h('tr', {},
         h('td', {}, h('span', { class: 'name' }, name)),
@@ -815,8 +876,7 @@ function programs(view) {
           h('div', { class: 'muted small' }, details.filter(Boolean).join(' · '))),
         h('td', { class: 'right wide-only' }, isActive ? load('programs', 'name', program) : '—'),
         h('td', { class: 'right wide-only' }, isActive ? size(program.memory) : '—'),
-        h('td', { class: 'wide-only' }, h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': program.startup, 'aria-label': `${name} starts with the board`, onclick: () => setStartup(now.programs, name, !program.startup) }),
-          program.startup && h('div', { class: 'needs small muted' }, needBox('network', 'the network', now.programs, program), needBox('time', 'the time', now.programs, program))),
+        h('td', {}, h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': isStartup(program), 'aria-label': `${name} starts with the board`, onclick: () => setStartup(name, !isStartup(program)) })),
         h('td', {}, h('div', { class: 'row end' }, isActive ? [
           iconButton('Restart', 'restart', () => attempt(async () => { await stop(name); await board.json('start', name); await sleep(300); await refresh(); }, `${name} has started again`)),
           iconButton('Stop', 'stop', () => attempt(async () => { await stop(name); await refresh(); }, `${name} has stopped`)),
@@ -829,6 +889,7 @@ function programs(view) {
           }, 'danger'),
         ])));
     })) : empty('There are no programs on the card.'));
+    drawOrder(now.programs);
     tasks.replaceChildren(table([['', 'wide-only'], 'Task', 'State', ['Processor', 'right'], ['In total', 'right wide-only']], now.tasks.map((task) => h('tr', {},
       h('td', { class: 'muted wide-only' }, task.number), h('td', {}, h('span', { class: 'name' }, task.name), task.program && h('span', { class: 'muted' }, ` ${task.program}`)),
       h('td', {}, badge(task.state === 'running' ? `running on core ${task.core}` : task.state, task.state === 'running' ? 'good' : '')),

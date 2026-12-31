@@ -10,6 +10,7 @@ use crate::{
     socket, timer, trial,
 };
 use alloc::{format, string::String, sync::Arc, vec::Vec};
+use core::fmt;
 
 /// Directory of the microSD card with the programs.
 pub const DIRECTORY: &str = "programs";
@@ -27,11 +28,43 @@ struct Program {
     /// When `status` changed, in milliseconds since the board started.
     since: u64,
     failures: u32,
+    /// Only for those that start with the board, and until they have started.
+    turn: Option<Turn>,
+}
+
+/// When a program starts with the board.
+#[derive(Clone, Copy)]
+struct Turn {
+    /// Its place among all of them.
+    place: usize,
+    needs: Needs,
+}
+
+/// What a program is waiting for, to start.
+#[derive(Clone, Copy, PartialEq)]
+enum Wait {
+    Network,
+    Time,
+    /// Those before it have to start first.
+    Turn,
+    /// Its delay, in seconds.
+    Delay(u32),
+}
+
+impl fmt::Display for Wait {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Wait::Network => f.write_str("the network"),
+            Wait::Time => f.write_str("the time"),
+            Wait::Turn => f.write_str("its turn"),
+            Wait::Delay(seconds) => write!(f, "{seconds} s"),
+        }
+    }
 }
 
 enum Status {
-    /// It has not started yet. The text tells what it waits for.
-    Held(&'static str),
+    /// It has not started yet.
+    Held(Wait),
     Running,
     /// It has failed, and will be started again. The text tells how it ended.
     Waiting(String),
@@ -45,32 +78,40 @@ impl Program {
     }
 
     /// State, and how it ended, for `list`.
-    fn state(&self) -> (&'static str, &str) {
+    fn state(&self) -> (&'static str, String) {
         match &self.status {
-            _ if self.group.is_stopping() && self.is_active() => ("stopping", ""),
-            _ if self.group.is_stopping() => ("stopped", ""),
-            Status::Held(what) => ("held", what),
-            Status::Running => ("running", ""),
-            Status::Waiting(end) => ("waiting", end),
-            Status::Ended(end) => ("ended", end),
+            _ if self.group.is_stopping() && self.is_active() => ("stopping", String::new()),
+            _ if self.group.is_stopping() => ("stopped", String::new()),
+            Status::Held(wait) => ("held", format!("{wait}")),
+            Status::Running => ("running", String::new()),
+            Status::Waiting(end) => ("waiting", end.clone()),
+            Status::Ended(end) => ("ended", end.clone()),
         }
     }
 }
 
-/// Starts at once the programs chosen in the settings or, if they do not say anything,
-/// all of them. Some may have to wait for the network or the time.
+/// Starts the programs chosen in the settings or, if they do not say anything, all of them: one
+/// after another, in order. Those that wait for the network or the time let the others go ahead.
 pub fn start_all() -> Result<(), fat::Error> {
     let file = trial::settings().unwrap_or_default();
-    let names = match settings::startup(&file) {
-        Some(names) => names.map(String::from).collect(),
-        None => on_card()?,
-    };
-    for name in names {
-        if let Err(error) = launch(&name, "", settings::needs(&file, &name)) {
+    if let Err(error) = settings::check_delays(&file) {
+        println!("programs: {}: {error}", settings::FILE);
+    }
+    for (place, name) in startup(&file)?.into_iter().enumerate() {
+        let needs = settings::needs(&file, &name);
+        if let Err(error) = launch(&name, "", Some(Turn { place, needs })) {
             println!("program {name}: {error}");
         }
     }
     Ok(())
+}
+
+/// The programs that start with the board, in order.
+fn startup(file: &[u8]) -> Result<Vec<String>, fat::Error> {
+    match settings::startup(file) {
+        Some(names) => Ok(names.map(String::from).collect()),
+        None => on_card(),
+    }
 }
 
 /// Whether a program is on the card.
@@ -86,7 +127,7 @@ pub fn start(name: &str, arguments: &str) -> Result<(), String> {
     launch(
         name.ok_or("there is no such program on the card")?,
         arguments,
-        Needs::default(),
+        None,
     )
 }
 
@@ -150,8 +191,8 @@ pub fn remove(name: &str) -> Result<bool, String> {
 /// What is known about a program.
 pub struct Info {
     pub name: String,
-    /// It starts with the board.
-    pub is_startup: bool,
+    /// Its place among those that start with the board, if it does.
+    pub place: Option<usize>,
     /// What it waits for when it starts with the board.
     pub needs: Needs,
     pub state: &'static str,
@@ -172,23 +213,23 @@ pub struct Info {
 /// The programs that are on the card or have been started.
 pub fn all() -> Result<Vec<Info>, String> {
     let file = trial::settings().unwrap_or_default();
-    let is_startup = |name: &str| {
-        settings::startup(&file).is_none_or(|mut names| names.any(|other| is_same(other, name)))
-    };
-    let names = on_card().map_err(|error| format!("{DIRECTORY}: {error}"))?;
+    let text = |error| format!("{DIRECTORY}: {error}");
+    let names = on_card().map_err(text)?;
+    let startup = startup(&file).map_err(text)?;
+    let place = |name: &str| startup.iter().position(|other| is_same(other, name));
     STARTED.with(|programs| {
         let started = programs.iter().map(|program| {
             let (state, end) = program.state();
             let is_running = matches!(program.status, Status::Running);
             Info {
                 name: program.name.clone(),
-                is_startup: is_startup(&program.name),
+                place: place(&program.name),
                 needs: settings::needs(&file, &program.name),
                 state,
                 seconds: (timer::uptime_ms() - program.since) / 1000,
                 failures: program.failures,
                 children: program.group.running().saturating_sub(is_running.into()),
-                end: end.into(),
+                end,
                 memory: program.group.memory(),
                 mark: program.group.mark(),
             }
@@ -197,7 +238,7 @@ pub fn all() -> Result<Vec<Info>, String> {
         let idle = names.iter().filter(|name| !is_started(name));
         let idle = idle.map(|name| Info {
             name: name.clone(),
-            is_startup: is_startup(name),
+            place: place(name),
             needs: settings::needs(&file, name),
             state: "idle",
             seconds: 0,
@@ -218,6 +259,7 @@ pub fn list() -> Result<String, String> {
     let lines = all()?.into_iter().map(|info| {
         let Info {
             name,
+            place,
             state,
             seconds,
             failures,
@@ -225,7 +267,7 @@ pub fn list() -> Result<String, String> {
             end,
             ..
         } = info;
-        let startup = if info.is_startup { "startup" } else { "" };
+        let startup = if place.is_some() { "startup" } else { "" };
         format!("{name}\t{startup}\t{state}\t{seconds}\t{failures}\t{children}\t{end}\n")
     });
     Ok(lines.collect())
@@ -236,7 +278,7 @@ fn is_same(name: &str, other: &str) -> bool {
     name.eq_ignore_ascii_case(other)
 }
 
-fn launch(name: &str, arguments: &str, needs: Needs) -> Result<(), String> {
+fn launch(name: &str, arguments: &str, turn: Option<Turn>) -> Result<(), String> {
     let group = Arc::new(Group::new());
     STARTED.with(|programs| {
         let mut others = programs.iter();
@@ -247,11 +289,12 @@ fn launch(name: &str, arguments: &str, needs: Needs) -> Result<(), String> {
             status: Status::Running,
             since: timer::uptime_ms(),
             failures: 0,
+            turn,
         };
         match old {
             Some(index) if programs[index].is_active() => {
                 return Err(match programs[index].status {
-                    Status::Held(what) => format!("it is waiting for {what}"),
+                    Status::Held(wait) => format!("it is waiting for {wait}"),
                     _ => "it is already running".into(),
                 });
             }
@@ -262,7 +305,9 @@ fn launch(name: &str, arguments: &str, needs: Needs) -> Result<(), String> {
     })?;
     let (task_name, arguments) = (String::from(name), String::from(arguments));
     let task = move || {
-        wait_for(needs, &task_name, &group);
+        if let Some(turn) = turn {
+            wait_for(turn, &task_name, &group);
+        }
         keep_running(&task_name, &arguments, &group)
     };
     if !sched::spawn("program", task) {
@@ -277,37 +322,82 @@ fn set_status(name: &str, status: Status) {
     STARTED.with(|programs| {
         if let Some(program) = programs.iter_mut().find(|program| program.name == name) {
             program.failures += u32::from(matches!(status, Status::Waiting(_)));
+            if matches!(status, Status::Ended(_)) {
+                program.turn = None;
+            }
             program.status = status;
             program.since = timer::uptime_ms();
         }
     });
 }
 
-/// Waits for what a program needs before starting, or until it has to stop.
-fn wait_for(needs: Needs, name: &str, group: &Group) {
+/// Waits until a program can start with the board, or until it has to stop.
+fn wait_for(turn: Turn, name: &str, group: &Group) {
     const CHECK_MS: u64 = 100;
-    let has_network = || socket::with_host(|host| host.address()).flatten().is_some();
-    let has_time = || clock::now_ms().is_some();
-    let wait = |what, is_ready: &dyn Fn() -> bool| {
-        if is_ready() {
-            return;
+    /// Those before it normally take very little.
+    const CHECK_TURN_MS: u64 = 10;
+    let Turn { place, needs } = turn;
+    let mut current = None;
+    // Since when nothing but the delay is missing.
+    let mut start = None;
+    while !group.is_stopping() {
+        let has_network = socket::with_host(|host| host.address()).flatten().is_some();
+        let has_time = clock::now_ms().is_some();
+        let missing = |needs: Needs| match needs {
+            Needs { network: true, .. } if !has_network => Some(Wait::Network),
+            Needs { time: true, .. } if !has_time => Some(Wait::Time),
+            _ => None,
+        };
+        // Those that cannot start yet do not hold back the ones after them.
+        let is_next = || {
+            let is_before = |turn: Turn| turn.place < place && missing(turn.needs).is_none();
+            STARTED.with(|programs| {
+                !programs
+                    .iter()
+                    .filter_map(|program| program.turn)
+                    .any(is_before)
+            })
+        };
+        let wait = missing(needs).or_else(|| (!is_next()).then_some(Wait::Turn));
+        let wait = match wait {
+            Some(wait) => {
+                start = None;
+                wait
+            }
+            None => {
+                let start = *start.get_or_insert_with(timer::uptime_ms);
+                if timer::uptime_ms() - start >= u64::from(needs.delay) * 1000 {
+                    break;
+                }
+                Wait::Delay(needs.delay)
+            }
+        };
+        if current != Some(wait) {
+            if wait != Wait::Turn {
+                println!("program {name}: waiting for {wait}");
+            }
+            set_status(name, Status::Held(wait));
+            current = Some(wait);
         }
-        println!("program {name}: waiting for {what}");
-        set_status(name, Status::Held(what));
-        while !is_ready() && !group.is_stopping() {
-            group.sleep_ms(CHECK_MS);
-        }
-    };
-    if needs.network {
-        wait("the network", &has_network);
+        group.sleep_ms(if wait == Wait::Turn {
+            CHECK_TURN_MS
+        } else {
+            CHECK_MS
+        });
     }
-    if needs.time {
-        wait("the time", &has_time);
-    }
-    if (needs.network || needs.time) && !group.is_stopping() {
+    if !group.is_stopping() {
         println!("program {name}: starting");
         set_status(name, Status::Running);
     }
+}
+
+/// Lets the programs after this one start.
+fn pass_turn(name: &str) {
+    STARTED.with(|programs| {
+        if let Some(program) = programs.iter_mut().find(|program| program.name == name) {
+            program.turn = None;
+        }
+    });
 }
 
 /// Runs a program and, each time it fails, starts it again. The more it fails in a row, the
@@ -324,7 +414,9 @@ fn keep_running(name: &str, arguments: &str, group: &Arc<Group>) {
             break format!("{}", Exit::Stopped);
         }
         let start = timer::uptime_ms();
-        let result = Process::load(&path, arguments.into(), group, None).map(Process::run);
+        let result = Process::load(&path, arguments.into(), group, None);
+        pass_turn(name);
+        let result = result.map(Process::run);
         let (end, must_repeat) = match result {
             _ if group.is_stopping() => break format!("{}", Exit::Stopped),
             Ok(exit) => (format!("{exit}"), exit.is_failure()),

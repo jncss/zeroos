@@ -95,25 +95,29 @@ Si la placa no arriba a la xarxa i no hi ha pantalla, aquí es veu per què.
 
 ## Programes
 
-En arrencar, el kernel executa alhora els programes de la carpeta `programs` de la microSD:
+En arrencar, el kernel engega els programes de la carpeta `programs` de la microSD:
 els fitxers acabats en `.elf`. Per triar-los, posa'n els noms al `settings.txt`:
 
     programs.startup=hello,web
 
-Sense aquesta línia, els executa tots; sense res després del `=`, cap. S'executen en mode
+S'engeguen un darrere l'altre, en aquest ordre, i després funcionen tots alhora. Sense aquesta línia,
+s'engeguen tots, tal com són a la targeta; sense res després del `=`, cap. S'executen en mode
 usuari (EL0): cadascun només veu la seva memòria, i el kernel l'atura si prova de fer res
 més. Si un programa falla (el kernel l'atura, o acaba amb un codi diferent de 0), el kernel el
 torna a engegar: al cap d'1 segon, després de 2, de 4, i així fins a 5 minuts, o d'1 segon un
 altre cop si havia funcionat un minut. Els que engega un altre programa són cosa seva.
 
-Els programes s'engeguen de seguida, uns segons abans que hi hagi xarxa. Cadascun també pot esperar que
-la placa tingui adreça, que sàpiga la data i l'hora, o totes dues coses. Es marca a "Programs", a la
-pàgina d'administració, o a la configuració:
+Els programes s'engeguen uns segons abans que hi hagi xarxa. Cadascun també pot esperar que la placa
+tingui adreça, que sàpiga la data i l'hora, o totes dues coses, i després uns segons més (fins a 3600) des
+que ha arrencat l'anterior. L'ordre i tot això es canvien a "Programs", a la pàgina d'administració, o a
+la configuració:
 
     programs.network=web,client
     programs.time=client
+    programs.delay=web:5
 
-Els altres no els esperen. L'hora ve d'internet, just després de la xarxa: si no n'hi ha, un programa
+Mentre un programa espera la xarxa o l'hora, els de darrere passen; mentre espera el seu retard, també
+s'esperen. L'hora ve d'internet, just després de la xarxa: si no n'hi ha, un programa
 que espera l'hora no arrenca, si no es reinicia a mà.
 
 A `programs` només n'hi ha un: `hello`, el més petit, que escriu "Hello, world!". A `examples` n'hi
@@ -583,9 +587,10 @@ amb `#` són comentaris. El fitxer es pot canviar a "Settings", a la pàgina d'a
 | `net.dns`          | Servidor de noms, amb una adreça fixa                | El router                     |
 | `time.ntp`         | Servidor de l'hora                                   | `pool.ntp.org`                |
 | `time.zone`        | Zona horària, com `Europe/Madrid`                    | La del país, o UTC            |
-| `programs.startup` | Programes que s'engeguen amb la placa, entre comes   | Tots els de `programs`        |
+| `programs.startup` | Programes que s'engeguen amb la placa, en ordre      | Tots els de `programs`        |
 | `programs.network` | Quins esperen la xarxa per arrencar                  | No n'espera cap               |
 | `programs.time`    | Quins esperen la data i l'hora per arrencar          | No n'espera cap               |
+| `programs.delay`   | Segons després de l'anterior, com `web:5`            | Sense retard                  |
 | `update.key`       | Clau de l'ordinador                                  | Res no va des de l'ordinador  |
 | `admin.user`       | Usuari de la pàgina d'administració                  | No hi ha pàgina               |
 | `admin.password`   | La seva contrasenya, de 8 a 64 caràcters             | No hi ha pàgina               |
