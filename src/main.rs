@@ -42,7 +42,7 @@ mod wifi;
 mod wpa;
 mod zone;
 
-use alloc::{format, string::String, sync::Arc};
+use alloc::{format, string::String, sync::Arc, vec::Vec};
 use clock::Moment;
 use core::{
     arch::{asm, global_asm},
@@ -62,8 +62,10 @@ use zone::Zone;
 
 global_asm!(include_str!("boot.s"));
 
-/// Directory of the microSD card with the programs that run at boot.
+/// Directory of the microSD card with the programs.
 const PROGRAMS: &str = "programs";
+/// The kernel itself. It must match the one in sd/config.txt.
+const KERNEL: &str = "system/kernel8.img";
 
 /// `boot.s` jumps here with the stack and .bss ready, on core 0 and in EL1.
 #[unsafe(no_mangle)]
@@ -204,13 +206,17 @@ fn show_card(clock: Option<u32>) -> Result<(), fat::Error> {
     }
 
     // The file the kernel was loaded from must be identical to memory.
-    let same = fat::read("kernel8.img")?.starts_with(mmu::kernel_image());
-    let verdict = if same { "matches" } else { "DIFFERS from" };
-    println!("kernel8.img: {verdict} the running kernel");
+    match fat::read(KERNEL) {
+        Ok(file) if file.starts_with(mmu::kernel_image()) => {
+            println!("{KERNEL}: matches the running kernel");
+        }
+        Ok(_) => println!("{KERNEL}: DIFFERS from the running kernel"),
+        Err(error) => println!("{KERNEL}: {error}"),
+    }
     Ok(())
 }
 
-/// Task: starts the Wi-Fi and keeps the connection to the network in `wifi.txt`.
+/// Task: starts the Wi-Fi and keeps the connection to the network in `settings.txt`.
 fn start_wifi(clock: Option<u32>) {
     let chip = match wifi::identify(clock) {
         Ok(chip) => chip,
@@ -236,9 +242,21 @@ fn read_settings() -> Option<Settings> {
         Ok(file) => file,
         Err(error) => {
             println!("wifi: {}: {error}; only scanning", settings::FILE);
+            if fat::open(settings::OLD_FILE).is_ok() {
+                let (old, new) = (settings::OLD_FILE, settings::FILE);
+                println!("wifi: {old} is now called {new}: rename it");
+            }
+            if fat::open(settings::MISPLACED_FILE).is_ok() {
+                let file = settings::MISPLACED_FILE;
+                println!("wifi: found {file}: move it out of system, next to config.txt");
+            }
             return None;
         }
     };
+    let unknown = settings::unknown_lines(&file);
+    if !unknown.is_empty() {
+        println!("{}: ignoring unknown lines: {unknown:?}", settings::FILE);
+    }
     Settings::parse(&file)
         .inspect_err(|error| println!("wifi: {}: {error}", settings::FILE))
         .ok()
@@ -382,27 +400,17 @@ fn random_number() -> u64 {
     random::bytes().map_or(timer::uptime_ms(), u64::from_le_bytes)
 }
 
-/// Starts at once all the programs in the `programs` directory of the microSD card.
+/// Starts at once the programs chosen in the settings or, if they do not say anything,
+/// all of them.
 fn start_programs() -> Result<(), fat::Error> {
-    let entries = match fat::list(PROGRAMS) {
-        Err(fat::Error::NotFound) => {
-            println!("programs: there is no {PROGRAMS} directory");
-            return Ok(());
-        }
-        result => result?,
+    let file = fat::read(settings::FILE).unwrap_or_default();
+    let names = match settings::startup(&file) {
+        Some(names) => names.map(String::from).collect(),
+        None => list_programs()?,
     };
-    for entry in entries {
-        let Some((name, extension)) = entry.name.rsplit_once('.') else {
-            continue;
-        };
-        // Those starting with a dot are hidden: macOS creates them.
-        let is_program = extension.eq_ignore_ascii_case("elf") && !name.starts_with('.');
-        if entry.is_directory || !is_program {
-            continue;
-        }
-        let path = format!("{PROGRAMS}/{}", entry.name);
-        let name = String::from(name);
+    for name in names {
         let started = sched::spawn("program", move || {
+            let path = format!("{PROGRAMS}/{name}.elf");
             match Process::load(&path, String::new()).map(Process::run) {
                 Ok(exit) => println!("program {name}: {exit}"),
                 Err(error) => println!("program {name}: {error}"),
@@ -413,6 +421,25 @@ fn start_programs() -> Result<(), fat::Error> {
         }
     }
     Ok(())
+}
+
+/// Names of the programs on the microSD card, without the extension.
+fn list_programs() -> Result<Vec<String>, fat::Error> {
+    let entries = match fat::list(PROGRAMS) {
+        Err(fat::Error::NotFound) => {
+            println!("programs: there is no {PROGRAMS} directory");
+            return Ok(Vec::new());
+        }
+        result => result?,
+    };
+    let files = entries.iter().filter(|entry| !entry.is_directory);
+    let names = files.filter_map(|entry| {
+        let (name, extension) = entry.name.rsplit_once('.')?;
+        // Those starting with a dot are hidden: macOS creates them.
+        let is_program = extension.eq_ignore_ascii_case("elf") && !name.starts_with('.');
+        is_program.then(|| name.into())
+    });
+    Ok(names.collect())
 }
 
 fn current_el() -> u64 {

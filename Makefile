@@ -14,7 +14,7 @@ HOST    := $(shell rustc -vV | sed -n 's/^host: //p')
 LLVM    := $(shell rustc --print sysroot)/lib/rustlib/$(HOST)/bin
 
 # Card for QEMU: a 63 MB FAT32 partition with the same content as build/sdcard,
-# except for the firmware.
+# except for the firmware and the settings.
 SDIMG   := build/sd.img
 
 .PHONY: all qemu sdcard objdump timezones clean FORCE
@@ -47,17 +47,19 @@ $(SDIMG): $(IMG) sd/config.txt $(PROGRAMS)
 	truncate -s 64M $@
 	echo 'start=2048, type=c' | sfdisk -q $@
 	mkfs.fat -F 32 --offset 2048 $@ 64512 > /dev/null
-	mcopy -i $@@@1M $(IMG) sd/config.txt ::/
-	mmd -i $@@@1M ::/programs
+	mmd -i $@@@1M ::/programs ::/system
+	mcopy -i $@@@1M sd/config.txt ::/
+	mcopy -i $@@@1M $(IMG) ::/system/
 	mcopy -i $@@@1M $(PROGRAMS) ::/programs/
 
 # Leaves in build/sdcard everything that has to be copied to the microSD card.
 sdcard: $(IMG) $(PROGRAMS) $(FW) $(WIFI)
-	@mkdir -p $(SDCARD)/programs $(SDCARD)/firmware
-	cp $(IMG) $(FW) sd/config.txt sd/wifi-example.txt $(SDCARD)/
+	@mkdir -p $(SDCARD)/programs $(SDCARD)/system/wifi
+	cp $(FW) sd/config.txt $(SDCARD)/
 	cp $(PROGRAMS) $(SDCARD)/programs/
-	cp $(WIFI) $(SDCARD)/firmware/
-	@ls -l $(SDCARD) $(SDCARD)/programs $(SDCARD)/firmware
+	cp $(IMG) sd/settings-example.txt $(SDCARD)/system/
+	cp $(WIFI) $(SDCARD)/system/wifi/
+	@ls -l $(SDCARD) $(SDCARD)/programs $(SDCARD)/system $(SDCARD)/system/wifi
 
 build/firmware/%:
 	@mkdir -p $(@D)

@@ -20,10 +20,10 @@ use core::{cmp::Reverse, fmt};
 
 /// Files for revision 2 of the 43430, which Broadcom calls 43436.
 const CHIP: (u16, u8) = (43430, 2);
-const FIRMWARE: &str = "firmware/brcmfmac43436-sdio.bin";
-const SETTINGS: &str = "firmware/brcmfmac43436-sdio.txt";
+const FIRMWARE: &str = "system/wifi/brcmfmac43436-sdio.bin";
+const SETTINGS: &str = "system/wifi/brcmfmac43436-sdio.txt";
 /// Power and channels allowed in each country.
-const REGULATIONS: &str = "firmware/brcmfmac43436-sdio.clm_blob";
+const REGULATIONS: &str = "system/wifi/brcmfmac43436-sdio.clm_blob";
 
 /// Header of all packets, and the one that commands add.
 const PACKET_HEADER: usize = 12;
@@ -111,7 +111,7 @@ pub enum Cause {
 }
 
 impl Error {
-    /// Whether `wifi.txt` most likely needs to be changed.
+    /// Whether `settings.txt` most likely needs to be changed.
     pub fn is_settings(&self) -> bool {
         matches!(self.cause, Cause::NoWpa2 | Cause::WrongPassword(_))
     }

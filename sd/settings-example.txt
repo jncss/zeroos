@@ -1,0 +1,24 @@
+# Copy this file as settings.txt, in the root of the microSD card, and fill in the settings
+# of your Wi-Fi network. It must be a 2.4 GHz network that accepts WPA2.
+#
+# The password is not encrypted: anyone who has the card can read it.
+wifi.country=ES
+wifi.ssid=your-network
+wifi.password=your-password
+
+# Optional: fixed IP address. Without it, the board asks the router for one. Choose one that
+# the router does not give to anybody, and remove the # from both lines.
+#net.address=192.168.1.50/24
+#net.gateway=192.168.1.1
+# Also optional, with a fixed IP: the name server (DNS). Without it, the router (gateway) is used.
+#net.dns=192.168.1.1
+
+# Optional: server that is asked for the time, by name or address. Without it, pool.ntp.org.
+#time.ntp=pool.ntp.org
+# Optional: time zone. Without it, that of the country if it uses Central European Time, or
+# else UTC.
+#time.zone=Europe/Madrid
+
+# Optional: programs that start with the board, separated by commas and without ".elf".
+# Without this line, all of them; with nothing after the =, none.
+#programs.startup=hello,files

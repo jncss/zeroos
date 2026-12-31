@@ -25,8 +25,18 @@ crea una microSD de prueba, `build/sd.img`, y para ello necesita `sfdisk`, `mkfs
 
 1. Formatea la primera partición de una microSD (tabla MBR) en FAT32.
 2. Copia el **contenido** de `build/sdcard/` en la raíz, con las carpetas `programs` y
-   `firmware`.
+   `system`.
 3. Conecta el monitor al puerto mini-HDMI y alimenta la placa.
+
+Todo queda ordenado así:
+
+    bootcode.bin, start.elf, fixup.dat, config.txt   la placa los quiere aquí
+    settings.txt                                     tu configuración
+    programs/                                        tus programas
+    system/                                          el kernel y sus archivos
+
+Para actualizar zeroos, sustituye la carpeta `system`. De vez en cuando también pueden
+cambiar el `config.txt` o los programas de ejemplo.
 
 Debe salir el texto en la pantalla, con la lista de archivos de la microSD, y el LED verde
 debe hacer un ciclo por segundo. Si el LED parpadea pero no sale nada, el problema está en la
@@ -69,7 +79,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/wpa.rs`      | Negociación de claves con la red Wi-Fi (WPA2)              |
 | `src/crypto.rs`   | SHA-1, HMAC, PBKDF2 y AES, para WPA2                       |
 | `src/random.rs`   | Generador de números aleatorios del chip                   |
-| `src/settings.rs` | Lectura de `wifi.txt`                                      |
+| `src/settings.rs` | Lectura de `settings.txt`                                  |
 | `src/scan.rs`     | Lectura de las redes Wi-Fi encontradas                     |
 | `src/chip.rs`     | Identificación y arranque del chip Wi-Fi                   |
 | `src/sdio.rs`     | Comunicación con dispositivos SDIO                         |
@@ -121,8 +131,8 @@ datos compartidos se deben proteger:
 
 ## Memoria dinámica
 
-`Box`, `Vec`, `String`, `format!` y el resto del crate `alloc` funcionan desde cualquier tarea
-y núcleo:
+`Box`, `Vec`, `String`, `format!` y el resto del crate `alloc` funcionan desde cualquier
+tarea y núcleo:
 
     use alloc::{format, vec::Vec};
 
@@ -135,9 +145,14 @@ limpiar o invalidar explícitamente.
 
 ## Programas
 
-Al arrancar, el kernel ejecuta a la vez todos los archivos `.elf` de la carpeta `programs` de
-la microSD. Se ejecutan en modo usuario (EL0): cada uno solo ve su memoria, y el kernel lo
-detiene si intenta hacer algo más. Hay cuatro de ejemplo:
+Al arrancar, el kernel ejecuta a la vez los programas de la carpeta `programs` de la microSD:
+los archivos acabados en `.elf`. Para elegirlos, pon sus nombres en `settings.txt`:
+
+    programs.startup=hello,files
+
+Sin esta línea, los ejecuta todos; sin nada después del `=`, ninguno. Se ejecutan en modo
+usuario (EL0): cada uno solo ve su memoria, y el kernel lo detiene si intenta hacer algo
+más. Hay cuatro de ejemplo:
 
 - `hello` escribe y duerme.
 - `files` lista una carpeta de la microSD y lee un archivo de ella.
@@ -175,7 +190,8 @@ La biblioteca, `programs`, ofrece:
     let resultado = hijo.wait()?;                        // Exit::Code(0) si ha ido bien
     let texto = process::arguments();                    // en el otro programa
 
-Todo esto se hace con llamadas al kernel, descritas en `programs/src/abi.rs`. Los límites son:
+Todo esto se hace con llamadas al kernel, descritas en `programs/src/abi.rs`. Los límites
+son:
 
 - 255 programas en marcha, y 16 archivos, carpetas o programas abiertos por cada uno.
 - 64 KB de pila por programa.
@@ -203,23 +219,25 @@ El kernel identifica el chip, arranca su firmware, muestra la versión y la dire
 hace una lista de las redes de 2,4 GHz que encuentra, de más fuerte a más débil. Para
 buscarlas solo escucha: no emite nada.
 
-Después se conecta a la red que diga el archivo `wifi.txt` de la raíz de la microSD, y se
-vuelve a conectar si se corta. Para crear el archivo, copia `wifi-example.txt` con el nombre
-`wifi.txt` y cambia los datos:
+Después se conecta a la red que diga el archivo `settings.txt` de la raíz de la microSD, y se
+vuelve a conectar si se corta. Para crear el archivo, copia
+`system/settings-example.txt` a la raíz, junto a `config.txt`, con el nombre
+`settings.txt`, y cambia los datos:
 
-    country=ES
-    ssid=nombre-de-la-red
-    password=tu-contraseña
+    wifi.country=ES
+    wifi.ssid=nombre-de-la-red
+    wifi.password=tu-contraseña
 
-El país (`country`) decide los canales y la potencia con que puede emitir. La contraseña queda
-**sin cifrar**: la puede leer quien tenga la tarjeta, y también los programas que se ejecuten
-en ella. Si puedes, usa una red de invitados. Sin `wifi.txt`, solo se buscan redes.
+El país (`wifi.country`) decide los canales y la potencia con que puede emitir. La
+contraseña queda **sin cifrar**: la puede leer quien tenga la tarjeta, y también los
+programas que se ejecuten en ella. Si puedes, usa una red de invitados. Sin `settings.txt`,
+solo se buscan redes.
 
-La red debe aceptar WPA2 con contraseña (WPA2 o WPA2/3) y cifrado AES. No funciona con las que
-son solo WPA3, las abiertas ni las de nombre oculto.
+La red debe aceptar WPA2 con contraseña (WPA2 o WPA2/3) y cifrado AES. No funciona con las
+que son solo WPA3, las abiertas ni las de nombre oculto.
 
-Una vez conectada, pide una dirección IP al router (DHCP) y la muestra en la pantalla. Con esa
-dirección puedes comprobar desde otro ordenador de la misma red que la placa está ahí:
+Una vez conectada, pide una dirección IP al router (DHCP) y la muestra en la pantalla. Con
+esa dirección puedes comprobar desde otro ordenador de la misma red que la placa está ahí:
 
     ping 192.168.1.42
 
@@ -229,16 +247,17 @@ cambiar nada, pero la puede ver cualquiera que esté en la red. Para actualizarl
 cargarla.
 
 Si quieres que la dirección sea siempre la misma, resérvala en el router o añádela al
-`wifi.txt`:
+`settings.txt`:
 
-    address=192.168.1.50/24
-    gateway=192.168.1.1
+    net.address=192.168.1.50/24
+    net.gateway=192.168.1.1
 
-El `/24` dice qué parte de la dirección es de la red; si no está, vale 24. El `gateway` es la
-puerta de enlace, casi siempre el router. Elige una dirección que el router no dé a nadie.
-Antes de usarla, la placa pregunta durante unos segundos si ya la tiene alguien; si es así, no
-la usa y lo vuelve a mirar cada minuto. Con una dirección fija, los nombres de internet los
-pregunta al gateway; si quieres otro servidor, añade `dns=1.1.1.1`, por ejemplo.
+El `/24` dice qué parte de la dirección es de la red; si no está, vale 24. El `net.gateway`
+es la puerta de enlace, casi siempre el router. Elige una dirección que el router no dé a
+nadie. Antes de usarla, la placa pregunta durante unos segundos si ya la tiene alguien; si
+es así, no la usa y lo vuelve a mirar cada minuto. Con una dirección fija, los nombres de
+internet los pregunta al gateway; si quieres otro servidor, añade `net.dns=1.1.1.1`, por
+ejemplo.
 
 Cuando pide la dirección, en la lista de dispositivos del router sale con el nombre `zeroos`.
 Muchas redes de invitados no dejan que los dispositivos se vean entre ellos: la placa tiene
@@ -247,16 +266,16 @@ a trozos. Los programas todavía no pueden usar la red.
 
 La placa no tiene reloj propio. Cuando tiene dirección, pide la hora a un servidor (NTP) y
 muestra la fecha y la hora. Las vuelve a ajustar cada 6 horas. El servidor y la zona horaria
-se pueden elegir en `wifi.txt`:
+se pueden elegir en `settings.txt`:
 
-    ntp=pool.ntp.org
-    timezone=Europe/Madrid
+    time.ntp=pool.ntp.org
+    time.zone=Europe/Madrid
 
-`ntp` es un nombre o una dirección IP. Si no está, usa `pool.ntp.org`, un grupo de servidores
-públicos. `timezone` es un nombre de la
-[lista habitual](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), y ya incluye
-el cambio de verano. Si no está, vale la hora central europea si el país la usa (para ES, la
-de la península; para Canarias, pon `Atlantic/Canary`); si no, UTC.
+`time.ntp` es un nombre o una dirección IP. Si no está, usa `pool.ntp.org`, un grupo de
+servidores públicos. `time.zone` es un nombre de la [lista
+habitual](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), y ya incluye el
+cambio de verano. Si no está, vale la hora central europea si el país la usa (para ES, la de
+la península; para Canarias, pon `Atlantic/Canary`); si no, UTC.
 
 La hora no va cifrada: no sirve para nada que dependa de que sea segura. Las reglas de las
 zonas están en `src/timezones.txt`; si un país las cambia, `make timezones` actualiza el
@@ -264,7 +283,7 @@ archivo con las de tu ordenador.
 
 QEMU no simula el chip, y sale `the chip does not answer`.
 
-El chip necesita tres archivos, que debe encontrar en la carpeta `firmware` de la microSD.
+El chip necesita tres archivos, que debe encontrar en la carpeta `system/wifi` de la microSD.
 `make sdcard` los descarga del repositorio de Raspberry Pi OS; son de Broadcom y no forman
 parte de este proyecto. Sirven para la revisión 2 del chip 43430 (43436), la de algunas Zero
 2 W. Si la tuya lleva otra, saldrá `firmware: unknown chip`.

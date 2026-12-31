@@ -21,9 +21,19 @@ also creates a test microSD card, `build/sd.img`, and for that it needs `sfdisk`
 ## On the board
 
 1. Format the first partition of a microSD card (MBR table) as FAT32.
-2. Copy the **content** of `build/sdcard/` to its root, with the `programs` and `firmware`
+2. Copy the **content** of `build/sdcard/` to its root, with the `programs` and `system`
    directories.
 3. Connect the monitor to the mini-HDMI port and power the board.
+
+Everything is laid out like this:
+
+    bootcode.bin, start.elf, fixup.dat, config.txt   required here by the board
+    settings.txt                                     your settings
+    programs/                                        your programs
+    system/                                          the kernel and its files
+
+To update zeroos, replace the `system` directory. Now and then, `config.txt` or the example
+programs may also change.
 
 The text should show up on the screen, with the list of files on the microSD card, and the
 green LED should blink once per second. If the LED blinks but nothing shows up, the problem
@@ -66,7 +76,7 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/wpa.rs`      | Key negotiation with the Wi-Fi network (WPA2)              |
 | `src/crypto.rs`   | SHA-1, HMAC, PBKDF2 and AES, for WPA2                      |
 | `src/random.rs`   | Random number generator of the chip                        |
-| `src/settings.rs` | Reading `wifi.txt`                                         |
+| `src/settings.rs` | Reading `settings.txt`                                     |
 | `src/scan.rs`     | Parsing the Wi-Fi networks found                           |
 | `src/chip.rs`     | Identifying and booting the Wi-Fi chip                     |
 | `src/sdio.rs`     | Communication with SDIO devices                            |
@@ -132,9 +142,14 @@ or invalidated explicitly.
 
 ## Programs
 
-At boot, the kernel runs at once all the `.elf` files in the `programs` directory of the
-microSD card. They run in user mode (EL0): each one only sees its own memory, and the kernel
-stops it if it tries to do anything else. There are four examples:
+At boot, the kernel runs at once the programs in the `programs` directory of the microSD
+card: the files ending in `.elf`. To choose them, add their names to `settings.txt`:
+
+    programs.startup=hello,files
+
+Without this line, all of them run; with nothing after the `=`, none. They run in user mode
+(EL0): each one only sees its own memory, and the kernel stops it if it tries to do anything
+else. There are four examples:
 
 - `hello` prints and sleeps.
 - `files` lists a directory of the microSD card and reads a file from it.
@@ -199,17 +214,18 @@ The kernel identifies the chip, starts its firmware, shows its version and MAC a
 lists the 2.4 GHz networks it finds, from strongest to weakest. To find them it only listens:
 it does not transmit anything.
 
-Then it connects to the network given in the file `wifi.txt`, in the root of the microSD
+Then it connects to the network given in the file `settings.txt`, in the root of the microSD
 card, and connects again if the connection is lost. To create the file, copy
-`wifi-example.txt` as `wifi.txt` and change the settings:
+`system/settings-example.txt` to the root, next to `config.txt`, with the name
+`settings.txt`, and change the settings:
 
-    country=ES
-    ssid=your-network
-    password=your-password
+    wifi.country=ES
+    wifi.ssid=your-network
+    wifi.password=your-password
 
 The country determines the channels and power it may use to transmit. The password is **not
 encrypted**: anyone who has the card can read it, and so can the programs that run on it. If
-you can, use a guest network. Without `wifi.txt`, it only looks for networks.
+you can, use a guest network. Without `settings.txt`, it only looks for networks.
 
 The network must accept WPA2 with a password (WPA2 or WPA2/3) and AES encryption. WPA3-only,
 open and hidden networks do not work.
@@ -224,16 +240,17 @@ version, how long the board has been running, the time and the free memory. It i
 but anybody on the network can see it. Reload it to update it.
 
 If you want the address to be always the same, reserve it on the router or add it to
-`wifi.txt`:
+`settings.txt`:
 
-    address=192.168.1.50/24
-    gateway=192.168.1.1
+    net.address=192.168.1.50/24
+    net.gateway=192.168.1.1
 
 `/24` tells which part of the address belongs to the network; if it is missing, 24 is used.
-The `gateway` is almost always the router. Choose an address that the router does not give to
-anybody. Before using it, the board asks for a few seconds whether somebody already has it;
-if so, it does not take it and checks again every minute. With a fixed address, internet
-names are asked to the gateway; if you want another server, add `dns=1.1.1.1`, for example.
+The `net.gateway` is almost always the router. Choose an address that the router does not
+give to anybody. Before using it, the board asks for a few seconds whether somebody already
+has it; if so, it does not take it and checks again every minute. With a fixed address,
+internet names are asked to the gateway; if you want another server, add `net.dns=1.1.1.1`,
+for example.
 
 When it asks for its address, it shows up as `zeroos` in the router's list of devices. Many
 guest networks do not let devices see each other: the board gets an address there, but pings
@@ -242,13 +259,13 @@ Programs cannot use the network yet.
 
 The board has no clock of its own. Once it has an address, it asks a time server (NTP) and
 shows the date and time. It adjusts them again every 6 hours. The server and the time zone
-can be chosen in `wifi.txt`:
+can be chosen in `settings.txt`:
 
-    ntp=pool.ntp.org
-    timezone=Europe/Madrid
+    time.ntp=pool.ntp.org
+    time.zone=Europe/Madrid
 
-`ntp` is a name or an IP address. Without it, `pool.ntp.org` is used, a group of public
-servers. `timezone` is a name from the
+`time.ntp` is a name or an IP address. Without it, `pool.ntp.org` is used, a group of public
+servers. `time.zone` is a name from the
 [usual list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), and includes
 daylight saving. Without it, Central European Time is used if the country does (for ES, that
 of the mainland; for the Canary Islands, set `Atlantic/Canary`); otherwise, UTC.
@@ -259,7 +276,7 @@ rules of the time zones are in `src/timezones.txt`; if a country changes them,
 
 QEMU does not simulate the chip, and shows `the chip does not answer`.
 
-The chip needs three files, which it must find in the `firmware` directory of the microSD
+The chip needs three files, which it must find in the `system/wifi` directory of the microSD
 card. `make sdcard` downloads them from the Raspberry Pi OS repository; they belong to
 Broadcom and are not part of this project. They are for revision 2 of the 43430 chip (43436),
 the one on some Zero 2 W boards. If yours has a different one, it will show

@@ -1,4 +1,6 @@
 /target
 /build
-# Wi-Fi network settings: they contain the password.
+# Settings of the board: they contain the password of the Wi-Fi network. The second one is
+# the old name.
+settings.txt
 wifi.txt

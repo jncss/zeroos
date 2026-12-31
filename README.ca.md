@@ -24,8 +24,18 @@ una microSD de prova, `build/sd.img`, i per això necessita `sfdisk`, `mkfs.fat`
 
 1. Formata la primera partició d'una microSD (taula MBR) en FAT32.
 2. Copia-hi el **contingut** de `build/sdcard/`, a l'arrel, amb les carpetes
-   `programs` i `firmware`.
+   `programs` i `system`.
 3. Connecta el monitor al port mini-HDMI i alimenta la placa.
+
+Tot queda ordenat així:
+
+    bootcode.bin, start.elf, fixup.dat, config.txt   la placa els vol aquí
+    settings.txt                                     la teva configuració
+    programs/                                        els teus programes
+    system/                                          el kernel i els seus fitxers
+
+Per actualitzar zeroos, substitueix la carpeta `system`. De tant en tant també poden canviar
+el `config.txt` o els programes d'exemple.
 
 Ha de sortir el text a la pantalla, amb la llista de fitxers de la microSD, i el LED
 verd ha de fer un cicle per segon. Si el LED parpelleja però no surt res, el problema és a
@@ -68,7 +78,7 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/wpa.rs`    | Negociació de claus amb la xarxa Wi-Fi (WPA2)               |
 | `src/crypto.rs` | SHA-1, HMAC, PBKDF2 i AES, per a WPA2                       |
 | `src/random.rs` | Generador de números a l'atzar del xip                      |
-| `src/settings.rs`| Lectura de `wifi.txt`                                      |
+| `src/settings.rs`| Lectura de `settings.txt`                                  |
 | `src/scan.rs`   | Lectura de les xarxes Wi-Fi trobades                        |
 | `src/chip.rs`   | Identificació i arrencada del xip Wi-Fi                     |
 | `src/sdio.rs`   | Comunicació amb dispositius SDIO                            |
@@ -134,9 +144,14 @@ l'ARM) s'haurà de netejar o invalidar explícitament.
 
 ## Programes
 
-En arrencar, el kernel executa alhora tots els fitxers `.elf` de la carpeta `programs`
-de la microSD. S'executen en mode usuari (EL0): cadascun només veu la seva memòria, i
-el kernel l'atura si prova de fer res més. N'hi ha quatre d'exemple:
+En arrencar, el kernel executa alhora els programes de la carpeta `programs` de la microSD:
+els fitxers acabats en `.elf`. Per triar-los, posa'n els noms al `settings.txt`:
+
+    programs.startup=hello,files
+
+Sense aquesta línia, els executa tots; sense res després del `=`, cap. S'executen en mode
+usuari (EL0): cadascun només veu la seva memòria, i el kernel l'atura si prova de fer res
+més. N'hi ha quatre d'exemple:
 
 - `hello` escriu i dorm.
 - `files` llista una carpeta de la microSD i en llegeix un fitxer.
@@ -202,18 +217,19 @@ El kernel identifica el xip, n'engega el firmware, en mostra la versió i l'adre
 fa una llista de les xarxes de 2,4 GHz que troba, de més forta a més fluixa. Per
 buscar-les només escolta: no emet res.
 
-Després es connecta a la xarxa que digui el fitxer `wifi.txt` de l'arrel de la microSD, i
-s'hi torna a connectar si es talla. Per crear el fitxer, copia `wifi-example.txt` amb el
-nom `wifi.txt` i canvia-hi les dades:
+Després es connecta a la xarxa que digui el fitxer `settings.txt` de l'arrel de la microSD, i
+s'hi torna a connectar si es talla. Per crear el fitxer, copia
+`system/settings-example.txt` a l'arrel, al costat del `config.txt`, amb el nom
+`settings.txt`, i canvia-hi les dades:
 
-    country=ES
-    ssid=nom-de-la-xarxa
-    password=la-teva-contrasenya
+    wifi.country=ES
+    wifi.ssid=nom-de-la-xarxa
+    wifi.password=la-teva-contrasenya
 
-El país (`country`) decideix els canals i la potència amb què pot emetre. La contrasenya queda
-**sense xifrar**: la pot llegir qui tingui la targeta, i també els programes que s'hi
-executin. Si pots, fes servir una xarxa de convidats. Sense `wifi.txt`, només es busquen
-xarxes.
+El país (`wifi.country`) decideix els canals i la potència amb què pot emetre. La
+contrasenya queda **sense xifrar**: la pot llegir qui tingui la targeta, i també els
+programes que s'hi executin. Si pots, fes servir una xarxa de convidats. Sense
+`settings.txt`, només es busquen xarxes.
 
 La xarxa ha d'acceptar WPA2 amb contrasenya (WPA2 o WPA2/3) i xifratge AES. No funciona
 amb les que són només WPA3, les obertes ni les de nom ocult.
@@ -230,16 +246,16 @@ canviar res, però la pot veure tothom qui sigui a la xarxa. Per actualitzar-la,
 carregar.
 
 Si vols que l'adreça sigui sempre la mateixa, reserva-la al router o afegeix-la al
-`wifi.txt`:
+`settings.txt`:
 
-    address=192.168.1.50/24
-    gateway=192.168.1.1
+    net.address=192.168.1.50/24
+    net.gateway=192.168.1.1
 
-El `/24` diu quina part de l'adreça és de la xarxa; si no hi és, val 24. El `gateway` és
+El `/24` diu quina part de l'adreça és de la xarxa; si no hi és, val 24. El `net.gateway` és
 la porta d'enllaç, gairebé sempre el router. Tria una adreça que el router no doni a
 ningú. Abans de fer-la servir, la placa pregunta uns segons si ja la té algú; si és així,
 no l'agafa i ho torna a mirar cada minut. Amb una adreça fixa, els noms d'internet els
-pregunta al gateway; si vols un altre servidor, afegeix-hi `dns=1.1.1.1`, per exemple.
+pregunta al gateway; si vols un altre servidor, afegeix-hi `net.dns=1.1.1.1`, per exemple.
 
 Quan demana l'adreça, a la llista d'aparells del router surt amb el nom `zeroos`. Moltes
 xarxes de convidats no deixen que els aparells es vegin entre ells: la placa hi té adreça,
@@ -248,16 +264,16 @@ trossos. Els programes encara no poden fer servir la xarxa.
 
 La placa no té rellotge propi. Quan té adreça, demana l'hora a un servidor (NTP) i mostra la
 data i l'hora. S'hi torna a ajustar cada 6 hores. El servidor i la zona horària es poden
-triar al `wifi.txt`:
+triar al `settings.txt`:
 
-    ntp=pool.ntp.org
-    timezone=Europe/Madrid
+    time.ntp=pool.ntp.org
+    time.zone=Europe/Madrid
 
-`ntp` és un nom o una adreça IP. Si no hi és, fa servir `pool.ntp.org`, un grup de servidors
-públics. `timezone` és un nom de la
-[llista habitual](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), i ja inclou
-el canvi d'estiu. Si no hi és, val l'hora central europea si el país la fa servir (per a ES,
-la de la península; per a les Canàries, posa-hi `Atlantic/Canary`); si no, UTC.
+`time.ntp` és un nom o una adreça IP. Si no hi és, fa servir `pool.ntp.org`, un grup de
+servidors públics. `time.zone` és un nom de la [llista
+habitual](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), i ja inclou el
+canvi d'estiu. Si no hi és, val l'hora central europea si el país la fa servir (per a ES, la
+de la península; per a les Canàries, posa-hi `Atlantic/Canary`); si no, UTC.
 
 L'hora no va xifrada: no serveix per a res que depengui que sigui segura. Les regles de les
 zones són a `src/timezones.txt`; si un país les canvia, `make timezones` actualitza el fitxer
@@ -265,7 +281,7 @@ amb les del teu ordinador.
 
 QEMU no simula el xip, i hi surt `the chip does not answer`.
 
-El xip necessita tres fitxers, que ha de trobar a la carpeta `firmware` de la microSD.
+El xip necessita tres fitxers, que ha de trobar a la carpeta `system/wifi` de la microSD.
 `make sdcard` els baixa del repositori de Raspberry Pi OS; són de Broadcom i no formen
 part d'aquest projecte. Serveixen per a la revisió 2 del xip 43430 (43436), la d'algunes
 Zero 2 W. Si la teva en porta una altra, sortirà `firmware: unknown chip`.

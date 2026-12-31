@@ -1,4 +1,4 @@
-//! Wi-Fi network settings, which are written in a file on the microSD card.
+//! Settings of the board, which are written in a file on the microSD card.
 
 use crate::{
     dns,
@@ -6,11 +6,29 @@ use crate::{
     ntp,
     zone::Zone,
 };
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use core::{fmt, net::Ipv4Addr};
 
-pub const FILE: &str = "wifi.txt";
+pub const FILE: &str = "settings.txt";
+/// Name it had before.
+pub const OLD_FILE: &str = "wifi.txt";
+/// Where it is easily left by mistake, because the example is there.
+pub const MISPLACED_FILE: &str = "system/settings.txt";
 
+/// Names of all the settings.
+const NAMES: [&str; 9] = [
+    "wifi.country",
+    "wifi.ssid",
+    "wifi.password",
+    "net.address",
+    "net.gateway",
+    "net.dns",
+    "time.ntp",
+    "time.zone",
+    "programs.startup",
+];
+
+/// Settings of the network and the time.
 // Without `Debug`, so that the password does not end up on the screen by mistake.
 pub struct Settings {
     /// Two-letter code, such as ES. It determines the channels and power allowed.
@@ -42,14 +60,16 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
             Error::NotText => "it is not a UTF-8 text file",
-            Error::Country => "\"country\" is missing: a two-letter code",
-            Error::Ssid => "\"ssid\" is missing: from 1 to 32 bytes",
-            Error::Password => "\"password\" is missing: from 8 to 63 characters",
-            Error::Address => "\"address\" is not valid: it must be like 192.168.1.50/24",
-            Error::Gateway => "\"gateway\" must be another address in the network of \"address\"",
-            Error::NameServer => "\"dns\" must be an address like 192.168.1.1",
-            Error::TimeServer => "\"ntp\" is not valid: it must be like pool.ntp.org",
-            Error::Zone => "\"timezone\" is unknown: it must be like Europe/Madrid",
+            Error::Country => "\"wifi.country\" is missing: a two-letter code",
+            Error::Ssid => "\"wifi.ssid\" is missing: from 1 to 32 bytes",
+            Error::Password => "\"wifi.password\" is missing: from 8 to 63 characters",
+            Error::Address => "\"net.address\" is not valid: it must be like 192.168.1.50/24",
+            Error::Gateway => {
+                "\"net.gateway\" must be another address in the network of \"net.address\""
+            }
+            Error::NameServer => "\"net.dns\" must be an address like 192.168.1.1",
+            Error::TimeServer => "\"time.ntp\" is not valid: it must be like pool.ntp.org",
+            Error::Zone => "\"time.zone\" is unknown: it must be like Europe/Madrid",
         })
     }
 }
@@ -58,40 +78,30 @@ impl Settings {
     /// Parses the file: one setting per line, in the form `name=value`.
     pub fn parse(file: &[u8]) -> Result<Self, Error> {
         let text = str::from_utf8(file).map_err(|_| Error::NotText)?;
-        // Some Windows editors put a mark at the beginning.
-        let text = text.trim_start_matches('\u{FEFF}');
-        // The password may contain "=" and "#": only the first "=" and the lines starting
-        // with "#" count.
-        let value = |key: &str| {
-            text.lines()
-                .filter(|line| !line.trim_start().starts_with('#'))
-                .filter_map(|line| line.split_once('='))
-                .find(|(name, _)| name.trim() == key)
-                .map(|(_, value)| value.trim())
-        };
+        let value = |key| find(text, key);
 
-        let country = value("country").ok_or(Error::Country)?;
+        let country = value("wifi.country").ok_or(Error::Country)?;
         let country = <[u8; 2]>::try_from(country.as_bytes()).map_err(|_| Error::Country)?;
         if !country.iter().all(u8::is_ascii_alphabetic) {
             return Err(Error::Country);
         }
-        let ssid = value("ssid").unwrap_or_default();
+        let ssid = value("wifi.ssid").unwrap_or_default();
         if !(1..=32).contains(&ssid.len()) {
             return Err(Error::Ssid);
         }
-        let password = value("password").unwrap_or_default();
+        let password = value("wifi.password").unwrap_or_default();
         if !(8..=63).contains(&password.len()) {
             return Err(Error::Password);
         }
         // If they are left blank, it is as if they were not there.
         let optional = |key| value(key).filter(|value| !value.is_empty());
-        let (gateway, name_server) = (optional("gateway"), optional("dns"));
-        let address = match optional("address") {
+        let (gateway, name_server) = (optional("net.gateway"), optional("net.dns"));
+        let address = match optional("net.address") {
             Some(ip) => Some(parse_address(ip, gateway, name_server)?),
             None if gateway.is_some() || name_server.is_some() => return Err(Error::Address),
             None => None,
         };
-        let time_server = optional("ntp").unwrap_or(ntp::DEFAULT_SERVER);
+        let time_server = optional("time.ntp").unwrap_or(ntp::DEFAULT_SERVER);
         let is_valid = match time_server.parse() {
             Ok(address) => net::is_host(address),
             Err(_) => dns::is_name(time_server),
@@ -100,7 +110,7 @@ impl Settings {
             return Err(Error::TimeServer);
         }
         let country = country.map(|letter| letter.to_ascii_uppercase());
-        let zone = match optional("timezone") {
+        let zone = match optional("time.zone") {
             Some(name) => Zone::find(name).ok_or(Error::Zone)?,
             None => Zone::of_country(country),
         };
@@ -113,6 +123,46 @@ impl Settings {
             zone,
         })
     }
+}
+
+/// Programs that must be started, separated by commas. Returns `None` if they are not
+/// chosen: then it must be all of them.
+pub fn startup(file: &[u8]) -> Option<impl Iterator<Item = &str>> {
+    let names = find(str::from_utf8(file).ok()?, "programs.startup")?.split(',');
+    Some(names.map(str::trim).filter(|name| !name.is_empty()))
+}
+
+/// Numbers of the lines that are not a setting nor a comment. The text is not returned,
+/// because it may be a password.
+pub fn unknown_lines(file: &[u8]) -> Vec<usize> {
+    let numbered = lines(str::from_utf8(file).unwrap_or_default()).zip(1..);
+    let unknown = numbered.filter(|(line, _)| {
+        let name = line.split_once('=').map(|(name, _)| name.trim());
+        !is_comment(line)
+            && !line.trim().is_empty()
+            && !name.is_some_and(|name| NAMES.contains(&name))
+    });
+    unknown.map(|(_, number)| number).collect()
+}
+
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    // Some Windows editors put a mark at the beginning.
+    text.trim_start_matches('\u{FEFF}').lines()
+}
+
+fn is_comment(line: &str) -> bool {
+    line.trim_start().starts_with('#')
+}
+
+/// Value of a setting.
+fn find<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    // The password may contain "=" and "#": only the first "=" and the lines starting with
+    // "#" count.
+    lines(text)
+        .filter(|line| !is_comment(line))
+        .filter_map(|line| line.split_once('='))
+        .find(|(name, _)| name.trim() == key)
+        .map(|(_, value)| value.trim())
 }
 
 /// Parses an address such as `192.168.1.50/24`, and those of the gateway and the name
