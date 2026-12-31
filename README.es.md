@@ -31,6 +31,7 @@ crea una microSD de prueba, `build/sd.img`, y para ello necesita `sfdisk`, `mkfs
 Todo queda ordenado así:
 
     bootcode.bin, start.elf, fixup.dat, config.txt   la placa los quiere aquí
+    tryboot.txt                                      para probar otro kernel
     settings.txt                                     tu configuración
     programs/                                        tus programas
     system/                                          el kernel y sus archivos
@@ -57,48 +58,50 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 
 ## Estructura
 
-| Archivo           | Qué hace                                                   |
-|-------------------|------------------------------------------------------------|
+| Archivo           | Qué hace                                                    |
+| ----------------- | ----------------------------------------------------------- |
 | `src/boot.s`      | Entrada de todos los núcleos, EL2→EL1, pila, .bss, vectores |
-| `src/main.rs`     | `kernel_main`, las tareas, excepciones y panics            |
-| `src/smp.rs`      | Arranque y parada de los núcleos 1-3                       |
-| `src/heap.rs`     | Memoria dinámica                                           |
-| `src/sched.rs`    | Planificador de tareas                                     |
-| `src/lock.rs`     | Exclusión mutua entre núcleos y entre tareas               |
-| `src/sd.rs`       | Lectura de bloques de la microSD                           |
-| `src/sdhost.rs`   | Controlador de la microSD                                  |
-| `src/wifi.rs`     | Órdenes al firmware del chip Wi-Fi                         |
-| `src/net.rs`      | Red: ARP, IPv4 y respuesta a los pings                     |
-| `src/tcp.rs`      | Conexiones TCP                                             |
-| `src/web.rs`      | Página web con el estado de la placa                       |
-| `src/dns.rs`      | Búsqueda de la dirección de un nombre de internet          |
-| `src/ntp.rs`      | Petición de la hora a un servidor de internet              |
-| `src/clock.rs`    | Fecha y hora                                               |
-| `src/zone.rs`     | Zonas horarias y horario de verano                         |
-| `src/dhcp.rs`     | Petición y renovación de la dirección IP                   |
-| `src/wpa.rs`      | Negociación de claves con la red Wi-Fi (WPA2)              |
-| `src/crypto.rs`   | SHA-1, HMAC, PBKDF2 y AES, para WPA2                       |
-| `src/random.rs`   | Generador de números aleatorios del chip                   |
-| `src/settings.rs` | Lectura de `settings.txt`                                  |
-| `src/scan.rs`     | Lectura de las redes Wi-Fi encontradas                     |
-| `src/chip.rs`     | Identificación y arranque del chip Wi-Fi                   |
-| `src/sdio.rs`     | Comunicación con dispositivos SDIO                         |
-| `src/emmc.rs`     | Controlador del chip Wi-Fi                                 |
-| `src/fat.rs`      | Lectura de archivos y carpetas en FAT32                    |
-| `src/process.rs`  | Ejecución de programas y llamadas al kernel                |
-| `src/space.rs`    | Memoria que ve cada programa                               |
-| `src/elf.rs`      | Lectura de ejecutables ELF                                 |
-| `programs/`       | Los programas y su biblioteca                              |
-| `src/console.rs`  | `println!`, hacia la pantalla y la UART                    |
-| `src/screen.rs`   | Pantalla de texto por HDMI                                 |
-| `src/mailbox.rs`  | Peticiones al firmware de la GPU                           |
-| `src/uart.rs`     | Puerto serie PL011                                         |
-| `src/gpio.rs`     | Pines y LED                                                |
-| `src/mmu.rs`      | Tablas de páginas, permisos y cachés                       |
-| `src/irq.rs`      | Controladores de interrupciones y despacho                 |
-| `src/timer.rs`    | Interrupción periódica, esperas y tiempo encendida         |
-| `linker.ld`       | Mapa de memoria (kernel en 0x80000)                        |
-| `sd/config.txt`   | Configuración del firmware                                 |
+| `src/main.rs`     | `kernel_main`, las tareas, excepciones y panics             |
+| `src/smp.rs`      | Arranque y parada de los núcleos 1-3                        |
+| `src/heap.rs`     | Memoria dinámica                                            |
+| `src/sched.rs`    | Planificador de tareas                                      |
+| `src/lock.rs`     | Exclusión mutua entre núcleos y entre tareas                |
+| `src/sd.rs`       | Lectura de bloques de la microSD                            |
+| `src/sdhost.rs`   | Controlador de la microSD                                   |
+| `src/wifi.rs`     | Órdenes al firmware del chip Wi-Fi                          |
+| `src/net.rs`      | Red: ARP, IPv4 y respuesta a los pings                      |
+| `src/tcp.rs`      | Conexiones TCP                                              |
+| `src/web.rs`      | Página web con el estado de la placa                        |
+| `src/dns.rs`      | Búsqueda de la dirección de un nombre de internet           |
+| `src/ntp.rs`      | Petición de la hora a un servidor de internet               |
+| `src/clock.rs`    | Fecha y hora                                                |
+| `src/zone.rs`     | Zonas horarias y horario de verano                          |
+| `src/dhcp.rs`     | Petición y renovación de la dirección IP                    |
+| `src/wpa.rs`      | Negociación de claves con la red Wi-Fi (WPA2)               |
+| `src/crypto.rs`   | SHA-1, HMAC, PBKDF2 y AES, para WPA2                        |
+| `src/random.rs`   | Generador de números aleatorios del chip                    |
+| `src/settings.rs` | Lectura de `settings.txt`                                   |
+| `src/scan.rs`     | Lectura de las redes Wi-Fi encontradas                      |
+| `src/chip.rs`     | Identificación y arranque del chip Wi-Fi                    |
+| `src/sdio.rs`     | Comunicación con dispositivos SDIO                          |
+| `src/emmc.rs`     | Controlador del chip Wi-Fi                                  |
+| `src/fat.rs`      | Lectura de archivos y carpetas en FAT32                     |
+| `src/process.rs`  | Ejecución de programas y llamadas al kernel                 |
+| `src/space.rs`    | Memoria que ve cada programa                                |
+| `src/elf.rs`      | Lectura de ejecutables ELF                                  |
+| `programs/`       | Los programas y su biblioteca                               |
+| `src/console.rs`  | `println!`, hacia la pantalla y la UART                     |
+| `src/screen.rs`   | Pantalla de texto por HDMI                                  |
+| `src/restart.rs`  | Reinicio de la placa y su watchdog                          |
+| `src/trial.rs`    | Prueba de otro kernel                                       |
+| `src/mailbox.rs`  | Peticiones al firmware de la GPU                            |
+| `src/uart.rs`     | Puerto serie PL011                                          |
+| `src/gpio.rs`     | Pines y LED                                                 |
+| `src/mmu.rs`      | Tablas de páginas, permisos y cachés                        |
+| `src/irq.rs`      | Controladores de interrupciones y despacho                  |
+| `src/timer.rs`    | Interrupción periódica, esperas y tiempo encendida          |
+| `linker.ld`       | Mapa de memoria (kernel en 0x80000)                         |
+| `sd/config.txt`   | Configuración del firmware                                  |
 
 La MMU hace un mapa de identidad: código solo ejecutable, constantes solo de lectura y datos
 no ejecutables. La dirección 0 y la página de debajo de la pila no están mapeadas, de modo
@@ -212,6 +215,26 @@ el contenido de la tarjeta. Usa la primera partición FAT32, admite nombres larg
 distingue mayúsculas de minúsculas. Hay que llamar antes a `fat::mount`, y todo ello solo
 funciona desde tareas. `read` carga el archivo entero en memoria; para leerlo a trozos existe
 `fat::open`.
+
+## Probar otro kernel
+
+La microSD tiene dos kernels: `system/kernel-a.img`, el habitual, y `system/kernel-b.img`, el
+que se prueba. La placa puede arrancar una sola vez con el segundo. Al cabo de 3 minutos
+vuelve sola al habitual. Si el kernel de prueba se cuelga, el watchdog del chip reinicia la
+placa antes de 15 segundos, también con el habitual. Si se cuelga antes de activar el
+watchdog, desenchufa la placa y vuelve a enchufarla.
+
+Para comprobarlo, añade una de estas líneas a `settings.txt`:
+
+    update.test=wait
+    update.test=hang
+
+La placa empieza la prueba 20 segundos después de enchufarla. Con `wait`, el kernel de prueba
+funciona con normalidad hasta que se acaba el tiempo; con `hang`, se cuelga a propósito. La
+prueba se hace una sola vez cada vez que se enchufa la placa. Quita la línea cuando acabes.
+
+Por ahora, el kernel de prueba no puede pasar a ser el habitual: es el primer paso para poder
+actualizar la placa por red.
 
 ## Wi-Fi
 

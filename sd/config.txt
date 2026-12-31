@@ -1,6 +1,9 @@
 # Bare-metal boot of zeroos on the Raspberry Pi Zero 2 W
+#
+# `make` also creates tryboot.txt from this file, with the other kernel (see src/trial.rs).
+# "kernel" must be within the first 512 bytes.
+kernel=system/kernel-a.img
 arm_64bit=1
-kernel=system/kernel8.img
 
 # The current firmware loads 64-bit kernels at 0x200000 unless told otherwise. Must match
 # KERNEL_ADDR in linker.ld.

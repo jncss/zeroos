@@ -1,6 +1,6 @@
 //! Requests to the GPU firmware (property channel of the mailbox).
 
-use crate::{mmio, timer};
+use crate::{lock::Mutex, mmio, mmu, timer};
 use core::arch::asm;
 
 const READ: usize = mmio::MAILBOX;
@@ -17,22 +17,25 @@ const SUCCESS: u32 = 0x8000_0000;
 const GPU_UNCACHED: u32 = 0xC000_0000;
 const TIMEOUT_MS: u64 = 1000;
 
-/// Request and response: the GPU answers in the same buffer. The alignment is mandatory:
-/// the 4 low bits of the address hold the channel number.
-#[repr(C, align(16))]
+/// Longest command line that is read.
+pub const MAX_COMMAND_LINE: usize = 1024;
+
+/// Request and response: the GPU answers in the same buffer. The 4 low bits of the address
+/// hold the channel number, and the buffer takes up whole cache lines.
+#[repr(C, align(64))]
 pub struct Message<const N: usize>(pub [u32; N]);
 
 /// Sends the request and waits for the response. Returns `false` if the firmware rejects it
 /// or does not answer.
 ///
-/// It can only be called before `mmu::init`: the GPU does not see the ARM caches, and they
-/// are not cleaned here.
+/// After `mmu::init`, the message must be in a `static`: the GPU needs its physical address,
+/// and the stacks of the tasks have a different one.
 pub fn call<const N: usize>(message: &mut Message<N>) -> bool {
     let pointer = message.0.as_mut_ptr();
     let request = pointer as u32 | GPU_UNCACHED | PROPERTY_CHANNEL;
     let deadline = timer::uptime_ms() + TIMEOUT_MS;
 
-    memory_barrier(pointer);
+    sync(message);
     while mmio::read(WRITE_STATUS) & FULL != 0 {
         if timer::uptime_ms() > deadline {
             return false;
@@ -51,7 +54,7 @@ pub fn call<const N: usize>(message: &mut Message<N>) -> bool {
             break;
         }
     }
-    memory_barrier(pointer);
+    sync(message);
     message.0[1] == SUCCESS
 }
 
@@ -108,9 +111,53 @@ fn clock_rate(request: u32, clock: u32) -> Option<u32> {
     (call(&mut message) && message.0[6] != 0).then_some(message.0[6])
 }
 
-/// Completes pending writes and lets the compiler know that the content of the buffer may
-/// change.
-fn memory_barrier(buffer: *mut u32) {
-    // SAFETY: it does nothing but the barrier.
-    unsafe { asm!("dsb sy", "/* {} */", in(reg) buffer, options(nostack)) };
+/// Command line that the firmware gives to the kernel, filled up with zeros. It can only be
+/// called before `mmu::init`.
+pub fn command_line() -> [u8; MAX_COMMAND_LINE] {
+    const WORDS: usize = MAX_COMMAND_LINE / 4;
+    let mut message = Message([0; WORDS + 6]);
+    message.0[0] = size_of_val(&message.0) as u32;
+    message.0[2] = 0x50001;
+    message.0[3] = MAX_COMMAND_LINE as u32;
+    let mut line = [0; MAX_COMMAND_LINE];
+    if call(&mut message) {
+        for (bytes, word) in line.as_chunks_mut().0.iter_mut().zip(&message.0[5..]) {
+            *bytes = word.to_le_bytes();
+        }
+    }
+    line
+}
+
+/// Asks the firmware to use `tryboot.txt` instead of `config.txt`, only in the next start.
+/// Returns `false` if it does not accept it.
+pub fn request_trial() -> bool {
+    static MESSAGE: Mutex<Message<16>> = Mutex::new(Message([0; 16]));
+    const TRIAL: u32 = 1;
+    MESSAGE.with(|message| {
+        message.0 = [0; 16];
+        #[rustfmt::skip]
+        message.0[..10].copy_from_slice(&[
+            10 * 4, 0,
+            0x38064, 4, 0, TRIAL, // response at 4
+            0x30048, 0, 0, // the board is about to restart
+            0,
+        ]);
+        call(message) && message.0[4] & SUCCESS != 0
+    })
+}
+
+/// Completes the pending writes and removes the message from the caches, which the GPU does
+/// not see.
+fn sync<const N: usize>(message: &mut Message<N>) {
+    let start = message.0.as_mut_ptr() as usize;
+    // Before `mmu::init` the caches are off.
+    if mmu::enabled() {
+        for line in (start..start + size_of::<Message<N>>()).step_by(align_of::<Message<N>>()) {
+            // SAFETY: `civac` does not change the content of memory.
+            unsafe { asm!("dc civac, {}", in(reg) line, options(nostack)) };
+        }
+    }
+    // SAFETY: it is only a barrier. It also tells the compiler that the content of the
+    // message may change.
+    unsafe { asm!("dsb sy", "/* {} */", in(reg) start, options(nostack)) };
 }

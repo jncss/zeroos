@@ -30,6 +30,7 @@ una microSD de prova, `build/sd.img`, i per això necessita `sfdisk`, `mkfs.fat`
 Tot queda ordenat així:
 
     bootcode.bin, start.elf, fixup.dat, config.txt   la placa els vol aquí
+    tryboot.txt                                      per provar un altre kernel
     settings.txt                                     la teva configuració
     programs/                                        els teus programes
     system/                                          el kernel i els seus fitxers
@@ -56,48 +57,50 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 
 ## Estructura
 
-| Fitxer          | Què fa                                                      |
-|-----------------|-------------------------------------------------------------|
-| `src/boot.s`    | Entrada de tots els nuclis, EL2→EL1, pila, .bss, vectors    |
-| `src/main.rs`   | `kernel_main`, les tasques, excepcions i panics             |
-| `src/smp.rs`    | Arrencada i aturada dels nuclis 1-3                         |
-| `src/heap.rs`   | Memòria dinàmica                                            |
-| `src/sched.rs`  | Planificador de tasques                                     |
-| `src/lock.rs`   | Exclusió mútua entre nuclis i entre tasques                 |
-| `src/sd.rs`     | Lectura de blocs de la microSD                              |
-| `src/sdhost.rs` | Controlador de la microSD                                   |
-| `src/wifi.rs`   | Ordres al firmware del xip Wi-Fi                            |
-| `src/net.rs`    | Xarxa: ARP, IPv4 i resposta als pings                       |
-| `src/tcp.rs`    | Connexions TCP                                              |
-| `src/web.rs`    | Pàgina web amb l'estat de la placa                          |
-| `src/dns.rs`    | Cerca de l'adreça d'un nom d'internet                       |
-| `src/ntp.rs`    | Petició de l'hora a un servidor d'internet                  |
-| `src/clock.rs`  | Data i hora                                                 |
-| `src/zone.rs`   | Zones horàries i horari d'estiu                             |
-| `src/dhcp.rs`   | Petició i renovació de l'adreça IP                          |
-| `src/wpa.rs`    | Negociació de claus amb la xarxa Wi-Fi (WPA2)               |
-| `src/crypto.rs` | SHA-1, HMAC, PBKDF2 i AES, per a WPA2                       |
-| `src/random.rs` | Generador de números a l'atzar del xip                      |
-| `src/settings.rs`| Lectura de `settings.txt`                                  |
-| `src/scan.rs`   | Lectura de les xarxes Wi-Fi trobades                        |
-| `src/chip.rs`   | Identificació i arrencada del xip Wi-Fi                     |
-| `src/sdio.rs`   | Comunicació amb dispositius SDIO                            |
-| `src/emmc.rs`   | Controlador del xip Wi-Fi                                   |
-| `src/fat.rs`    | Lectura de fitxers i carpetes en FAT32                      |
-| `src/process.rs`| Execució de programes i crides al kernel                    |
-| `src/space.rs`  | Memòria que veu cada programa                               |
-| `src/elf.rs`    | Lectura d'executables ELF                                   |
-| `programs/`     | Els programes i la seva biblioteca                          |
-| `src/console.rs`| `println!`, cap a la pantalla i la UART                     |
-| `src/screen.rs` | Pantalla de text per HDMI                                   |
-| `src/mailbox.rs`| Peticions al firmware de la GPU                             |
-| `src/uart.rs`   | Port sèrie PL011                                            |
-| `src/gpio.rs`   | Pins i LED                                                  |
-| `src/mmu.rs`    | Taules de pàgines, permisos i caches                        |
-| `src/irq.rs`    | Controladors d'interrupcions i despatx                      |
-| `src/timer.rs`  | Interrupció periòdica, esperes i temps d'engegada           |
-| `linker.ld`     | Mapa de memòria (kernel a 0x80000)                          |
-| `sd/config.txt` | Configuració del firmware                                   |
+| Fitxer            | Què fa                                                   |
+| ----------------- | -------------------------------------------------------- |
+| `src/boot.s`      | Entrada de tots els nuclis, EL2→EL1, pila, .bss, vectors |
+| `src/main.rs`     | `kernel_main`, les tasques, excepcions i panics          |
+| `src/smp.rs`      | Arrencada i aturada dels nuclis 1-3                      |
+| `src/heap.rs`     | Memòria dinàmica                                         |
+| `src/sched.rs`    | Planificador de tasques                                  |
+| `src/lock.rs`     | Exclusió mútua entre nuclis i entre tasques              |
+| `src/sd.rs`       | Lectura de blocs de la microSD                           |
+| `src/sdhost.rs`   | Controlador de la microSD                                |
+| `src/wifi.rs`     | Ordres al firmware del xip Wi-Fi                         |
+| `src/net.rs`      | Xarxa: ARP, IPv4 i resposta als pings                    |
+| `src/tcp.rs`      | Connexions TCP                                           |
+| `src/web.rs`      | Pàgina web amb l'estat de la placa                       |
+| `src/dns.rs`      | Cerca de l'adreça d'un nom d'internet                    |
+| `src/ntp.rs`      | Petició de l'hora a un servidor d'internet               |
+| `src/clock.rs`    | Data i hora                                              |
+| `src/zone.rs`     | Zones horàries i horari d'estiu                          |
+| `src/dhcp.rs`     | Petició i renovació de l'adreça IP                       |
+| `src/wpa.rs`      | Negociació de claus amb la xarxa Wi-Fi (WPA2)            |
+| `src/crypto.rs`   | SHA-1, HMAC, PBKDF2 i AES, per a WPA2                    |
+| `src/random.rs`   | Generador de números a l'atzar del xip                   |
+| `src/settings.rs` | Lectura de `settings.txt`                                |
+| `src/scan.rs`     | Lectura de les xarxes Wi-Fi trobades                     |
+| `src/chip.rs`     | Identificació i arrencada del xip Wi-Fi                  |
+| `src/sdio.rs`     | Comunicació amb dispositius SDIO                         |
+| `src/emmc.rs`     | Controlador del xip Wi-Fi                                |
+| `src/fat.rs`      | Lectura de fitxers i carpetes en FAT32                   |
+| `src/process.rs`  | Execució de programes i crides al kernel                 |
+| `src/space.rs`    | Memòria que veu cada programa                            |
+| `src/elf.rs`      | Lectura d'executables ELF                                |
+| `programs/`       | Els programes i la seva biblioteca                       |
+| `src/console.rs`  | `println!`, cap a la pantalla i la UART                  |
+| `src/screen.rs`   | Pantalla de text per HDMI                                |
+| `src/restart.rs`  | Reinici de la placa i el seu watchdog                    |
+| `src/trial.rs`    | Prova d'un altre kernel                                  |
+| `src/mailbox.rs`  | Peticions al firmware de la GPU                          |
+| `src/uart.rs`     | Port sèrie PL011                                         |
+| `src/gpio.rs`     | Pins i LED                                               |
+| `src/mmu.rs`      | Taules de pàgines, permisos i caches                     |
+| `src/irq.rs`      | Controladors d'interrupcions i despatx                   |
+| `src/timer.rs`    | Interrupció periòdica, esperes i temps d'engegada        |
+| `linker.ld`       | Mapa de memòria (kernel a 0x80000)                       |
+| `sd/config.txt`   | Configuració del firmware                                |
 
 La MMU fa un mapa d'identitat: codi només executable, constants només de lectura i
 dades no executables. L'adreça 0 i la pàgina de sota la pila no estan mapejades,
@@ -210,6 +213,26 @@ fer malbé el contingut de la targeta. Fa servir la primera partició FAT32, adm
 llargs i no distingeix majúscules de minúscules. Cal cridar abans `fat::mount`, i
 tot plegat només funciona des de tasques. `read` carrega el fitxer sencer a la memòria;
 per llegir-lo a trossos hi ha `fat::open`.
+
+## Provar un altre kernel
+
+La microSD té dos kernels: `system/kernel-a.img`, l'habitual, i `system/kernel-b.img`, el que
+es prova. La placa pot arrencar una sola vegada amb el segon. Al cap de 3 minuts torna sola a
+l'habitual. Si el kernel de prova es penja, el watchdog del xip reinicia la placa abans de 15
+segons, també amb l'habitual. Si es penja abans d'activar el watchdog, desendolla la placa i
+torna-la a endollar.
+
+Per comprovar-ho, afegeix una d'aquestes línies al `settings.txt`:
+
+    update.test=wait
+    update.test=hang
+
+La placa comença la prova 20 segons després d'endollar-la. Amb `wait`, el kernel de prova
+funciona amb normalitat fins que s'acaba el temps; amb `hang`, es penja expressament. La
+prova es fa una sola vegada cada cop que s'endolla la placa. Treu la línia quan acabis.
+
+De moment, el kernel de prova no pot passar a ser l'habitual: és el primer pas per poder
+actualitzar la placa per xarxa.
 
 ## Wi-Fi
 

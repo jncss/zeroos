@@ -25,6 +25,7 @@ mod net;
 mod ntp;
 mod process;
 mod random;
+mod restart;
 mod scan;
 mod sched;
 mod screen;
@@ -36,6 +37,7 @@ mod smp;
 mod space;
 mod tcp;
 mod timer;
+mod trial;
 mod uart;
 mod web;
 mod wifi;
@@ -56,7 +58,7 @@ use core::{
 };
 use net::Notice;
 use process::Process;
-use settings::Settings;
+use settings::{Settings, TrialTest};
 use wifi::Wifi;
 use zone::Zone;
 
@@ -64,12 +66,21 @@ global_asm!(include_str!("boot.s"));
 
 /// Directory of the microSD card with the programs.
 const PROGRAMS: &str = "programs";
-/// The kernel itself. It must match the one in sd/config.txt.
-const KERNEL: &str = "system/kernel8.img";
 
 /// `boot.s` jumps here with the stack and .bss ready, on core 0 and in EL1.
 #[unsafe(no_mangle)]
 extern "C" fn kernel_main(dtb: usize) -> ! {
+    // First of all: if this kernel is on trial and does not work, the watchdog must already
+    // be running.
+    let command_line = mailbox::command_line();
+    let command_line = command_line.split(|&byte| byte == 0).next().unwrap_or(&[]);
+    let command_line = str::from_utf8(command_line).unwrap_or_default().trim();
+    let is_trial = trial::is_mark(command_line);
+    match is_trial {
+        true => restart::start_watchdog(),
+        false => restart::stop_watchdog(),
+    }
+
     uart::init();
     gpio::led_init();
     let framebuffer = screen::init();
@@ -83,6 +94,14 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     println!("zeroos {}", env!("CARGO_PKG_VERSION"));
     println!("exception level: EL{}", current_el());
     println!("device tree: {dtb:#x}");
+    let cause = match restart::was_restarted() {
+        true => "restarted by itself",
+        false => "plugged in",
+    };
+    println!("start: {cause} ({:#x})", restart::status());
+    if is_trial || restart::was_restarted() {
+        println!("command line: {command_line}");
+    }
 
     match &framebuffer {
         Some(memory) => println!("framebuffer: {memory:#x?}"),
@@ -105,17 +124,21 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
 
     println!("cores running: {} of {}", smp::start(), smp::CORES);
 
+    if is_trial {
+        assert!(sched::spawn("trial", trial::watch));
+    }
     assert!(sched::spawn("led", blink));
     // assert!(sched::spawn("status", report));
     // In this order: the self-test measures memory that nobody else must touch.
     assert!(sched::spawn("init", move || {
         self_test();
-        let card = show_card(sd_clock);
+        let card = show_card(sd_clock, is_trial);
         // In a separate task: programs must not wait for it.
         assert!(sched::spawn("wifi", move || start_wifi(wifi_clock)));
         if let Err(error) = card.and_then(|()| start_programs()) {
             println!("microSD: {error}");
         }
+        test_trial(is_trial);
     }));
     sched::run()
 }
@@ -183,7 +206,7 @@ fn self_test() {
 }
 
 /// Shows the content of the microSD card and checks that it is read correctly.
-fn show_card(clock: Option<u32>) -> Result<(), fat::Error> {
+fn show_card(clock: Option<u32>, is_trial: bool) -> Result<(), fat::Error> {
     fat::mount(sd::Card::new(clock)?)?;
     let entries = fat::list("/")?;
     println!("microSD: {} entries in the root", entries.len());
@@ -206,14 +229,41 @@ fn show_card(clock: Option<u32>) -> Result<(), fat::Error> {
     }
 
     // The file the kernel was loaded from must be identical to memory.
-    match fat::read(KERNEL) {
-        Ok(file) if file.starts_with(mmu::kernel_image()) => {
-            println!("{KERNEL}: matches the running kernel");
-        }
-        Ok(_) => println!("{KERNEL}: DIFFERS from the running kernel"),
-        Err(error) => println!("{KERNEL}: {error}"),
+    match trial::kernel_path(is_trial) {
+        Ok(path) => match fat::read(&path) {
+            Ok(file) if file.starts_with(mmu::kernel_image()) => {
+                println!("{path}: matches the running kernel");
+            }
+            Ok(_) => println!("{path}: DIFFERS from the running kernel"),
+            Err(error) => println!("{path}: {error}"),
+        },
+        Err(error) => println!("{error}"),
     }
     Ok(())
+}
+
+/// Does the test of the kernel on trial that is asked for in the settings, if any. Only
+/// after plugging in the board: otherwise it would never end.
+fn test_trial(is_trial: bool) {
+    const WAIT_MS: u64 = 20_000;
+    let file = fat::read(settings::FILE).unwrap_or_default();
+    let test = match settings::trial_test(&file) {
+        Ok(Some(test)) => test,
+        Ok(None) => return,
+        Err(()) => return println!("trial: \"update.test\" must be wait or hang"),
+    };
+    if is_trial {
+        if test == TrialTest::Hang {
+            sched::sleep_ms(WAIT_MS);
+            panic!("stopped on purpose by update.test; the watchdog must restart the board");
+        }
+    } else if restart::was_restarted() {
+        println!("trial: test finished; this is the usual kernel");
+    } else {
+        println!("trial: the test starts in {} s", WAIT_MS / 1000);
+        sched::sleep_ms(WAIT_MS);
+        println!("trial: {}", trial::start());
+    }
 }
 
 /// Task: starts the Wi-Fi and keeps the connection to the network in `settings.txt`.

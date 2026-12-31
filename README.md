@@ -28,6 +28,7 @@ also creates a test microSD card, `build/sd.img`, and for that it needs `sfdisk`
 Everything is laid out like this:
 
     bootcode.bin, start.elf, fixup.dat, config.txt   required here by the board
+    tryboot.txt                                      to try out another kernel
     settings.txt                                     your settings
     programs/                                        your programs
     system/                                          the kernel and its files
@@ -54,48 +55,50 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 
 ## Structure
 
-| File              | What it does                                               |
-|-------------------|------------------------------------------------------------|
-| `src/boot.s`      | Entry of all cores, EL2→EL1, stack, .bss, vectors          |
-| `src/main.rs`     | `kernel_main`, the tasks, exceptions and panics            |
-| `src/smp.rs`      | Starting and stopping cores 1-3                            |
-| `src/heap.rs`     | Dynamic memory                                             |
-| `src/sched.rs`    | Task scheduler                                             |
-| `src/lock.rs`     | Mutual exclusion between cores and between tasks           |
-| `src/sd.rs`       | Reading blocks from the microSD card                       |
-| `src/sdhost.rs`   | microSD card controller                                    |
-| `src/wifi.rs`     | Commands to the firmware of the Wi-Fi chip                 |
-| `src/net.rs`      | Network: ARP, IPv4 and ping replies                        |
-| `src/tcp.rs`      | TCP connections                                            |
-| `src/web.rs`      | Web page with the state of the board                       |
-| `src/dns.rs`      | Looking up the address of an internet name                 |
-| `src/ntp.rs`      | Asking an internet server for the time                     |
-| `src/clock.rs`    | Date and time                                              |
-| `src/zone.rs`     | Time zones and daylight saving                             |
-| `src/dhcp.rs`     | Requesting and renewing the IP address                     |
-| `src/wpa.rs`      | Key negotiation with the Wi-Fi network (WPA2)              |
-| `src/crypto.rs`   | SHA-1, HMAC, PBKDF2 and AES, for WPA2                      |
-| `src/random.rs`   | Random number generator of the chip                        |
-| `src/settings.rs` | Reading `settings.txt`                                     |
-| `src/scan.rs`     | Parsing the Wi-Fi networks found                           |
-| `src/chip.rs`     | Identifying and booting the Wi-Fi chip                     |
-| `src/sdio.rs`     | Communication with SDIO devices                            |
-| `src/emmc.rs`     | Wi-Fi chip controller                                      |
-| `src/fat.rs`      | Reading FAT32 files and directories                        |
-| `src/process.rs`  | Running programs and system calls                          |
-| `src/space.rs`    | Memory seen by each program                                |
-| `src/elf.rs`      | Reading ELF executables                                    |
-| `programs/`       | The programs and their library                             |
-| `src/console.rs`  | `println!`, to the screen and the UART                     |
-| `src/screen.rs`   | Text screen over HDMI                                      |
-| `src/mailbox.rs`  | Requests to the GPU firmware                               |
-| `src/uart.rs`     | PL011 serial port                                          |
-| `src/gpio.rs`     | Pins and LED                                               |
-| `src/mmu.rs`      | Page tables, permissions and caches                        |
-| `src/irq.rs`      | Interrupt controllers and dispatching                      |
-| `src/timer.rs`    | Periodic interrupt, waits and uptime                       |
-| `linker.ld`       | Memory map (kernel at 0x80000)                             |
-| `sd/config.txt`   | Firmware configuration                                     |
+| File              | What it does                                      |
+| ----------------- | ------------------------------------------------- |
+| `src/boot.s`      | Entry of all cores, EL2→EL1, stack, .bss, vectors |
+| `src/main.rs`     | `kernel_main`, the tasks, exceptions and panics   |
+| `src/smp.rs`      | Starting and stopping cores 1-3                   |
+| `src/heap.rs`     | Dynamic memory                                    |
+| `src/sched.rs`    | Task scheduler                                    |
+| `src/lock.rs`     | Mutual exclusion between cores and between tasks  |
+| `src/sd.rs`       | Reading blocks from the microSD card              |
+| `src/sdhost.rs`   | microSD card controller                           |
+| `src/wifi.rs`     | Commands to the firmware of the Wi-Fi chip        |
+| `src/net.rs`      | Network: ARP, IPv4 and ping replies               |
+| `src/tcp.rs`      | TCP connections                                   |
+| `src/web.rs`      | Web page with the state of the board              |
+| `src/dns.rs`      | Looking up the address of an internet name        |
+| `src/ntp.rs`      | Asking an internet server for the time            |
+| `src/clock.rs`    | Date and time                                     |
+| `src/zone.rs`     | Time zones and daylight saving                    |
+| `src/dhcp.rs`     | Requesting and renewing the IP address            |
+| `src/wpa.rs`      | Key negotiation with the Wi-Fi network (WPA2)     |
+| `src/crypto.rs`   | SHA-1, HMAC, PBKDF2 and AES, for WPA2             |
+| `src/random.rs`   | Random number generator of the chip               |
+| `src/settings.rs` | Reading `settings.txt`                            |
+| `src/scan.rs`     | Parsing the Wi-Fi networks found                  |
+| `src/chip.rs`     | Identifying and booting the Wi-Fi chip            |
+| `src/sdio.rs`     | Communication with SDIO devices                   |
+| `src/emmc.rs`     | Wi-Fi chip controller                             |
+| `src/fat.rs`      | Reading FAT32 files and directories               |
+| `src/process.rs`  | Running programs and system calls                 |
+| `src/space.rs`    | Memory seen by each program                       |
+| `src/elf.rs`      | Reading ELF executables                           |
+| `programs/`       | The programs and their library                    |
+| `src/console.rs`  | `println!`, to the screen and the UART            |
+| `src/screen.rs`   | Text screen over HDMI                             |
+| `src/restart.rs`  | Restarting the board, and its watchdog            |
+| `src/trial.rs`    | Trying out another kernel                         |
+| `src/mailbox.rs`  | Requests to the GPU firmware                      |
+| `src/uart.rs`     | PL011 serial port                                 |
+| `src/gpio.rs`     | Pins and LED                                      |
+| `src/mmu.rs`      | Page tables, permissions and caches               |
+| `src/irq.rs`      | Interrupt controllers and dispatching             |
+| `src/timer.rs`    | Periodic interrupt, waits and uptime              |
+| `linker.ld`       | Memory map (kernel at 0x80000)                    |
+| `sd/config.txt`   | Firmware configuration                            |
 
 The MMU uses an identity map: code is execute-only, constants are read-only and data is not
 executable. Address 0 and the page below the stack are not mapped, so null pointers and
@@ -207,6 +210,26 @@ It is read-only: the kernel has no write command, so it cannot damage the conten
 card. It uses the first FAT32 partition, supports long names and is not case-sensitive.
 `fat::mount` must be called first, and all of it only works from tasks. `read` loads the
 whole file into memory; to read it in chunks there is `fat::open`.
+
+## Trying out another kernel
+
+The microSD card has two kernels: `system/kernel-a.img`, the usual one, and
+`system/kernel-b.img`, the one on trial. The board can start once with the second one. After
+3 minutes, it goes back to the usual one by itself. If the kernel on trial stops, the
+watchdog of the chip restarts the board within 15 seconds, also with the usual one. If it
+stops before starting the watchdog, unplug the board and plug it in again.
+
+To check it, add one of these lines to `settings.txt`:
+
+    update.test=wait
+    update.test=hang
+
+The board starts the trial 20 seconds after it is plugged in. With `wait`, the kernel on
+trial works normally until its time is over; with `hang`, it stops on purpose. The test is
+done only once each time the board is plugged in. Remove the line when you finish.
+
+For now, the kernel on trial cannot become the usual one: this is the first step towards
+updating the board over the network.
 
 ## Wi-Fi
 

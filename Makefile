@@ -4,6 +4,8 @@ IMG     := build/kernel8.img
 NAMES   := $(basename $(notdir $(wildcard programs/src/bin/*.rs)))
 PROGRAMS := $(NAMES:%=build/programs/%.elf)
 SDCARD  := build/sdcard
+# Configuration of the firmware: the usual one and the one that tries the other kernel.
+CONFIGS := build/config.txt build/tryboot.txt
 FW_URL  := https://github.com/raspberrypi/firmware/raw/stable/boot
 FW      := $(addprefix build/firmware/,bootcode.bin start.elf fixup.dat)
 # Firmware of the Wi-Fi chip, from a pinned version.
@@ -34,6 +36,14 @@ build/programs/%.elf: $(TARGET)/%
 	@mkdir -p $(@D)
 	$(LLVM)/llvm-objcopy --strip-all $< $@
 
+build/config.txt: sd/config.txt
+	@mkdir -p $(@D)
+	cp $< $@
+
+build/tryboot.txt: sd/config.txt
+	@mkdir -p $(@D)
+	sed 's|^kernel=.*|kernel=system/kernel-b.img\ncmdline=system/trial.txt|' $< > $@
+
 # The HDMI screen shows up in a window and the UART in the terminal. Without a desktop:
 # make qemu QEMU_DISPLAY=none
 QEMU_DISPLAY ?= gtk
@@ -42,22 +52,26 @@ QEMU_DISPLAY ?= gtk
 qemu: $(IMG) $(SDIMG)
 	qemu-system-aarch64 -M raspi3ap -kernel $< -drive file=$(SDIMG),if=sd,format=raw -display $(QEMU_DISPLAY) -serial mon:stdio
 
-$(SDIMG): $(IMG) sd/config.txt $(PROGRAMS)
+$(SDIMG): $(IMG) $(CONFIGS) sd/trial.txt $(PROGRAMS)
 	rm -f $@
 	truncate -s 64M $@
 	echo 'start=2048, type=c' | sfdisk -q $@
 	mkfs.fat -F 32 --offset 2048 $@ 64512 > /dev/null
 	mmd -i $@@@1M ::/programs ::/system
-	mcopy -i $@@@1M sd/config.txt ::/
-	mcopy -i $@@@1M $(IMG) ::/system/
+	mcopy -i $@@@1M $(CONFIGS) ::/
+	mcopy -i $@@@1M $(IMG) ::/system/kernel-a.img
+	mcopy -i $@@@1M $(IMG) ::/system/kernel-b.img
+	mcopy -i $@@@1M sd/trial.txt ::/system/
 	mcopy -i $@@@1M $(PROGRAMS) ::/programs/
 
 # Leaves in build/sdcard everything that has to be copied to the microSD card.
-sdcard: $(IMG) $(PROGRAMS) $(FW) $(WIFI)
+sdcard: $(IMG) $(CONFIGS) $(PROGRAMS) $(FW) $(WIFI)
 	@mkdir -p $(SDCARD)/programs $(SDCARD)/system/wifi
-	cp $(FW) sd/config.txt $(SDCARD)/
+	cp $(FW) $(CONFIGS) $(SDCARD)/
 	cp $(PROGRAMS) $(SDCARD)/programs/
-	cp $(IMG) sd/settings-example.txt $(SDCARD)/system/
+	cp $(IMG) $(SDCARD)/system/kernel-a.img
+	cp $(IMG) $(SDCARD)/system/kernel-b.img
+	cp sd/trial.txt sd/settings-example.txt $(SDCARD)/system/
 	cp $(WIFI) $(SDCARD)/system/wifi/
 	@ls -l $(SDCARD) $(SDCARD)/programs $(SDCARD)/system $(SDCARD)/system/wifi
 

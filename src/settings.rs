@@ -16,7 +16,7 @@ pub const OLD_FILE: &str = "wifi.txt";
 pub const MISPLACED_FILE: &str = "system/settings.txt";
 
 /// Names of all the settings.
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 10] = [
     "wifi.country",
     "wifi.ssid",
     "wifi.password",
@@ -26,7 +26,17 @@ const NAMES: [&str; 9] = [
     "time.ntp",
     "time.zone",
     "programs.startup",
+    "update.test",
 ];
+
+/// What the kernel on trial must do in a test.
+#[derive(Clone, Copy, PartialEq)]
+pub enum TrialTest {
+    /// Work normally until its time is over.
+    Wait,
+    /// Stop, so that the watchdog has to act.
+    Hang,
+}
 
 /// Settings of the network and the time.
 // Without `Debug`, so that the password does not end up on the screen by mistake.
@@ -130,6 +140,17 @@ impl Settings {
 pub fn startup(file: &[u8]) -> Option<impl Iterator<Item = &str>> {
     let names = find(str::from_utf8(file).ok()?, "programs.startup")?.split(',');
     Some(names.map(str::trim).filter(|name| !name.is_empty()))
+}
+
+/// Test of the kernel on trial, if there is one: `Err` if it is not a known one.
+pub fn trial_test(file: &[u8]) -> Result<Option<TrialTest>, ()> {
+    let text = str::from_utf8(file).unwrap_or_default();
+    match find(text, "update.test") {
+        None | Some("") => Ok(None),
+        Some("wait") => Ok(Some(TrialTest::Wait)),
+        Some("hang") => Ok(Some(TrialTest::Hang)),
+        Some(_) => Err(()),
+    }
 }
 
 /// Numbers of the lines that are not a setting nor a comment. The text is not returned,
