@@ -18,6 +18,7 @@ mod gpio;
 mod heap;
 mod irq;
 mod lock;
+mod log;
 mod mailbox;
 mod mmio;
 mod mmu;
@@ -136,6 +137,9 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     assert!(sched::spawn("init", move || {
         self_test();
         let card = show_card(sd_clock, is_trial);
+        if card.is_ok() {
+            assert!(sched::spawn("log", log::run));
+        }
         // In a separate task: programs must not wait for it.
         assert!(sched::spawn("wifi", move || start_wifi(wifi_clock)));
         if let Err(error) = card.and_then(|()| start_programs()) {
@@ -490,6 +494,16 @@ impl Site for Board {
 
     fn restart(&mut self) -> Result<(), String> {
         trial::restart().map_err(|error| format!("{error}"))
+    }
+
+    fn logs(&self) -> Result<Vec<(u32, usize)>, String> {
+        log::save()
+            .and_then(|()| log::list())
+            .map_err(|error| format!("{error}"))
+    }
+
+    fn log(&self, number: u32) -> Result<Option<String>, String> {
+        log::read(number).map_err(|error| format!("{error}"))
     }
 }
 

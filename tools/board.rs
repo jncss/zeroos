@@ -1,7 +1,10 @@
-//! Sends a kernel and the programs to a board through the network. It confirms the kernel
-//! when it works.
+//! Talks to a board through the network, from the computer:
 //!
-//! It runs on the computer: `make update BOARD=192.168.1.50`. See `src/update.rs`.
+//! - `make update BOARD=192.168.1.50` sends the kernel and the programs. It confirms the kernel
+//!   when it works.
+//! - `make logs BOARD=192.168.1.50` brings the log.
+//!
+//! See `src/update.rs`.
 
 extern crate alloc;
 
@@ -28,6 +31,13 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// by the usual one after 3 minutes.
 const MAX_WAIT: Duration = Duration::from_secs(300);
 
+/// Largest answer: a file of the log, with room to spare.
+const MAX_ANSWER: u64 = 1 << 20;
+
+const USAGE: &str = "usage:
+  board update <board> <key file> <kernel file> [<program file>...]
+  board logs <board> <key file> <directory>";
+
 type Result<T> = std::result::Result<T, String>;
 
 struct Status {
@@ -50,22 +60,12 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
-    let [board, key, kernel, programs @ ..] = arguments.as_slice() else {
-        return Err("usage: update <board> <key file> <kernel file> [<program file>...]".into());
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let [command, board, key, files @ ..] = arguments.as_slice() else {
+        return Err(USAGE.into());
     };
     let key = fs::read_to_string(key).map_err(|error| format!("{key}: {error}"))?;
-    // Everything is read before changing anything on the board.
-    let kernel = read(kernel)?;
-    let programs: Vec<_> = programs
-        .iter()
-        .map(|path| {
-            let name = Path::new(path).file_name().and_then(|name| name.to_str());
-            let name = name.filter(|name| update::is_program(name));
-            let name = name.ok_or_else(|| format!("{path}: not a valid name for a program"))?;
-            Ok((name, read(path)?))
-        })
-        .collect::<Result<_>>()?;
-    let address = (board.as_str(), 80)
+    let address = (*board, 80)
         .to_socket_addrs()
         .ok()
         .and_then(|mut addresses| addresses.find(SocketAddr::is_ipv4))
@@ -74,14 +74,33 @@ fn run() -> Result<()> {
         address,
         key: key.trim(),
     };
+    match (*command, files) {
+        ("update", [kernel, programs @ ..]) => update(&board, kernel, programs),
+        ("logs", [directory]) => bring_logs(&board, Path::new(directory)),
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn update(board: &Board, kernel: &str, programs: &[&str]) -> Result<()> {
+    // Everything is read before changing anything on the board.
+    let kernel = read(kernel)?;
+    let programs: Vec<_> = programs
+        .iter()
+        .map(|&path| {
+            let name = Path::new(path).file_name().and_then(|name| name.to_str());
+            let name = name.filter(|name| update::is_program(name));
+            let name = name.ok_or_else(|| format!("{path}: not a valid name for a program"))?;
+            Ok((name, read(path)?))
+        })
+        .collect::<Result<_>>()?;
 
     // The kernel goes first: the programs may need it.
     let mut has_changed = board.update_kernel(&kernel)?;
     let mut must_restart = false;
     for (name, content) in &programs {
         let target = format!("PUT /update/programs/{name}");
-        let (code, _) = board.request(&target, Action::Program(name), content)?;
-        let is_new = code == 201;
+        let (answer, _) = board.request(&target, Action::Program(name), content)?;
+        let is_new = answer.code == 201;
         must_restart |= is_new;
         println!("{name}: {}", if is_new { "written" } else { "no changes" });
     }
@@ -99,6 +118,36 @@ fn run() -> Result<()> {
             "the board was already up to date"
         }
     );
+    Ok(())
+}
+
+/// Brings all the files of the log that the board still has.
+fn bring_logs(board: &Board, directory: &Path) -> Result<()> {
+    let error = |error| format!("{}: {error}", directory.display());
+    fs::create_dir_all(directory).map_err(error)?;
+    let (list, _) = board.request("GET /logs", Action::Logs, &[])?;
+    if list.content.is_empty() {
+        return Err("the board is not saving any log: look for \"log:\" on its screen".into());
+    }
+    for line in list.content.lines() {
+        let number = line
+            .split(' ')
+            .next()
+            .and_then(|number| number.parse().ok());
+        let number: u32 = number.ok_or("unexpected answer from the board")?;
+        let target = format!("GET /logs/{number}");
+        let (log, _) = board.request(&target, Action::Log(number), &[])?;
+        // The programs of the board can write anything, and it will be seen in a terminal.
+        let text: String = log
+            .content
+            .chars()
+            .map(|c| if c.is_control() && c != '\n' { '?' } else { c })
+            .collect();
+        let path = directory.join(format!("log-{number:04}.txt"));
+        fs::write(&path, &text).map_err(|error| format!("{}: {error}", path.display()))?;
+        println!("{}: {} lines", path.display(), text.lines().count());
+    }
+    println!("the last one is that of the current start");
     Ok(())
 }
 
@@ -124,8 +173,8 @@ impl Board<'_> {
             _ => return Err("the board is already being updated".into()),
         }
         println!("kernel: sending {} KB...", image.len() >> 10);
-        let (code, before) = self.request("PUT /update", Action::Install, image)?;
-        if code == 200 {
+        let (answer, before) = self.request("PUT /update", Action::Install, image)?;
+        if answer.code == 200 {
             println!("kernel: no changes");
             return Ok(false);
         }
@@ -160,19 +209,22 @@ impl Board<'_> {
     }
 
     fn status(&self) -> Result<Status> {
-        let (code, content) = exchange(self.address, "GET /update", "", &[])
+        let answer = exchange(self.address, "GET /update", "", &[])
             .map_err(|error| format!("the board does not answer: {error}"))?;
-        match code {
+        match answer.code {
             200 => {}
             404 => {
                 return Err(
                     "the board has no \"update.key\" in settings.txt: see \"make key\"".into(),
                 );
             }
-            _ => return Err(format!("unexpected answer from the board: {code}")),
+            code => return Err(format!("unexpected answer from the board: {code}")),
         }
         let find = |name: &str| {
-            let mut values = content.lines().filter_map(|line| line.split_once('='));
+            let mut values = answer
+                .content
+                .lines()
+                .filter_map(|line| line.split_once('='));
             values.find(|(key, _)| *key == name).map(|(_, value)| value)
         };
         let (Some(start), Some(state)) = (find("start"), find("state")) else {
@@ -186,8 +238,8 @@ impl Board<'_> {
         })
     }
 
-    /// Makes a signed request. Returns the status code, and how the board was before.
-    fn request(&self, target: &str, action: Action, content: &[u8]) -> Result<(u16, Status)> {
+    /// Makes a signed request. Returns the answer, and how the board was before.
+    fn request(&self, target: &str, action: Action, content: &[u8]) -> Result<(Answer, Status)> {
         // Each request needs a new number.
         let status = self.status()?;
         let number = status
@@ -195,23 +247,26 @@ impl Board<'_> {
             .ok_or("the board does not accept updates now")?;
         let signature = update::to_hex(&update::sign(self.key, action, &number, content));
         let headers = format!("X-Signature: {signature}\r\n");
-        let (code, answer) = exchange(self.address, target, &headers, content)
+        let answer = exchange(self.address, target, &headers, content)
             .map_err(|error| format!("the connection was lost: {error}"))?;
-        match code {
-            200..=202 => Ok((code, status)),
+        match answer.code {
+            200..=202 => Ok((answer, status)),
+            404 if action == Action::Logs => {
+                Err("the kernel of the board does not have a log yet: see \"make update\"".into())
+            }
             403 => Err("the key is not the one in settings.txt on the board".into()),
-            _ => Err(format!("the board refuses: {}", answer.trim())),
+            _ => Err(format!("the board refuses: {}", answer.content.trim())),
         }
     }
 }
 
-/// Sends an HTTP request. Returns the status code and the content of the answer.
-fn exchange(
-    board: SocketAddr,
-    target: &str,
-    headers: &str,
-    content: &[u8],
-) -> io::Result<(u16, String)> {
+struct Answer {
+    code: u16,
+    content: String,
+}
+
+/// Sends an HTTP request.
+fn exchange(board: SocketAddr, target: &str, headers: &str, content: &[u8]) -> io::Result<Answer> {
     let mut connection = TcpStream::connect_timeout(&board, TIMEOUT)?;
     connection.set_read_timeout(Some(TIMEOUT))?;
     connection.set_write_timeout(Some(TIMEOUT))?;
@@ -224,9 +279,19 @@ fn exchange(
     connection.write_all(content)?;
 
     let mut answer = String::new();
-    connection.take(1 << 16).read_to_string(&mut answer)?;
+    connection.take(MAX_ANSWER).read_to_string(&mut answer)?;
     let (head, content) = answer.split_once("\r\n\r\n").unwrap_or_default();
     let code = head.split(' ').nth(1).and_then(|code| code.parse().ok());
     let code = code.ok_or_else(|| io::Error::other("it is not a web server"))?;
-    Ok((code, content.into()))
+    // If the connection is closed halfway, it must not be taken as the whole content.
+    let size = head
+        .lines()
+        .find_map(|line| line.strip_prefix("Content-Length: "));
+    if size.and_then(|size| size.parse().ok()) != Some(content.len()) {
+        return Err(io::Error::other("the answer is not complete"));
+    }
+    Ok(Answer {
+        code,
+        content: content.into(),
+    })
 }

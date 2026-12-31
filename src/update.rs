@@ -1,10 +1,10 @@
-//! Who can update the board over the network: whoever knows the key in `settings.txt`.
+//! Who can update the board over the network and read its log: whoever knows the key in `settings.txt`.
 //!
 //! The key never travels. The board gives a number, and each request is signed with the key,
 //! that number and the content. A number is only valid for one request, so an old one cannot
 //! be repeated.
 //!
-//! The program that sends the updates (`tools/update.rs`) also uses this file.
+//! The program for the computer (`tools/board.rs`) also uses this file.
 
 use crate::crypto;
 use alloc::{format, string::String};
@@ -23,16 +23,22 @@ pub enum Action<'a> {
     /// Write a program, whose file has this name.
     Program(&'a str),
     Restart,
+    /// List the files of the log.
+    Logs,
+    /// Read the file of the log with this number.
+    Log(u32),
 }
 
 pub fn sign(key: &str, action: Action, number: &Number, content: &[u8]) -> Signature {
-    let (action, name) = match action {
-        Action::Install => ("install", ""),
-        Action::Confirm => ("confirm", ""),
-        Action::Program(name) => ("program ", name),
-        Action::Restart => ("restart", ""),
+    let action = match action {
+        Action::Install => "install".into(),
+        Action::Confirm => "confirm".into(),
+        Action::Program(name) => format!("program {name}"),
+        Action::Restart => "restart".into(),
+        Action::Logs => "logs".into(),
+        Action::Log(number) => format!("log {number}"),
     };
-    let action = format!("zeroos {action}{name}\n");
+    let action = format!("zeroos {action}\n");
     crypto::hmac_sha256(key.as_bytes(), &[action.as_bytes(), number, content])
 }
 

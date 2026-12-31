@@ -8,7 +8,7 @@
 //! it is confirmed, both files are swapped: it becomes the usual one, and the next one will
 //! be written over the old one.
 
-use crate::{fat, lock::Mutex, mailbox, println, restart, sched, timer};
+use crate::{fat, lock::Mutex, log, mailbox, println, restart, sched, timer};
 use alloc::{format, string::String, vec::Vec};
 use core::{
     fmt,
@@ -160,6 +160,9 @@ fn restart_board() -> ! {
     sched::sleep_ms(READING_MS);
     restart::announce();
     sched::sleep_ms(LEAVING_MS);
+    if let Err(error) = log::save() {
+        println!("log: {error}");
+    }
     restart::restart()
 }
 

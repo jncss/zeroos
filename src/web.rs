@@ -1,4 +1,5 @@
-//! Web server (HTTP/1.1, RFC 9112): a page with the state of the board, and the updates.
+//! Web server (HTTP/1.1, RFC 9112): a page with the state of the board, the updates and the
+//! log.
 
 use crate::{
     tcp::{self, Connection},
@@ -28,10 +29,14 @@ pub trait Site {
     fn write_program(&mut self, name: &str, content: &[u8]) -> Result<bool, String>;
     /// Restarts the board, after some time to send the answer.
     fn restart(&mut self) -> Result<(), String>;
+    /// Number and size of each file of the log, from oldest to newest.
+    fn logs(&self) -> Result<Vec<(u32, usize)>, String>;
+    /// Content of a file of the log, if it still exists.
+    fn log(&self, number: u32) -> Result<Option<String>, String>;
 }
 
 pub struct Server {
-    /// Without it, the board cannot be updated.
+    /// Without it, the board cannot be updated, nor its log read.
     guard: Option<Guard>,
     uploads: Vec<Upload>,
 }
@@ -226,10 +231,7 @@ impl Server {
                     true => Action::Restart,
                     false => Action::Confirm,
                 };
-                let signature = signature.ok_or_else(Answer::forbidden)?;
-                if !self.is_signed(action, &[], &signature) {
-                    return Err(Answer::forbidden());
-                }
+                self.check_signature(action, signature)?;
                 let result = match is_restart {
                     true => site.restart().map(|()| ("202 Accepted", "restarting\n")),
                     false => site.confirm().map(|()| ("200 OK", "confirmed\n")),
@@ -237,8 +239,41 @@ impl Server {
                 Answer::result(result)
             }
             (_, b"/update/confirm" | b"/update/restart", Some(_)) => Answer::bad_method("POST"),
+            (b"GET", b"/logs", Some(_)) => {
+                self.check_signature(Action::Logs, signature)?;
+                match site.logs() {
+                    Ok(files) => {
+                        let lines = files
+                            .iter()
+                            .map(|(number, size)| format!("{number} {size}\n"));
+                        Answer::new("200 OK", "plain", lines.collect())
+                    }
+                    Err(error) => Answer::conflict(error),
+                }
+            }
+            (b"GET", _, Some(_)) if path.starts_with(b"/logs/") => {
+                let number = str::from_utf8(&path[b"/logs/".len()..]).ok();
+                let number = number.and_then(|number| number.parse().ok());
+                let number = number.ok_or_else(Answer::not_found)?;
+                self.check_signature(Action::Log(number), signature)?;
+                match site.log(number) {
+                    Ok(Some(content)) => Answer::new("200 OK", "plain", content),
+                    Ok(None) => Answer::not_found(),
+                    Err(error) => Answer::conflict(error),
+                }
+            }
             _ => Answer::not_found(),
         })
+    }
+
+    /// Checks a request without content.
+    fn check_signature(
+        &mut self,
+        action: Action,
+        signature: Option<Signature>,
+    ) -> Result<(), Answer> {
+        let is_signed = signature.is_some_and(|signature| self.is_signed(action, &[], &signature));
+        is_signed.then_some(()).ok_or_else(Answer::forbidden)
     }
 
     fn is_signed(&mut self, action: Action, content: &[u8], signature: &Signature) -> bool {
@@ -294,8 +329,12 @@ impl Answer {
     fn result(result: Result<(&str, &str), String>) -> Self {
         match result {
             Ok((status, content)) => Self::text(status, content),
-            Err(error) => Self::text("409 Conflict", &(error + "\n")),
+            Err(error) => Self::conflict(error),
         }
+    }
+
+    fn conflict(error: String) -> Self {
+        Self::text("409 Conflict", &(error + "\n"))
     }
 
     fn too_large() -> Self {

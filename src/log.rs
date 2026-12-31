@@ -1,0 +1,165 @@
+//! Log: the messages of the screen, saved on the microSD card.
+//!
+//! There are several files of limited size. Each time the board starts, or the current one is
+//! full, the next one is used, and in the end the oldest one is written over. The first line
+//! of each file has its number, which never goes back.
+
+use crate::{console, fat, lock::Mutex, println, restart, sched, timer};
+use alloc::{format, string::String, vec, vec::Vec};
+
+const DIRECTORY: &str = "system/logs";
+const FILES: usize = 16;
+const MAX_SIZE: usize = 64 * 1024;
+/// It is written in pieces, not to hold up the messages meanwhile.
+const PIECE: usize = 4096;
+const HEADER: &str = "log ";
+
+/// How often what is new is saved, and how often it is checked whether the board is about to
+/// restart.
+const SAVE_MS: u64 = 1000;
+const CHECK_MS: u64 = 100;
+
+/// There is none until `run` starts it, or if it cannot be written.
+static LOG: Mutex<Option<Log>> = Mutex::new(None);
+
+struct Log {
+    number: u32,
+    file: usize,
+    size: usize,
+    /// Up to which message it is saved.
+    position: usize,
+}
+
+/// Task: saves the messages, including those from before it started. The card must be mounted.
+pub fn run() {
+    let result = LOG.with(|log| {
+        *log = Some(Log::start()?);
+        Ok(log.as_ref().map(|log| (log.file, log.number)))
+    });
+    match result {
+        Ok(Some((file, number))) => println!("log: number {number}, in {}", path(file)),
+        Ok(None) => {}
+        Err::<_, fat::Error>(error) => return println!("log: {error}"),
+    }
+    let mut next = 0;
+    // The last ones are saved by whoever restarts the board.
+    while !restart::is_coming() {
+        if timer::uptime_ms() >= next {
+            if let Err(error) = save() {
+                // It is not tried again: this message would also have to be saved.
+                LOG.with(|log| *log = None);
+                return println!("log: {error}; not saving any more messages");
+            }
+            next = timer::uptime_ms() + SAVE_MS;
+        }
+        sched::sleep_ms(CHECK_MS);
+    }
+}
+
+/// Saves the messages that are not saved yet.
+pub fn save() -> Result<(), fat::Error> {
+    LOG.with(|log| log.as_mut().map_or(Ok(()), Log::save))
+}
+
+/// Number and size of each file, from oldest to newest.
+pub fn list() -> Result<Vec<(u32, usize)>, fat::Error> {
+    let files = files()?;
+    Ok(files
+        .iter()
+        .map(|&(number, _, size)| (number, size))
+        .collect())
+}
+
+/// Content of the file with a number, if it still exists.
+pub fn read(number: u32) -> Result<Option<String>, fat::Error> {
+    let files = files()?;
+    let Some((_, file, _)) = files.iter().find(|file| file.0 == number) else {
+        return Ok(None);
+    };
+    let content = fat::read(&path(*file))?;
+    Ok(Some(String::from_utf8_lossy(&content).into_owned()))
+}
+
+fn path(file: usize) -> String {
+    format!("{DIRECTORY}/log-{file:02}.txt")
+}
+
+/// Number of each file that exists, which one it is and its size, from oldest to newest.
+fn files() -> Result<Vec<(u32, usize, usize)>, fat::Error> {
+    let mut files = Vec::new();
+    for file in 0..FILES {
+        let opened = match fat::open(&path(file)) {
+            Err(fat::Error::NotFound) => continue,
+            opened => opened?,
+        };
+        let start = opened.read(0, 32)?;
+        // Without a number, it is as if it did not exist.
+        if let Some(number) = parse_number(&start) {
+            files.push((number, file, opened.size));
+        }
+    }
+    files.sort_unstable();
+    Ok(files)
+}
+
+fn parse_number(start: &[u8]) -> Option<u32> {
+    let rest = start.strip_prefix(HEADER.as_bytes())?;
+    let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    str::from_utf8(&rest[..digits]).ok()?.parse().ok()
+}
+
+impl Log {
+    fn start() -> Result<Self, fat::Error> {
+        fat::create_directory(DIRECTORY)?;
+        let (number, file) = match files()?.last() {
+            Some(&(number, file, _)) => (number.wrapping_add(1), (file + 1) % FILES),
+            None => (1, 0),
+        };
+        let mut log = Self {
+            number,
+            file,
+            size: 0,
+            position: 0,
+        };
+        log.create("")?;
+        Ok(log)
+    }
+
+    /// Starts the file, writing over the one that was in its place.
+    fn create(&mut self, note: &str) -> Result<(), fat::Error> {
+        let header = format!("{HEADER}{}{note}\n", self.number);
+        fat::write(&path(self.file), header.as_bytes(), None)?;
+        self.size = header.len();
+        Ok(())
+    }
+
+    fn save(&mut self) -> Result<(), fat::Error> {
+        let mut piece = vec![0; PIECE];
+        // What arrives while it is being saved is left for the next time.
+        let end = console::written();
+        while self.position < end {
+            let (lost, count) = console::history(self.position, &mut piece);
+            if lost > 0 {
+                self.append(format!("({lost} bytes lost)\n").as_bytes())?;
+            }
+            // Whole lines, if possible.
+            let line_end = piece[..count].iter().rposition(|&byte| byte == b'\n');
+            let count = line_end.map_or(count, |end| end + 1);
+            self.append(&piece[..count])?;
+            self.position += lost + count;
+        }
+        Ok(())
+    }
+
+    fn append(&mut self, text: &[u8]) -> Result<(), fat::Error> {
+        if self.size + text.len() > MAX_SIZE {
+            let note = format!(", continues {}", self.number);
+            self.number = self.number.wrapping_add(1);
+            self.file = (self.file + 1) % FILES;
+            self.create(&note)?;
+        }
+        fat::append(&path(self.file), text)?;
+        self.size += text.len();
+        Ok(())
+    }
+}

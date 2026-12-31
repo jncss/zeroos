@@ -1,7 +1,7 @@
 //! FAT32 file system.
 //!
-//! There are two ways to write: `replace`, which keeps the size of the file and never touches
-//! the structure of the file system, and `write`, which can also create files.
+//! `replace` keeps the size of the file and never touches the structure of the file system.
+//! The other ways to write can create files and change their size.
 
 mod write;
 
@@ -151,6 +151,17 @@ pub fn replace(path: &str, content: &[u8]) -> Result<(), Error> {
 /// If somebody has the old file open, what they read from then on may be anything.
 pub fn write(path: &str, content: &[u8], time: Option<u64>) -> Result<bool, Error> {
     with_volume(|volume| volume.write_file(path, content, time))
+}
+
+/// Adds `content` to the end of a file. If the power is cut, the file will be as it was or have
+/// it whole.
+pub fn append(path: &str, content: &[u8]) -> Result<(), Error> {
+    with_volume(|volume| volume.append_file(path, content))
+}
+
+/// Creates a directory. Returns `false` if it already existed.
+pub fn create_directory(path: &str) -> Result<bool, Error> {
+    with_volume(|volume| volume.create_directory(path))
 }
 
 /// Opens a file to read it in chunks.

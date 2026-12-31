@@ -1,13 +1,16 @@
-//! Creating files and replacing them with others of any size.
+//! Creating files and directories, making files longer, and replacing them with others of any
+//! size.
 //!
 //! The power may be cut at any time. That is why the new content is written first, in free
 //! clusters, and only then does the directory point to it, by writing a single block. Until
 //! that moment, the old file is still there; afterwards, its clusters are freed. At worst,
 //! some clusters are left that nobody uses.
+//!
+//! When a file is made longer, its new size is what is written last.
 
 use super::{
-    ATTRIBUTE_LONG_NAME, ENTRY_SIZE, Entry, Error, MAX_DIRECTORY_SIZE, Run, Volume, parse_entries,
-    same_name, u32_at,
+    ATTRIBUTE_DIRECTORY, ATTRIBUTE_LONG_NAME, ENTRY_SIZE, Entry, Error, MAX_DIRECTORY_SIZE, Run,
+    Volume, parse_entries, same_name, u32_at,
 };
 use crate::{clock, sd::BLOCK};
 use alloc::{format, string::String, vec, vec::Vec};
@@ -35,21 +38,7 @@ impl Volume {
         content: &[u8],
         time: Option<u64>,
     ) -> Result<bool, Error> {
-        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
-        if !is_name(name) {
-            return Err(Error::BadName);
-        }
-        if !self.is_mirrored {
-            return Err(Error::NotWritable);
-        }
-        let parent = self.find(parent)?;
-        if !parent.is_directory {
-            return Err(Error::NotADirectory);
-        }
-        let mut directory = Directory::read(self, parent.first_cluster)?;
-        let old = parse_entries(&directory.data)?
-            .into_iter()
-            .find(|entry| same_name(&entry.name, name));
+        let (mut directory, name, old) = self.find_to_change(path)?;
         // Everything that can fail because of the old file does so before writing anything.
         let old_runs = match &old {
             Some(old) if old.is_directory => return Err(Error::NotAFile),
@@ -78,6 +67,108 @@ impl Volume {
         Ok(true)
     }
 
+    /// Adds `content` to the end of a file.
+    pub(super) fn append_file(&mut self, path: &str, content: &[u8]) -> Result<(), Error> {
+        let (mut directory, _, old) = self.find_to_change(path)?;
+        let old = old.ok_or(Error::NotFound)?;
+        if content.is_empty() {
+            return Ok(());
+        }
+        let size = old.size + content.len();
+        if u32::try_from(size).is_err() {
+            return Err(Error::Full);
+        }
+        // If the power was cut, there may be clusters after the end: they are not used.
+        let file = self.open_entry(&old)?;
+        let room = self.blocks(&file.runs) * BLOCK - old.size;
+        let (here, beyond) = content.split_at(content.len().min(room));
+
+        if !here.is_empty() {
+            let first = old.size / BLOCK;
+            let start = old.size % BLOCK;
+            let count = (start + here.len()).div_ceil(BLOCK);
+            let mut data = self.read_runs(&file.runs, first, count)?;
+            data[start..start + here.len()].copy_from_slice(here);
+            self.write_runs(&file.runs, first, &data)?;
+        }
+        let mut first_cluster = file.runs.first().map_or(0, |run| run.first);
+        if !beyond.is_empty() {
+            self.forget_free_count()?;
+            let new = self.write_content(beyond)?;
+            let next = new.first().ok_or(Error::Corrupt)?.first;
+            match file.runs.last() {
+                Some(last) => {
+                    let last = last.first + last.count - 1;
+                    self.set_clusters([last].into_iter(), |_| next)?;
+                }
+                None => first_cluster = next,
+            }
+        }
+        let entry = &mut directory.data[old.position..][..ENTRY_SIZE];
+        set_content(entry, first_cluster, size);
+        directory.write(self)
+    }
+
+    /// Returns `false` if there already was a directory with that name.
+    pub(super) fn create_directory(&mut self, path: &str) -> Result<bool, Error> {
+        let (mut directory, name, old) = self.find_to_change(path)?;
+        match old {
+            Some(old) if old.is_directory => return Ok(false),
+            Some(_) => return Err(Error::NotADirectory),
+            None => {}
+        }
+        let position = directory.insert(self, name)?;
+
+        self.forget_free_count()?;
+        let runs = self.find_free(1)?;
+        let cluster = runs.first().ok_or(Error::Full)?.first;
+        // The first two entries lead to the directory itself and to the one it is in. The
+        // root is always 0 there.
+        let parent = directory.runs.first().ok_or(Error::Corrupt)?.first;
+        let parent = if parent == self.root { 0 } else { parent };
+        let mut data = vec![0; self.cluster_size()];
+        let entries = data.as_chunks_mut::<ENTRY_SIZE>().0;
+        for (entry, (name, cluster)) in entries.iter_mut().zip([(".", cluster), ("..", parent)]) {
+            entry[..11].copy_from_slice(&pack(name, ""));
+            entry[11] = ATTRIBUTE_DIRECTORY;
+            set_content(entry, cluster, 0);
+            set_time(entry, None);
+        }
+        self.write_runs(&runs, 0, &data)?;
+        self.link(&runs)?;
+
+        let entry = &mut directory.data[position..][..ENTRY_SIZE];
+        entry[11] = ATTRIBUTE_DIRECTORY;
+        set_content(entry, cluster, 0);
+        set_time(entry, None);
+        directory.write(self)?;
+        Ok(true)
+    }
+
+    /// Finds what is going to be created or changed: the directory it is in, its name and, if
+    /// it already exists, its entry.
+    fn find_to_change<'a>(
+        &mut self,
+        path: &'a str,
+    ) -> Result<(Directory, &'a str, Option<Entry>), Error> {
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+        if !is_name(name) {
+            return Err(Error::BadName);
+        }
+        if !self.is_mirrored {
+            return Err(Error::NotWritable);
+        }
+        let parent = self.find(parent)?;
+        if !parent.is_directory {
+            return Err(Error::NotADirectory);
+        }
+        let directory = Directory::read(self, parent.first_cluster)?;
+        let old = parse_entries(&directory.data)?
+            .into_iter()
+            .find(|entry| same_name(&entry.name, name));
+        Ok((directory, name, old))
+    }
+
     fn has_content(&mut self, entry: &Entry, content: &[u8]) -> Result<bool, Error> {
         if entry.size != content.len() {
             return Ok(false);
@@ -96,14 +187,20 @@ impl Volume {
         padded.extend_from_slice(content);
         padded.resize(content.len().next_multiple_of(BLOCK), 0);
 
-        let mut rest = padded.as_slice();
-        for (first, count) in self.extents(&runs, 0, padded.len() / BLOCK) {
+        self.write_runs(&runs, 0, &padded)?;
+        self.link(&runs)?;
+        Ok(runs)
+    }
+
+    /// Writes whole blocks, skipping the first `skip`.
+    fn write_runs(&mut self, runs: &[Run], skip: usize, data: &[u8]) -> Result<(), Error> {
+        let mut rest = data;
+        for (first, count) in self.extents(runs, skip, data.len() / BLOCK) {
             let (part, after) = rest.split_at(count * BLOCK);
             self.write_checked(first, part)?;
             rest = after;
         }
-        self.link(&runs)?;
-        Ok(runs)
+        Ok(())
     }
 
     /// Finds `count` free clusters, all of them as close to the beginning as possible.

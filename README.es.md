@@ -71,7 +71,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/wifi.rs`      | Órdenes al firmware del chip Wi-Fi                           |
 | `src/net.rs`       | Red: ARP, IPv4 y respuesta a los pings                       |
 | `src/tcp.rs`       | Conexiones TCP                                               |
-| `src/web.rs`       | Servidor web: estado de la placa y actualizaciones           |
+| `src/web.rs`       | Servidor web: estado de la placa, actualizaciones y registro |
 | `src/dns.rs`       | Búsqueda de la dirección de un nombre de internet            |
 | `src/ntp.rs`       | Petición de la hora a un servidor de internet                |
 | `src/clock.rs`     | Fecha y hora                                                 |
@@ -86,17 +86,18 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/sdio.rs`      | Comunicación con dispositivos SDIO                           |
 | `src/emmc.rs`      | Controlador del chip Wi-Fi                                   |
 | `src/fat.rs`       | Lectura y sustitución de archivos en FAT32                   |
-| `src/fat/write.rs` | Creación y sustitución de archivos FAT32 de cualquier tamaño |
+| `src/fat/write.rs` | Creación de archivos y carpetas FAT32 y cambios de tamaño    |
 | `src/process.rs`   | Ejecución de programas y llamadas al kernel                  |
 | `src/space.rs`     | Memoria que ve cada programa                                 |
 | `src/elf.rs`       | Lectura de ejecutables ELF                                   |
 | `programs/`        | Los programas y su biblioteca                                |
-| `src/console.rs`   | `println!`, hacia la pantalla y la UART                      |
+| `src/console.rs`   | `println!`, hacia la pantalla, la UART y el registro         |
+| `src/log.rs`       | Registro en la microSD, en varios archivos                   |
 | `src/screen.rs`    | Pantalla de texto por HDMI                                   |
 | `src/restart.rs`   | Reinicio de la placa y su watchdog                           |
 | `src/trial.rs`     | Instalación y prueba de otro kernel                          |
-| `src/update.rs`    | Firma de las actualizaciones                                 |
-| `tools/update.rs`  | Programa del ordenador que envía las actualizaciones         |
+| `src/update.rs`    | Firma de las actualizaciones y de la lectura del registro    |
+| `tools/board.rs`   | Programa del ordenador: actualizaciones y registro           |
 | `src/mailbox.rs`   | Peticiones al firmware de la GPU                             |
 | `src/uart.rs`      | Puerto serie PL011                                           |
 | `src/gpio.rs`      | Pines y LED                                                  |
@@ -217,11 +218,12 @@ Usa la primera partición FAT32, admite nombres largos y no distingue mayúscula
 minúsculas. Hay que llamar antes a `fat::mount`, y todo ello solo funciona desde tareas.
 `read` carga el archivo entero en memoria; para leerlo a trozos existe `fat::open`.
 
-Hay dos maneras de escribir. `fat::replace` sustituye el contenido de un archivo por otro de
-exactamente el mismo tamaño, sin tocar la estructura del sistema de archivos. `fat::write`
-crea un archivo, o lo sustituye por otro de cualquier tamaño: el contenido nuevo se escribe
-en espacio libre y solo después ocupa el lugar del antiguo, de modo que, si se corta la
-corriente, siempre hay un archivo entero, el antiguo o el nuevo. Ambas comprueban lo que
+Hay varias maneras de escribir. `fat::replace` sustituye el contenido de un archivo por otro
+de exactamente el mismo tamaño, sin tocar la estructura del sistema de archivos.
+`fat::write` crea un archivo, o lo sustituye por otro de cualquier tamaño: el contenido
+nuevo se escribe en espacio libre y solo después ocupa el lugar del antiguo, de modo que, si
+se corta la corriente, siempre hay un archivo entero, el antiguo o el nuevo. `fat::append`
+alarga un archivo y `fat::create_directory` crea una carpeta. Todas comprueban lo que
 escriben. Los programas solo pueden leer.
 
 ## Actualizar por red
@@ -256,6 +258,26 @@ la contraseña, la clave la pueden leer quien tenga la tarjeta y los programas. 
 
 Los programas que ya no están en el proyecto no se borran de la tarjeta. La configuración y
 el firmware hay que seguir copiándolos a mano.
+
+## Registro
+
+Los mensajes de la pantalla también se guardan en la microSD, en `system/logs`, cada uno con
+los segundos que hace que la placa ha arrancado. Así no se pierde lo que ha pasado antes de
+desenchufarla. Para bajarlos al ordenador, con la misma clave que las actualizaciones:
+
+    make logs BOARD=192.168.1.42
+
+Los deja en `build/logs/`, un archivo por cada arranque de la placa. El último es el del
+arranque actual. Si la placa no se conecta a la red, los archivos también se pueden leer
+poniendo la tarjeta en el ordenador.
+
+Hay 16 archivos de hasta 64 KB: cuando ya se han usado todos, se escribe sobre el más
+antiguo. Las novedades se guardan una vez por segundo, de modo que al desenchufar la placa
+se pierde como mucho el último segundo. El mensaje de un error que detiene el kernel (`***`)
+no se guarda: solo se ve en la pantalla.
+
+El registro no tiene contraseñas ni claves, pero sí los nombres de las redes Wi-Fi de
+alrededor. Por eso hace falta la clave para leerlo.
 
 ## Wi-Fi
 
