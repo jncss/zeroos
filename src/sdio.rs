@@ -21,6 +21,7 @@ const CONTROL: u32 = 0;
 // Registers of function 0.
 const FUNCTIONS_ENABLED: u32 = 0x02;
 const FUNCTIONS_READY: u32 = 0x03;
+const INTERRUPTS_ENABLED: u32 = 0x04;
 const ABORT: u32 = 0x06;
 const BUS_WIDTH: u32 = 0x07;
 const BUS_WIDTH_4: u8 = 0b10;
@@ -92,6 +93,16 @@ impl Device {
     pub fn disable(&mut self, function: u32) -> Result<(), Cause> {
         let enabled = self.read_byte(CONTROL, FUNCTIONS_ENABLED)?;
         self.write_byte(CONTROL, FUNCTIONS_ENABLED, enabled & !(1 << function))
+    }
+
+    /// Lets some functions send interrupts. Even if nobody attends to them, the device may not
+    /// note that something has happened otherwise.
+    pub fn enable_interrupts(&mut self, functions: &[u32]) -> Result<(), Cause> {
+        const ALL: u8 = 1 << 0;
+        let functions = functions
+            .iter()
+            .fold(0, |mask, function| mask | 1 << function);
+        self.write_byte(CONTROL, INTERRUPTS_ENABLED, ALL | functions)
     }
 
     /// Manufacturer and model. They are in a list of elements with type, size and content.

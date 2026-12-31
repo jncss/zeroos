@@ -28,6 +28,9 @@ const BUS_BLOCK: usize = 64;
 const PACKETS_BLOCK: usize = 512;
 
 // Registers of function 1.
+/// Words that there must be in the packet queue before the chip tells that it has any.
+const PACKET_LEVEL: u32 = 0x1_0008;
+const PACKET_LEVEL_USUAL: u8 = 8;
 /// Three bytes: high part of the internal bus address seen through the window.
 const WINDOW_ADDRESS: u32 = 0x1_000A;
 const PACKET_CONTROL: u32 = 0x1_000D;
@@ -35,6 +38,9 @@ const CLOCK_CONTROL: u32 = 0x1_000E;
 const PULL_UPS: u32 = 0x1_000F;
 /// Two bytes: what is left to read of the current packet.
 const PACKET_REST: u32 = 0x1_001B;
+
+const SLEEP_CONTROL: u32 = 0x1_001F;
+const SLEEP_FORBIDDEN: u8 = 1 << 0;
 
 const PACKET_DISCARD: u8 = 1 << 0;
 
@@ -74,6 +80,7 @@ const FROM_CHIP_DATA: u32 = 0x4C;
 const EVENT_FLOW_CHANGE: u32 = 1 << 5;
 const EVENT_PACKET: u32 = 1 << 6;
 const EVENT_MESSAGE: u32 = 1 << 7;
+const EVENTS_FOR_HOST: u32 = EVENT_FLOW_CHANGE | EVENT_PACKET | EVENT_MESSAGE;
 const MESSAGE_ACKNOWLEDGE: u32 = 1 << 1;
 const MESSAGE_HALTED: u32 = 1 << 4;
 const PROTOCOL_VERSION: u32 = 4 << 16;
@@ -90,17 +97,14 @@ const TIMEOUT_MS: u64 = 500;
 /// The firmware starts the fast clock once it has booted.
 const START_TIMEOUT_MS: u64 = 5000;
 const ATTEMPTS: usize = 3;
-/// How often to look at the packet queue without having been told, just in case.
-const LOOK_MS: u64 = 100;
 
 pub struct Chip {
     device: Device,
     /// Part of the internal bus currently seen through the window.
     window: Option<u32>,
     cores: Cores,
-    /// There may be packets in the queue, or it is worth looking from this time on.
+    /// There may be packets in the queue.
     has_packets: bool,
-    next_look: u64,
     /// Last message from the firmware.
     message: u32,
     pub id: u16,
@@ -115,6 +119,7 @@ pub struct Chip {
 struct Cores {
     common: u32,
     sdio: u32,
+    sdio_revision: u8,
     ram: u32,
     ram_revision: u8,
     ram_reset: u32,
@@ -175,7 +180,6 @@ impl Chip {
             window: None,
             cores: Cores::default(),
             has_packets: true,
-            next_look: 0,
             message: 0,
             id: 0,
             revision: 0,
@@ -214,6 +218,7 @@ impl Chip {
         // it, and the first command would be lost.
         self.device.disable(PACKETS).step("packet queue")?;
         self.find_cores().step("parts of the chip")?;
+        self.forbid_sleep().step("sleep")?;
         let ram_size = self.prepare_memory().step("memory of the chip")?;
         self.load(firmware, settings, ram_size)
             .step("firmware copy")?;
@@ -279,7 +284,10 @@ impl Chip {
                     };
                     let slot = match (core, is_reset) {
                         (COMMON, false) => &mut found.common,
-                        (SDIO, false) => &mut found.sdio,
+                        (SDIO, false) => {
+                            found.sdio_revision = revision;
+                            &mut found.sdio
+                        }
                         (RAM, false) => {
                             found.ram_revision = revision;
                             &mut found.ram
@@ -384,16 +392,29 @@ impl Chip {
 
         let sdio = self.cores.sdio;
         self.write_register(sdio + TO_CHIP_DATA, PROTOCOL_VERSION)?;
-        let events = EVENT_FLOW_CHANGE | EVENT_PACKET | EVENT_MESSAGE;
-        self.write_register(sdio + EVENTS_MASK, events)?;
+        self.write_register(sdio + EVENTS_MASK, EVENTS_FOR_HOST)?;
         self.device
-            .enable(PACKETS, PACKETS_BLOCK as u16, START_TIMEOUT_MS)
+            .enable(PACKETS, PACKETS_BLOCK as u16, START_TIMEOUT_MS)?;
+        self.device
+            .write_byte(BUS, PACKET_LEVEL, PACKET_LEVEL_USUAL)?;
+        self.device.enable_interrupts(&[BUS, PACKETS])
+    }
+
+    /// Asks the chip not to sleep, because it would stop telling when packets arrive.
+    fn forbid_sleep(&mut self) -> Result<(), Cause> {
+        const FIRST_REVISION: u8 = 12; // the previous ones do not sleep
+        if self.cores.sdio_revision < FIRST_REVISION {
+            return Ok(());
+        }
+        self.device.write_byte(BUS, SLEEP_CONTROL, SLEEP_FORBIDDEN)
     }
 
     /// Handles the notifications from the firmware. Fails if it says it halted on an error.
     fn check_firmware(&mut self) -> Result<(), Cause> {
         let sdio = self.cores.sdio;
-        let events = self.read_register(sdio + EVENTS)?;
+        // The rest are for the firmware: among them, the one that tells it that a packet has
+        // been sent to it. If they were cleared before it saw them, it would not notice.
+        let events = self.read_register(sdio + EVENTS)? & EVENTS_FOR_HOST;
         if events == 0 {
             return Ok(());
         }
@@ -418,13 +439,12 @@ impl Chip {
         if !self.has_packets {
             self.check_firmware()?;
         }
-        Ok(self.has_packets || timer::uptime_ms() >= self.next_look)
+        Ok(self.has_packets)
     }
 
     /// The packet queue has turned out to be empty.
     pub fn set_empty(&mut self) {
         self.has_packets = false;
-        self.next_look = timer::uptime_ms() + LOOK_MS;
     }
 
     /// Registers that tell how the firmware is, to find out what is wrong if it does not
