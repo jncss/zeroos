@@ -39,6 +39,8 @@ pub trait Site {
     fn start_program(&mut self, name: &str) -> Result<(), String>;
     /// Asks a program to stop, without waiting for it.
     fn stop_program(&mut self, name: &str) -> Result<(), String>;
+    /// Removes a program. Returns whether the settings still start it with the board.
+    fn remove_program(&mut self, name: &str) -> Result<bool, String>;
     /// Lines with the files that the programs have saved.
     fn files(&self) -> Result<String, String>;
     /// Reads a piece of one of them, from a position on.
@@ -313,6 +315,20 @@ impl Server {
                     }
                     _ => return Err(Answer::not_found()),
                 })
+            }
+            (b"DELETE", _, Some(_)) if path.starts_with(b"/programs/") => {
+                let name = str::from_utf8(&path[b"/programs/".len()..]).unwrap_or_default();
+                if !update::is_program_name(name) {
+                    return Err(bad_request());
+                }
+                self.check_signature(Action::RemoveProgram(name), signature)?;
+                Answer::result(
+                    site.remove_program(name)
+                        .map(|is_startup| match is_startup {
+                            true => ("200 OK", "removed, but it is still in programs.startup\n"),
+                            false => ("200 OK", "removed\n"),
+                        }),
+                )
             }
             (b"GET", b"/files", Some(_)) => {
                 self.check_signature(Action::Files, signature)?;

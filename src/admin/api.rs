@@ -43,6 +43,7 @@ pub fn run(action: &str, request: &[u8], arrival: Arrival) -> Result<Vec<u8>, St
         "rename" => files::rename(next(), next(), next() == "replace").map(done)?,
         "mkdir" => files::create_directory(next()).map(done)?,
         "remove" => files::remove(next()).map(done)?,
+        "remove-program" => programs::remove(next()).map(|_| ()).map(done)?,
 
         "networks" => networks(next() == "scan")?,
 

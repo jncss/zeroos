@@ -419,8 +419,8 @@ puede repetir. No va cifrada, pero ni el kernel ni los programas tienen nada sec
 la contraseña, la clave la puede leer quien tenga la tarjeta. Sin `update.key` en
 `settings.txt`, la placa no acepta actualizaciones.
 
-Los programas que ya no están en el proyecto no se borran de la tarjeta. El firmware hay que
-seguir copiándolo a mano.
+Los programas que ya no están en el proyecto no se borran de la tarjeta: mira
+[Programas de la placa](#programas-de-la-placa). El firmware hay que seguir copiándolo a mano.
 
 ### Programas de la placa
 
@@ -450,6 +450,13 @@ puede ver a medida que sale:
 
 Empieza por los últimos mensajes y sigue hasta que se pulsa Ctrl+C, aunque la placa se reinicie.
 Son los de la pantalla: también están los del kernel.
+
+Para borrar programas de la tarjeta, cuando están detenidos:
+
+    make programs BOARD=192.168.1.42 REMOVE="led web"
+
+Lo que han guardado se queda: mira [Archivos de los programas](#archivos-de-los-programas). Si están
+en `programs.startup`, quítalos también de allí.
 
 Para reiniciar toda la placa, usa `make restart BOARD=192.168.1.42`.
 

@@ -472,6 +472,10 @@ impl Site for Board {
         programs::stop(name)
     }
 
+    fn remove_program(&mut self, name: &str) -> Result<bool, String> {
+        programs::remove(name)
+    }
+
     fn restart(&mut self) -> Result<(), String> {
         trial::restart().map_err(|error| format!("{error}"))
     }

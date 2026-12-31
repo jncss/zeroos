@@ -89,6 +89,27 @@ pub fn stop(name: &str) -> Result<(), String> {
     })
 }
 
+/// Removes a program that is not running from the card. What it has saved stays. Tells whether the
+/// settings still have it among those that start with the board.
+pub fn remove(name: &str) -> Result<bool, String> {
+    if !trial::is_idle() {
+        return Err(format!("{}", trial::Error::Busy));
+    }
+    let names = on_card().map_err(|error| format!("{DIRECTORY}: {error}"))?;
+    let name = names.iter().find(|other| is_same(other, name));
+    let name = name.ok_or("there is no such program on the card")?;
+    let is_other = |program: &Program| !is_same(&program.name, name);
+    if STARTED.with(|programs| programs.iter().any(|it| !is_other(it) && it.is_active())) {
+        return Err("it is running: stop it first".into());
+    }
+    let path = format!("{DIRECTORY}/{name}.elf");
+    fat::remove(&path).map_err(|error| format!("{path}: {error}"))?;
+    STARTED.with(|programs| programs.retain(|program| is_other(program) || program.is_active()));
+    println!("program {name}: removed from the card");
+    let file = trial::settings().unwrap_or_default();
+    Ok(settings::startup(&file).is_some_and(|mut names| names.any(|other| is_same(other, name))))
+}
+
 /// What is known about a program.
 pub struct Info {
     pub name: String,

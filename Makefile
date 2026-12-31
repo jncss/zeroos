@@ -117,14 +117,14 @@ ifeq ($(origin GET),default)
 GET :=
 endif
 files_FILES    = build/files $(if $(GET),get $(GET))$(if $(SEND),send $(SEND))$(if $(REMOVE),remove $(REMOVE))
-programs_FILES = $(if $(START),start $(START))$(if $(STOP),stop $(STOP))$(if $(RESTART),restart $(RESTART))
+programs_FILES = $(if $(START),start $(START))$(if $(STOP),stop $(STOP))$(if $(RESTART),restart $(RESTART))$(if $(REMOVE),remove $(REMOVE))
 
 # Sends the kernel and the programs to a board through the network: make update BOARD=192.168.1.50
 update: $(IMG) $(PROGRAMS) $(CHOSEN)
 # Sends the settings that are in build/sdcard: make settings BOARD=192.168.1.50
 # Brings the log of a board to build/logs: make logs BOARD=192.168.1.50
 # Shows how the programs of a board are: make programs BOARD=192.168.1.50. It also starts them or
-# stops them, adding START=hello, STOP=hello or RESTART=hello.
+# stops them, adding START=hello, STOP=hello or RESTART=hello. REMOVE="hello web" removes them from the card.
 # Lists what the programs of a board have saved: make files BOARD=192.168.1.50. With GET=hello or
 # GET=hello/state.txt, it brings it to build/files/hello. SEND=hello/state.txt sends it from there,
 # and REMOVE=hello/state.txt removes it from the board.

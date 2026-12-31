@@ -415,8 +415,8 @@ repeated. It is not encrypted, but neither the kernel nor the programs have anyt
 Like the password, the key can be read by anyone who has the card. Without `update.key` in
 `settings.txt`, the board does not accept updates.
 
-Programs that are no longer in the project are not deleted from the card. The firmware still
-has to be copied to the card by hand.
+Programs that are no longer in the project are not deleted from the card: see
+[Programs](#programs-1). The firmware still has to be copied to the card by hand.
 
 ### Programs
 
@@ -444,6 +444,13 @@ write is in the [log](#log), and can also be seen as it comes out:
 
 It starts with the last messages, and goes on until Ctrl+C, even if the board restarts. They are
 those of the screen, so there are those of the kernel too.
+
+To remove programs from the card, when they are not running:
+
+    make programs BOARD=192.168.1.42 REMOVE="led web"
+
+What they have saved stays: see [Files of the programs](#files-of-the-programs). If they are in
+`programs.startup`, take them out of there too.
 
 To restart the whole board, use `make restart BOARD=192.168.1.42`.
 

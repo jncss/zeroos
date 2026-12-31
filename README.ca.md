@@ -418,8 +418,8 @@ repetir. No va xifrada, però ni el kernel ni els programes tenen res de secret.
 contrasenya, la clau la pot llegir qui tingui la targeta. Sense `update.key` al
 `settings.txt`, la placa no accepta actualitzacions.
 
-Els programes que ja no són al projecte no s'esborren de la targeta. El firmware s'ha de
-continuar copiant a mà.
+Els programes que ja no són al projecte no s'esborren de la targeta: mira
+[Programes de la placa](#programes-de-la-placa). El firmware s'ha de continuar copiant a mà.
 
 ### Programes de la placa
 
@@ -448,6 +448,13 @@ escriuen els programes és al [registre](#registre), i també es pot veure a mes
 
 Comença pels últims missatges i continua fins que es prem Ctrl+C, encara que la placa es
 reiniciï. Són els de la pantalla: també hi ha els del kernel.
+
+Per esborrar programes de la targeta, quan són aturats:
+
+    make programs BOARD=192.168.1.42 REMOVE="led web"
+
+El que han desat s'hi queda: mira [Fitxers dels programes](#fitxers-dels-programes). Si són a
+`programs.startup`, treu-los també d'allà.
 
 Per reiniciar tota la placa, fes `make restart BOARD=192.168.1.42`.
 

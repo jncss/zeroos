@@ -809,7 +809,7 @@ function programs(view) {
           iconButton('Start', 'play', () => act('start', name, `${name} has started`)),
           iconButton('Remove', 'trash', async () => {
             if (await ask(`Remove ${name}?`, 'The program is removed from the card. What it has saved stays.', 'Remove', 'danger')) {
-              attempt(async () => { await board.json('remove', `/programs/${name}.elf`); await refresh(); }, `${name} has been removed`);
+              attempt(async () => { await board.json('remove-program', name); await refresh(); }, `${name} has been removed`);
             }
           }, 'danger'),
         ])));

@@ -4,7 +4,8 @@
 //!   when it works.
 //! - `make settings BOARD=192.168.1.50` sends `build/sdcard/settings.txt`, and confirms it when
 //!   the board connects with it.
-//! - `make programs BOARD=192.168.1.50` shows how the programs are, and starts or stops them.
+//! - `make programs BOARD=192.168.1.50` shows how the programs are, and starts, stops or
+//!   removes them.
 //! - `make files BOARD=192.168.1.50` lists what the programs have saved, and brings, sends or
 //!   removes it.
 //! - `make watch BOARD=192.168.1.50` shows the messages of the board as they come out.
@@ -52,6 +53,7 @@ const USAGE: &str = "usage:
   board update <board> <key file> <kernel file> [<program file>...]
   board settings <board> <key file> <settings file>
   board programs <board> <key file> [start|stop|restart <program>]
+  board programs <board> <key file> remove <program>...
   board restart <board> <key file>
   board files <board> <key file> <directory> [get <program>[/<file>]]
   board files <board> <key file> <directory> [send|remove <program>/<file>]
@@ -100,6 +102,7 @@ fn run() -> Result<()> {
         ("update", [kernel, programs @ ..]) => update(&board, kernel, programs),
         ("settings", [file]) => send_settings(&board, file),
         ("programs", []) => show_programs(&board.programs()?),
+        ("programs", ["remove", names @ ..]) if !names.is_empty() => remove_programs(&board, names),
         ("programs", [order, name]) => {
             let name = name.strip_suffix(".elf").unwrap_or(name);
             if !update::is_program_name(name) {
@@ -313,6 +316,31 @@ fn show_programs(programs: &[Program]) -> Result<()> {
     }
     if programs.iter().any(|program| program.is_startup) {
         println!("(*: it starts with the board)");
+    }
+    Ok(())
+}
+
+fn remove_programs(board: &Board, names: &[&str]) -> Result<()> {
+    // All of them are checked before removing any.
+    let programs = board.programs()?;
+    let names = names.iter().map(|name| {
+        let name = name.strip_suffix(".elf").unwrap_or(name);
+        let is_same = |program: &&Program| program.name.eq_ignore_ascii_case(name);
+        match programs.iter().find(is_same) {
+            _ if !update::is_program_name(name) => {
+                Err(format!("{name}: not a valid name for a program"))
+            }
+            None => Err(format!("{name}: there is no such program on the card")),
+            Some(program) if program.is_active() => {
+                Err(format!("{name}: it is running: stop it first"))
+            }
+            Some(_) => Ok(name),
+        }
+    });
+    for name in names.collect::<Result<Vec<_>>>()? {
+        let target = format!("DELETE /programs/{name}");
+        let (answer, _) = board.request(&target, Action::RemoveProgram(name), &[])?;
+        println!("{name}: {}", answer.text().trim());
     }
     Ok(())
 }

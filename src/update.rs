@@ -36,6 +36,8 @@ pub enum Action<'a> {
     /// Start or stop the program with this name, without the extension.
     Start(&'a str),
     Stop(&'a str),
+    /// Remove the program with this name, without the extension, from the card.
+    RemoveProgram(&'a str),
     /// Try out other settings.
     Settings,
     /// List what the programs have saved.
@@ -76,6 +78,7 @@ pub fn sign(key: &str, action: Action, number: &Number, content: &[u8]) -> Signa
         Action::Programs => "programs".into(),
         Action::Start(name) => format!("start {name}"),
         Action::Stop(name) => format!("stop {name}"),
+        Action::RemoveProgram(name) => format!("remove-program {name}"),
         Action::Settings => "settings".into(),
         Action::Files => "files".into(),
         Action::ReadFile(path, position) => format!("read {path} {position}"),
