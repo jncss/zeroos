@@ -18,7 +18,7 @@ fn main() -> Result<(), Error> {
 
     let content = file::read("starts.txt")?;
     let count = String::from_utf8_lossy(&content).lines().count();
-    println!("storage: I have been started {count} times");
+    println!("I have been started {count} times");
 
     // Files should not grow forever.
     if count == 1000 {
@@ -30,7 +30,7 @@ fn main() -> Result<(), Error> {
 
     // The files of the system can be read, but not changed, with their whole path: "/config.txt".
     for entry in file::list("")? {
-        println!("storage: {} has {} bytes", entry.name, entry.size);
+        println!("{} has {} bytes", entry.name, entry.size);
     }
     Ok(())
 }

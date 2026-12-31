@@ -9,7 +9,7 @@ use crate::{
     data::Folder,
     elf, fat, heap, i2c, irq,
     pins::Pin,
-    println, sched,
+    sched,
     socket::{self, Listener, Socket},
     space::{self, AddressSpace, USER},
     timer,
@@ -273,6 +273,8 @@ impl Drop for Member {
 pub struct Process {
     space: AddressSpace,
     registers: Registers,
+    /// That of its file, without the extension.
+    name: String,
     arguments: String,
     folder: Folder,
     handles: [Option<Handle>; abi::MAX_HANDLES],
@@ -322,6 +324,7 @@ impl Process {
                 pstate: USER_PSTATE,
                 ..Default::default()
             },
+            name: name_of(path).into(),
             arguments,
             folder: Folder::new(path, parent),
             handles: [const { None }; abi::MAX_HANDLES],
@@ -337,6 +340,7 @@ impl Process {
         let group = &self.member.0;
         let mut running = Running {
             registers: self.registers,
+            name: &self.name,
             arguments: &self.arguments,
             folder: &self.folder,
             handles: &mut self.handles,
@@ -357,6 +361,7 @@ impl Process {
 /// A `Process` without the address space, which is active while it runs.
 struct Running<'a> {
     registers: Registers,
+    name: &'a str,
     arguments: &'a str,
     folder: &'a Folder,
     handles: &'a mut [Option<Handle>; abi::MAX_HANDLES],
@@ -418,7 +423,7 @@ impl Running<'_> {
                 let mut buffer = [0; abi::MAX_WRITE];
                 let text = &mut buffer[..b.min(abi::MAX_WRITE)];
                 check(space.read(a, text))?;
-                console::print(format_args!("{}", Text(text)));
+                console::print_program(self.name, format_args!("{}", Text(text)));
                 Ok(text.len())
             }
             abi::SLEEP_MS => {
@@ -651,6 +656,12 @@ fn read_content(space: &AddressSpace, address: usize, size: usize) -> Result<Vec
     Ok(content)
 }
 
+/// Name of a program from the path of its file.
+fn name_of(path: &str) -> &str {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    file.rsplit_once('.').map_or(file, |(name, _)| name)
+}
+
 /// Starts a program in its own task. Errors while loading it are seen here; the result
 /// will be stored in the returned value.
 fn start(
@@ -667,7 +678,7 @@ fn start(
         let result = match &exit {
             Exit::Code(code) => *code as u32 as usize,
             Exit::Fault(_) => {
-                println!("program {path}: {exit}");
+                error!(name_of(&path), "{exit}");
                 abi::FAULTED
             }
             Exit::Stopped => abi::FAULTED,

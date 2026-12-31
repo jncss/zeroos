@@ -16,7 +16,7 @@ programs::program!(main);
 
 fn main() -> Result<(), Error> {
     let mut server = Server::open(8080)?;
-    println!("web: waiting for visits on port 8080");
+    println!("Waiting for visits on port 8080");
     let mut count = 0;
     loop {
         // It attends to the visits, for a second at most. After it, the program could do something

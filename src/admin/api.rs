@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     calendar::Date,
-    clock, console, cron, fat, heap, link, log, mailbox, net, println, programs, restart,
+    clock, console, cron, fat, heap, link, log, mailbox, net, programs, restart,
     sched::{self, TaskState},
     settings, smp, socket, timer, trial,
     update::PIECE_SIZE,
@@ -96,7 +96,7 @@ fn log_order(
     name: &str,
     order: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<(), String> {
-    order(name).inspect(|()| println!("admin: program {name} {what}"))
+    order(name).inspect(|()| note!("admin", "program {name} {what}"))
 }
 
 /// What does not change until the board restarts.
@@ -333,7 +333,7 @@ fn save_settings(file: &[u8]) -> Result<String, String> {
         "same"
     } else if changes.lines().all(|line| line.starts_with("programs.")) {
         trial::write_settings(file, clock::local_time()).map_err(text)?;
-        println!("admin: settings saved");
+        note!("admin", "settings saved");
         "saved"
     } else {
         trial::install_settings(file).map_err(text)?;
@@ -361,11 +361,14 @@ pub fn install(image: &[u8]) -> Result<bool, String> {
 }
 
 fn logs() -> Result<String, String> {
-    let files = log::save().and_then(|()| log::list()).map_err(text)?;
-    Ok(json::list(files.iter().map(|(number, size)| {
+    let files = log::save().and_then(|()| log::describe()).map_err(text)?;
+    Ok(json::list(files.iter().map(|file| {
         Object::new()
-            .number("number", number)
-            .number("size", size)
+            .number("number", file.number)
+            .number("size", file.size)
+            .text("date", &file.date)
+            .number("errors", file.errors)
+            .number("warnings", file.warnings)
             .end()
     })))
 }

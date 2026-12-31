@@ -30,7 +30,7 @@ mod update;
 use std::{
     borrow::Cow,
     env, fs,
-    io::{self, Read, Write},
+    io::{self, IsTerminal, Read, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     path::Path,
     process::ExitCode,
@@ -519,6 +519,9 @@ fn watch(board: &Board) -> Result<()> {
     let (end, _, _, mut start) = ask(usize::MAX)?;
     let mut position = end.saturating_sub(BEFORE);
     let mut is_cut = position > 0;
+    let has_colors = io::stdout().is_terminal();
+    // Each answer starts with its day, which may have been shown already.
+    let mut day = String::new();
     let mut is_lost = false;
     loop {
         let (next, lost, mut text, now) = match ask(position) {
@@ -549,7 +552,20 @@ fn watch(board: &Board) -> Result<()> {
             text.drain(..line_end.map_or(0, |end| end + 1));
             is_cut = false;
         }
-        let shown = printable(&String::from_utf8_lossy(&text));
+        let mut shown = String::new();
+        for line in printable(&String::from_utf8_lossy(&text)).split_inclusive('\n') {
+            if is_day(line) {
+                if line == day {
+                    continue;
+                }
+                day = line.into();
+            }
+            shown += &if has_colors {
+                colored(line)
+            } else {
+                line.into()
+            };
+        }
         let mut output = io::stdout();
         // If nobody is reading it any more, such as after `| head`, it ends.
         if output
@@ -567,6 +583,44 @@ fn watch(board: &Board) -> Result<()> {
     }
 }
 
+/// Whether a line of the messages is that of a new day, such as `2026-12-31`.
+fn is_day(line: &str) -> bool {
+    let line = line.trim_end();
+    line.len() == 10 && line.split('-').count() == 3 && !line.contains(' ')
+}
+
+/// A line of the messages with colours: when, how serious it is, who and what.
+fn colored(line: &str) -> String {
+    const GRAY: &str = "\x1b[90m";
+    const BLUE: &str = "\x1b[94m";
+    const END: &str = "\x1b[0m";
+    if is_day(line) {
+        return format!("{GRAY}{}{END}\n", line.trim_end());
+    }
+    let (content, line_end) = match line.strip_suffix('\n') {
+        Some(content) => (content, "\n"),
+        None => (line, ""),
+    };
+    // Something that a program has not finished, or that has been cut.
+    let is_whole = content.as_bytes().get(8) == Some(&b'.');
+    let (Some((time, rest)), true) = (content.split_at_checked(13), is_whole) else {
+        return line.into();
+    };
+    let Some((mark, rest)) = rest.split_at_checked(7) else {
+        return line.into();
+    };
+    let origin_end = rest.find([' ', '|']).unwrap_or(rest.len());
+    let (origin, text) = rest.split_at(origin_end);
+    let color = match mark.trim_end() {
+        "ERROR" | "FATAL" => "\x1b[31m",
+        "WARN" => "\x1b[33m",
+        "detail" => GRAY,
+        _ if text.trim_start().starts_with('|') => "\x1b[1m",
+        _ => "",
+    };
+    format!("{GRAY}{time}{END}{color}{mark}{END}{BLUE}{origin}{END}{color}{text}{END}{line_end}")
+}
+
 /// The programs of the board can write anything, and it will be seen in a terminal.
 fn printable(text: &str) -> String {
     text.chars()
@@ -581,7 +635,7 @@ fn bring_logs(board: &Board, directory: &Path) -> Result<()> {
     let (list, _) = board.request("GET /logs", Action::Logs, &[])?;
     let list = list.text();
     if list.is_empty() {
-        return Err("the board is not saving any log: look for \"log:\" on its screen".into());
+        return Err("the board is not saving any log: look for \"log\" on its screen".into());
     }
     for line in list.lines() {
         let number = line

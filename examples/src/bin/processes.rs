@@ -22,7 +22,7 @@ fn main() -> Result<(), Error> {
     let second = process::start(PATH, "200")?;
 
     // "wait" does. It gives Exit::Code(5050), or Exit::Fault if the kernel had to stop the copy.
-    println!("processes: up to 100, {:?}", first.wait()?);
-    println!("processes: up to 200, {:?}", second.wait()?);
+    println!("Up to 100, {:?}", first.wait()?);
+    println!("Up to 200, {:?}", second.wait()?);
     Ok(())
 }

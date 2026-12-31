@@ -26,7 +26,7 @@ macro_rules! program {
     ($main:path) => {
         #[unsafe(no_mangle)]
         extern "C" fn _start() -> ! {
-            $crate::Outcome::end($main(), env!("CARGO_BIN_NAME"))
+            $crate::Outcome::end($main())
         }
     };
 }
@@ -41,19 +41,19 @@ macro_rules! println {
 
 /// What the main function of a program can return.
 pub trait Outcome {
-    fn end(self, program: &str) -> !;
+    fn end(self) -> !;
 }
 
 impl Outcome for () {
-    fn end(self, _: &str) -> ! {
+    fn end(self) -> ! {
         exit(0)
     }
 }
 
 impl Outcome for Result<(), Error> {
-    fn end(self, program: &str) -> ! {
+    fn end(self) -> ! {
         if let Err(error) = self {
-            println!("{program}: {error}");
+            println!("Error: {error}");
             exit(1);
         }
         exit(0)

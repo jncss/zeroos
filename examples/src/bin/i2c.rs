@@ -13,12 +13,12 @@ use programs::{
 programs::program!(main);
 
 fn main() -> Result<(), Error> {
-    println!("i2c: looking for devices");
+    println!("Looking for devices");
     for address in ADDRESSES {
         // Each device has an address. If one byte can be read from it, there is somebody there.
         let mut device = Device::open(address)?;
         match device.read(&mut [0]) {
-            Ok(()) => println!("i2c: there is a device at {address:#04x}"),
+            Ok(()) => println!("There is a device at {address:#04x}"),
             Err(Error::NotFound) => {}
             Err(error) => return Err(error),
         }
@@ -26,6 +26,6 @@ fn main() -> Result<(), Error> {
     // Once the address is known, "write_read" asks a device for the value of a register:
     //     let mut value = [0; 2];
     //     device.write_read(&[register], &mut value)?;
-    println!("i2c: done");
+    println!("Done");
     Ok(())
 }

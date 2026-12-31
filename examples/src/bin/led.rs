@@ -11,7 +11,7 @@ programs::program!(main);
 fn main() -> Result<(), Error> {
     // It starts turned off. No other program can use the pin in the meantime.
     let mut led = Output::open(17, false)?;
-    println!("led: blinking on GPIO 17");
+    println!("Blinking on GPIO 17");
     for _ in 0..10 {
         led.set(true);
         sleep_ms(500);

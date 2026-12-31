@@ -12,7 +12,7 @@
 //! after that start, whatever happens, it uses `settings.txt` again. They are written there
 //! when they are confirmed.
 
-use crate::{fat, fatal, lock::Mutex, log, mailbox, println, restart, sched, settings, timer};
+use crate::{fat, fatal, lock::Mutex, log, mailbox, restart, sched, settings, timer};
 use alloc::{format, string::String, vec::Vec};
 use core::{
     fmt,
@@ -157,7 +157,7 @@ pub fn install(image: Vec<u8>) -> Result<bool, Error> {
             Ok(()) => start(),
             Err(error) => error,
         };
-        println!("update: {error}");
+        error!("update", "{error}");
         LAST_ERROR.with(|last| *last = Some(format!("{error}")));
     })?;
     Ok(true)
@@ -173,7 +173,7 @@ pub fn install_settings(file: &[u8]) -> Result<(), Error> {
         result.map_err(|error| Error::Card(NEW_SETTINGS, error))
     };
     write(file)?;
-    println!("update: new settings");
+    note!("update", "new settings");
     restart().inspect_err(|_| {
         // Otherwise, they would be tried out when nobody expects it.
         let _ = write(&[]);
@@ -191,7 +191,7 @@ pub fn take_settings() {
         _ => return,
     };
     if let Err(error) = fat::write(NEW_SETTINGS, &[], None) {
-        return println!("trial: {NEW_SETTINGS}: {error}; not using it");
+        return warning!("trial", "{NEW_SETTINGS}: {error}; not using it");
     }
     TRIED_SETTINGS.with(|tried| *tried = Some(file));
     begin();
@@ -210,7 +210,7 @@ pub fn settings() -> Result<Vec<u8>, fat::Error> {
 /// Restarts the board, in another task.
 pub fn restart() -> Result<(), Error> {
     start_task(|| {
-        println!("update: restarting");
+        note!("update", "restarting");
         restart_board()
     })
 }
@@ -218,7 +218,10 @@ pub fn restart() -> Result<(), Error> {
 /// Turns off the board, in another task.
 pub fn power_off() -> Result<(), Error> {
     start_task(|| {
-        println!("update: turning off; to start again, unplug the board and plug it in");
+        note!(
+            "update",
+            "turning off; to start again, unplug the board and plug it in"
+        );
         prepare_to_leave();
         restart::power_off()
     })
@@ -246,7 +249,7 @@ fn prepare_to_leave() {
     restart::announce();
     sched::sleep_ms(LEAVING_MS);
     if let Err(error) = log::save() {
-        println!("log: {error}");
+        warning!("log", "{error}");
     }
     fatal::close();
 }
@@ -287,8 +290,9 @@ fn is_usual(image: &[u8]) -> bool {
 fn write(image: &[u8]) -> Result<(), Error> {
     let start = timer::uptime_ms();
     let path = spare_kernel()?;
-    println!(
-        "update: writing {} KiB in {path}",
+    detail!(
+        "update",
+        "writing {} KiB in {path}",
         crate::kibibytes(image.len())
     );
     let card_error = |error| Error::Kernel(path.into(), error);
@@ -305,7 +309,7 @@ fn write(image: &[u8]) -> Result<(), Error> {
     fat::replace(path, &content).map_err(card_error)?;
     set_kernel(TRIAL_CONFIG, path)?;
     let elapsed = timer::uptime_ms() - start;
-    println!("update: written and checked in {elapsed} ms");
+    detail!("update", "written and checked in {elapsed} ms");
     Ok(())
 }
 
@@ -332,7 +336,7 @@ fn confirm_kernel() -> Result<(), Error> {
         set_kernel(CONFIG, &path)?;
         // From here on it is the usual one. If this fails, `install` will do it.
         if let Err(error) = set_kernel(TRIAL_CONFIG, old) {
-            println!("trial: {error}");
+            warning!("trial", "{error}");
         }
         Ok(())
     })
@@ -351,7 +355,7 @@ fn start() -> Error {
     if !mailbox::request_trial() {
         return Error::Firmware;
     }
-    println!("trial: restarting with {path}");
+    note!("trial", "restarting with {path}");
     restart_board()
 }
 
@@ -407,8 +411,9 @@ fn change_state(from: u32, to: u32) -> bool {
 /// Task for while something is on trial: when the time is over, goes back to the usual kernel and settings, unless they have been confirmed.
 pub fn watch() {
     let subject = subject();
-    println!(
-        "trial: new {subject}; unless confirmed, in {} s the board goes back to the usual {subject}",
+    note!(
+        "trial",
+        "new {subject}; unless confirmed, in {} s the board goes back to the usual {subject}",
         TRIAL_MS / 1000
     );
     loop {
@@ -417,7 +422,7 @@ pub fn watch() {
             if !fatal::is_ready() {
                 restart::stop_watchdog();
             }
-            return println!("trial: new {subject} confirmed");
+            return note!("trial", "new {subject} confirmed");
         }
         // It does not leave it halfway through confirming.
         if timer::uptime_ms() >= END.load(Acquire) && change_state(ON_TRIAL, EXPIRED) {
@@ -425,6 +430,6 @@ pub fn watch() {
         }
         sched::sleep_ms(1000);
     }
-    println!("trial: time is over; restarting with the usual {subject}");
+    warning!("trial", "time is over; restarting with the usual {subject}");
     restart_board()
 }

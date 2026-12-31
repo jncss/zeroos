@@ -5,12 +5,14 @@ extern crate alloc;
 
 #[path = "../programs/src/abi.rs"]
 mod abi;
+// Its macros are for all the others.
+#[macro_use]
+mod console;
 mod admin;
 #[path = "../programs/src/calendar.rs"]
 mod calendar;
 mod chip;
 mod clock;
-mod console;
 mod cron;
 mod crypto;
 mod data;
@@ -58,12 +60,14 @@ mod wifi;
 mod wpa;
 mod zone;
 
-use alloc::{format, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use clock::Moment;
+use console::Level;
 use core::{
     arch::{asm, global_asm},
     iter,
     panic::PanicInfo,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 use net::Notice;
 use settings::Settings;
@@ -97,30 +101,40 @@ extern "C" fn kernel_main() -> ! {
     i2c::init(sd_clock);
     let wifi_clock = mailbox::wifi_clock();
 
-    println!();
-    println!("ZeroOS {}", env!("CARGO_PKG_VERSION"));
+    screen::write(
+        concat!("\n  ZeroOS ", env!("CARGO_PKG_VERSION"), "\n\n"),
+        screen::Color::White,
+    );
+    detail!("start", "ZeroOS {}", env!("CARGO_PKG_VERSION"));
     let cause = match (is_trial, restart::was_restarted()) {
         (true, _) => "restarted to try out this kernel",
         (false, true) => "restarted by itself",
         (false, false) => "plugged in",
     };
-    println!("start: {cause}");
+    note!("start", "{cause}");
     if framebuffer.is_none() {
-        println!("screen: not available");
+        detail!("screen", "not available");
     }
 
     smp::capture();
     // After the UART and the screen, so that an error here can be seen.
     mmu::init(framebuffer);
     heap::init(ram_end);
-    println!("memory: {} MiB free", mebibytes(heap::free_bytes()));
+    let memory = mebibytes(heap::free_bytes());
 
     irq::init();
     irq::init_core();
     timer::init();
     hang::init_core();
     irq::enable();
-    println!("cores running: {} of {}", smp::start(), smp::CORES);
+    let (running, cores) = (smp::start(), smp::CORES);
+    note!(
+        "start",
+        "{memory} MiB of memory free, {running} of {cores} cores"
+    );
+    if running < cores {
+        warning!("start", "some cores do not start");
+    }
 
     if is_trial {
         trial::begin();
@@ -133,14 +147,20 @@ extern "C" fn kernel_main() -> ! {
         if card.is_ok() {
             // First of all: the log needs to know whether there is something on trial.
             trial::take_settings();
+            let settings = trial::settings().unwrap_or_default();
+            match settings::serial_colors(&settings) {
+                Ok(has_colors) => console::set_serial_colors(has_colors),
+                Err(error) => warning!("start", "{}: {error}", settings::FILE),
+            }
             assert!(sched::spawn("log", move || log::run(sd_clock)));
             admin::start();
             assert!(sched::spawn("cron", cron::run));
         }
         // In a separate task: programs must not wait for it.
         assert!(sched::spawn("wifi", move || start_wifi(wifi_clock)));
+        assert!(sched::spawn("ready", wait_for_network));
         if let Err(error) = card.and_then(|()| programs::start_all()) {
-            println!("microSD: {error}");
+            error!("card", "{error}");
         }
     }));
     sched::run()
@@ -163,9 +183,10 @@ fn start_wifi(clock: Option<u32>) {
             Err(error) => error,
         };
         if !error.is_temporary() || attempt == OFF_MS.len() {
-            return println!("wifi: {error}\nwifi: {}", wifi::Pins);
+            detail!("wifi", "{}", wifi::Pins);
+            return error!("wifi", "{error}");
         }
-        println!("wifi: {error}; restarting the chip");
+        warning!("wifi", "{error}; restarting the chip");
     }
 }
 
@@ -177,19 +198,27 @@ fn start_chip(
     settings: Option<&Settings>,
 ) -> Result<Wifi, wifi::Error> {
     let chip = wifi::identify(clock, off_ms)?;
-    println!(
-        "wifi: chip {}, revision {} (SDIO {:04x}:{:04x})",
-        chip.id, chip.revision, chip.vendor, chip.model
+    detail!(
+        "wifi",
+        "chip {}, revision {} (SDIO {:04x}:{:04x})",
+        chip.id,
+        chip.revision,
+        chip.vendor,
+        chip.model
     );
     let start = timer::uptime_ms();
     let mut wifi = Wifi::start(chip, settings.map(|settings| settings.country))?;
     let elapsed = timer::uptime_ms() - start;
-    println!(
-        "wifi: firmware running in {elapsed} ms, {}",
+    detail!(
+        "wifi",
+        "firmware running in {elapsed} ms, {}",
         wifi.version()?
     );
     let [a, b, c, d, e, f] = wifi.mac_address();
-    println!("wifi: MAC {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
+    detail!(
+        "wifi",
+        "MAC {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}"
+    );
     if settings.is_none() {
         show_networks(&mut wifi)?;
     }
@@ -200,20 +229,27 @@ fn read_settings() -> Option<Settings> {
     let file = match trial::settings() {
         Ok(file) => file,
         Err(error) => {
-            println!("wifi: {}: {error}; only scanning", settings::FILE);
+            warning!("wifi", "{}: {error}; only scanning", settings::FILE);
             if fat::open(settings::MISPLACED_FILE).is_ok() {
                 let file = settings::MISPLACED_FILE;
-                println!("wifi: found {file}: move it out of system, next to config.txt");
+                warning!(
+                    "wifi",
+                    "found {file}: move it out of system, next to config.txt"
+                );
             }
             return None;
         }
     };
     let unknown = settings::unknown_lines(&file);
     if !unknown.is_empty() {
-        println!("{}: ignoring unknown lines: {unknown:?}", settings::FILE);
+        warning!(
+            "start",
+            "{}: ignoring unknown lines: {unknown:?}",
+            settings::FILE
+        );
     }
     Settings::parse(&file)
-        .inspect_err(|error| println!("wifi: {}: {error}", settings::FILE))
+        .inspect_err(|error| error!("wifi", "{}: {error}", settings::FILE))
         .ok()
 }
 
@@ -221,15 +257,18 @@ fn read_settings() -> Option<Settings> {
 fn show_networks(wifi: &mut Wifi) -> Result<(), wifi::Error> {
     const MAX_SHOWN: usize = 20;
     let networks = wifi.scan()?;
-    println!("wifi: {} networks", networks.len());
+    note!("wifi", "{} networks", networks.len());
     for network in networks.iter().take(MAX_SHOWN) {
         let name = match network.name.as_str() {
             "" => "(hidden name)",
             name => name,
         };
-        println!(
+        note!(
+            "wifi",
             "  {:>4} dBm  channel {:>2}  {:<6}  {name}",
-            network.signal, network.channel, network.security
+            network.signal,
+            network.channel,
+            network.security
         );
     }
     Ok(())
@@ -245,12 +284,14 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
     let mut rejections = 0;
     let mut has_shown_networks = false;
     loop {
-        println!("wifi: connecting to {}...", settings.ssid);
+        note!("wifi", "connecting to {}...", settings.ssid);
         let error = match wifi.connect(settings) {
             Ok(network) => {
-                println!(
-                    "wifi: connected to {} (channel {}, {} dBm)",
-                    network.name, network.channel, network.signal
+                note!(
+                    "wifi",
+                    "connected (channel {}, {} dBm)",
+                    network.channel,
+                    network.signal
                 );
                 (wait, rejections) = (MIN_WAIT_MS, 0);
                 link::connected(&network, wifi.mac_address());
@@ -263,18 +304,18 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
             }
             Err(error) => error,
         };
-        println!("wifi: {error}");
+        warning!("wifi", "{error}");
         // To find out whether the name is wrong, or the signal does not arrive.
         if error.is_not_found() && !has_shown_networks {
             has_shown_networks = true;
             if let Err(error) = show_networks(&mut wifi) {
-                println!("wifi: {error}");
+                warning!("wifi", "{error}");
             }
         }
         if error.is_settings() {
             rejections += 1;
             if rejections == MAX_REJECTIONS {
-                return println!("wifi: not trying again; check {}", settings::FILE);
+                return error!("wifi", "not trying again; check {}", settings::FILE);
             }
         }
         sched::sleep_ms(wait);
@@ -324,18 +365,23 @@ fn attend_network(wifi: &mut Wifi, zone: Zone) -> Result<(), wifi::Error> {
             match notice {
                 Notice::BootTime(boot_time) => show_time(boot_time, zone),
                 Notice::Address(config) | Notice::FixedAddress(config) => {
-                    println!("net: {notice}");
+                    note!("net", "{notice}");
                     if let Some(port) = admin::port() {
-                        println!("admin: http://{}:{port}/", config.address);
+                        detail!("admin", "http://{}:{port}/", config.address);
                     }
                 }
                 Notice::Name(mdns::Event::Named(ref name)) => {
-                    println!("net: {notice}");
-                    if let Some(port) = admin::port() {
-                        println!("admin: http://{name}:{port}/");
+                    detail!("net", "{notice}");
+                    let place = match admin::port() {
+                        Some(port) => format!("http://{name}:{port}/"),
+                        None => name.clone(),
+                    };
+                    if !show_ready(Some(&place)) {
+                        note!("net", "the board is now at {place}");
                     }
                 }
-                notice => println!("net: {notice}"),
+                Notice::TimeServer(..) => detail!("net", "{notice}"),
+                notice => warning!("net", "{notice}"),
             }
         }
         attend_link(wifi);
@@ -344,6 +390,47 @@ fn attend_network(wifi: &mut Wifi, zone: Zone) -> Result<(), wifi::Error> {
         }
     }
     Ok(())
+}
+
+/// Tells once that the board has started, with how many problems and where its page is, if there
+/// is a network. Returns `false` if it had been told already.
+fn show_ready(place: Option<&str>) -> bool {
+    static IS_SHOWN: AtomicBool = AtomicBool::new(false);
+    if IS_SHOWN.swap(true, Relaxed) {
+        return false;
+    }
+    let count = |count: u32, what: &str| match count {
+        0 => None,
+        1 => Some(format!("1 {what}")),
+        _ => Some(format!("{count} {what}s")),
+    };
+    let has_network = place.is_some();
+    let (errors, warnings) = console::problems();
+    let problems = match (count(errors, "error"), count(warnings, "warning")) {
+        (None, None) => String::new(),
+        (Some(some), None) | (None, Some(some)) => format!(", with {some}"),
+        (Some(errors), Some(warnings)) => format!(", with {errors} and {warnings}"),
+    };
+    let time = timer::uptime_ms();
+    let (seconds, tenths) = (time / 1000, time % 1000 / 100);
+    let place = match place {
+        Some(place) => format!(": {place}"),
+        None => ", without network".into(),
+    };
+    let level = match problems.is_empty() && has_network {
+        true => Level::Ready,
+        false => Level::Flawed,
+    };
+    let message = format_args!("ready in {seconds}.{tenths} s{problems}{place}");
+    console::print(level, "start", message);
+    true
+}
+
+/// Task: if there is no network, tells that the board has started anyway.
+fn wait_for_network() {
+    const MAX_WAIT_MS: u64 = 30_000;
+    sched::sleep_ms(MAX_WAIT_MS);
+    show_ready(None);
 }
 
 /// Does what is asked for in `link`.
@@ -365,8 +452,8 @@ fn show_time(boot_time: u64, zone: Zone) {
     let correction = clock::set(boot_time, zone);
     let now = Moment((boot_time + timer::uptime_ms()) / 1000, zone);
     match correction {
-        None => println!("time: {now}"),
-        Some(correction) => println!("time: {now} (adjusted by {correction:+} ms)"),
+        None => note!("time", "{now}"),
+        Some(correction) => detail!("time", "{now} (adjusted by {correction:+} ms)"),
     }
 }
 
@@ -382,15 +469,15 @@ extern "C" fn exception_handler(vector: u64, esr: u64, elr: u64, far: u64, lr: u
     begin_fatal();
     let (core, task) = (smp::core_id(), task_name());
     if hang::is_alarm(vector) {
-        println!("*** core {core}, {task}: hung, without attending to interrupts");
-        println!("ELR={elr:#x} LR={lr:#x}");
+        fatal!("core {core}, {task}: hung, without attending to interrupts");
+        fatal!("ELR={elr:#x} LR={lr:#x}");
     } else {
         let class = esr >> 26 & 0x3F;
-        println!("*** EXCEPTION (core {core}, {task}, vector {vector}, class {class:#04x})");
-        println!("ESR={esr:#010x} ELR={elr:#x} FAR={far:#x} LR={lr:#x}");
+        fatal!("EXCEPTION (core {core}, {task}, vector {vector}, class {class:#04x})");
+        fatal!("ESR={esr:#010x} ELR={elr:#x} FAR={far:#x} LR={lr:#x}");
         // Class 0x25: memory access not allowed, from the kernel itself.
         if class == 0x25 && mmu::is_stack_guard(far as usize) {
-            println!("stack overflow");
+            fatal!("stack overflow");
         }
     }
     fatal::save_and_restart();
@@ -400,7 +487,7 @@ extern "C" fn exception_handler(vector: u64, esr: u64, elr: u64, far: u64, lr: u
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     begin_fatal();
-    println!("*** core {}, {}: {info}", smp::core_id(), task_name());
+    fatal!("core {}, {}: {info}", smp::core_id(), task_name());
     fatal::save_and_restart();
     halt()
 }
@@ -415,7 +502,6 @@ fn begin_fatal() {
         halt();
     }
     pins::stop_all();
-    println!();
 }
 
 /// What this core was running, for error messages.

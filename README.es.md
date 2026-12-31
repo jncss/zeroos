@@ -26,7 +26,7 @@ El código, los mensajes y la página de administración están en inglés.
   de internet. Los programas se pueden conectar a servidores y hacer de servidor.
 - **Se cuida sola.** Guarda un registro en la tarjeta, se reinicia después de un error fatal o si se
   cuelga, y está hecha para que un corte de corriente no deje archivos a medias.
-- **Pantalla.** Los mensajes salen por HDMI y por el puerto serie, pero no hacen falta ni una ni otro.
+- **Pantalla.** Los mensajes salen por HDMI, en colores, y por el puerto serie, pero no hacen falta ni una ni otro.
 
 Lo que no tiene: USB, Bluetooth, sonido, gráficos para los programas ni conexiones cifradas (HTTPS).
 Solo funciona en la Zero 2 W, y es para una red de confianza.
@@ -81,7 +81,7 @@ La tarjeta queda ordenada así:
 
 ### Consola serie (opcional)
 
-Los mensajes de la pantalla también salen por la UART a 115200 baudios. Hace falta un
+Los mensajes también salen por la UART a 115200 baudios, con el formato del [registro](#registro). Hace falta un
 adaptador USB-serie **de 3,3 V** (5 V pueden dañar la placa):
 
 | Adaptador | Raspberry Pi     |
@@ -92,7 +92,8 @@ adaptador USB-serie **de 3,3 V** (5 V pueden dañar la placa):
 
 Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 
-Si la placa no llega a la red y no hay pantalla, aquí se ve por qué.
+Si la placa no llega a la red y no hay pantalla, aquí se ve por qué. Con `serial.colors=yes` en la
+configuración, los mensajes tienen colores, que no todos los terminales saben mostrar.
 
 ## Programas
 
@@ -332,7 +333,7 @@ otro puerto, del 1 al 49151, está `admin.port`. Sin usuario y contraseña no ha
 | Wi-Fi    | La conexión actual y las redes cercanas                                                   |
 | Settings | `settings.txt`, como formulario o como texto                                              |
 | Update   | Instalar un kernel y programas                                                            |
-| Logs     | Los mensajes a medida que salen, y los registros de la tarjeta                            |
+| Logs     | Los mensajes a medida que salen, y los registros de la tarjeta: todos, solo los problemas o los de un solo origen |
 
 También puede reiniciar la placa y apagarla; para volver a encenderla, desenchúfala y enchúfala.
 
@@ -551,12 +552,35 @@ muestra qué parámetros cambian, pero no sus valores.
 
 ## Registro
 
-Los mensajes de la pantalla también se guardan en la microSD, en `system/logs`, cada uno con la
-fecha y la hora locales, y con los segundos que hace que la placa ha arrancado. La placa no sabe
-la hora hasta que le llega de internet, unos segundos después de arrancar: entonces también la
-añade a los mensajes anteriores. Sin internet, solo están los segundos. Así no se pierde lo que
-ha pasado antes de desenchufarla. Para bajarlos al ordenador, con la misma clave que las
-actualizaciones:
+Los mensajes del kernel y los de los programas son todos iguales: cuándo, cómo es de grave, quién lo escribe y qué
+dice.
+
+    2026-12-31
+    23:43:30.118        hello    waiting for the network
+    23:43:33.268        wifi     connected (channel 7, -29 dBm)
+    23:43:36.395        hello  | Hello, world!
+    23:43:36.395        hello    ended with code 0
+    23:43:37.030        start    ready in 7.0 s: http://zeroos.local:88/
+    23:43:40.191 ERROR  blink    not found
+
+Lo que escribe un programa lleva una `|`. Hay cuatro niveles:
+
+| Nivel    | Qué es                                                                  | En la pantalla |
+|----------|-------------------------------------------------------------------------|----------------|
+| `detail` | Solo sirve para buscar un problema, como la versión del firmware        | No sale        |
+| (nada)   | Lo que pasa normalmente                                                 | Gris           |
+| `WARN`   | Algo no va como debería, pero la placa sigue                            | Amarillo       |
+| `ERROR`  | Algo no se ha podido hacer. `FATAL`, si detiene el kernel               | Rojo           |
+
+La pantalla muestra los segundos desde el arranque en lugar de la hora. Cuando la placa ya se puede usar, dice
+`ready`, con la dirección de la página y cuántos errores y avisos ha habido: en verde si no hay ninguno y en amarillo
+si los hay. Después de 30 segundos sin red, lo dice.
+
+Los mensajes también se guardan en la microSD, en `system/logs`, y así no se pierde lo que ha pasado antes de
+desenchufar la placa. La placa no sabe la hora hasta que le llega de internet, unos segundos después de arrancar:
+entonces también la añade a los mensajes anteriores. Sin internet, solo están los segundos desde el arranque. Se
+pueden leer en «Logs», en la [página de administración](#página-de-administración), o descargarlos al ordenador con la
+misma clave que las actualizaciones:
 
     make logs
 
@@ -615,6 +639,7 @@ con `#` son comentarios. El archivo se puede cambiar en "Settings", en la págin
 | `admin.user`       | Usuario de la página de administración               | No hay página                 |
 | `admin.password`   | Su contraseña, de 8 a 64 caracteres                  | No hay página                 |
 | `admin.port`       | Puerto de la página y del ordenador                  | 88                            |
+| `serial.colors`    | `yes`: colores en el puerto serie                    | `no`                          |
 
 `admin.user` y `admin.password` van juntos: con solo uno de los dos, la configuración no es válida.
 
@@ -699,13 +724,13 @@ El chip necesita unos archivos, que debe encontrar en la carpeta `system/wifi` d
 parte de este proyecto. La Zero 2 W se ha fabricado con dos chips, y la misma tarjeta sirve para los
 dos:
 
-| Chip                | Al arrancar                    | Archivos              |
+| Chip                | En el registro, como detalle   | Archivos              |
 | ------------------- | ------------------------------ | --------------------- |
-| 43436 o 43436P      | `wifi: chip 43430, revision 2` | `brcmfmac43436-sdio`  |
-| 43436S              | `wifi: chip 43430, revision 1` | `brcmfmac43436s-sdio` |
+| 43436 o 43436P      | `chip 43430, revision 2`       | `brcmfmac43436-sdio`  |
+| 43436S              | `chip 43430, revision 1`       | `brcmfmac43436s-sdio` |
 
 El 43436S **todavía no se ha probado en ninguna placa**: los archivos se eligen como lo hace Raspberry Pi OS,
-y el resto es igual. Con cualquier otro chip sale `firmware: unknown chip`, y funciona todo menos la red.
+y el resto es igual. Con cualquier otro chip el registro dice `firmware: unknown chip`, y funciona todo menos la red.
 
 ## Compilar y probar
 
@@ -719,7 +744,7 @@ y el resto es igual. Con cualquier otro chip sale `firmware: unknown chip`, y fu
 | `make settings`  | Envía la configuración                                                     |
 | `make programs`  | Muestra los programas de la placa, y los arranca, los detiene o los borra  |
 | `make files`     | Muestra lo que han guardado los programas, y lo baja, lo envía o lo borra  |
-| `make watch`     | Muestra los mensajes de la placa a medida que salen                        |
+| `make watch`     | Muestra los mensajes de la placa a medida que salen, en colores            |
 | `make logs`      | Descarga los registros                                                     |
 | `make restart`   | Reinicia la placa                                                          |
 | `make objdump`   | Desensambla el kernel                                                      |
@@ -824,7 +849,7 @@ Arranca directamente sobre el hardware, sin ningún otro sistema debajo, y no us
 
 | Archivo            | Qué hace                                                     |
 | ------------------ | ------------------------------------------------------------ |
-| `src/console.rs`   | `println!`, hacia la pantalla, la UART y el registro         |
+| `src/console.rs`   | Mensajes con su nivel, a la pantalla, la UART y el registro  |
 | `src/log.rs`       | Registro en la microSD, en varios archivos                   |
 | `src/screen.rs`    | Pantalla de texto por HDMI                                   |
 | `src/uart.rs`      | Puerto serie PL011                                           |

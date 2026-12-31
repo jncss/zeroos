@@ -3,7 +3,6 @@
 use crate::{
     clock, fat,
     lock::Mutex,
-    println,
     process::{Exit, Group, Process},
     sched,
     settings::{self, Needs},
@@ -95,12 +94,12 @@ impl Program {
 pub fn start_all() -> Result<(), fat::Error> {
     let file = trial::settings().unwrap_or_default();
     if let Err(error) = settings::check_delays(&file) {
-        println!("programs: {}: {error}", settings::FILE);
+        warning!("programs", "{}: {error}", settings::FILE);
     }
     for (place, name) in startup(&file)?.into_iter().enumerate() {
         let needs = settings::needs(&file, &name);
         if let Err(error) = launch(&name, "", Some(Turn { place, needs })) {
-            println!("program {name}: {error}");
+            error!(&name, "{error}");
         }
     }
     Ok(())
@@ -181,7 +180,7 @@ pub fn remove(name: &str) -> Result<(), String> {
     }
     let path = format!("{DIRECTORY}/{name}.elf");
     fat::remove(&path).map_err(|error| format!("{path}: {error}"))?;
-    println!("program {name}: removed from the card");
+    note!(name, "removed from the card");
     forget(name, None);
     Ok(())
 }
@@ -218,10 +217,10 @@ fn forget(name: &str, new_name: Option<&str>) {
     };
     match trial::write_settings(file.as_bytes(), clock::local_time()) {
         Ok(()) => match new_name {
-            Some(new_name) => println!("program {name}: it is {new_name} in the settings too"),
-            None => println!("program {name}: removed from the settings"),
+            Some(new_name) => note!(name, "it is {new_name} in the settings too"),
+            None => note!(name, "removed from the settings"),
         },
-        Err(error) => println!("program {name}: it is still in the settings: {error}"),
+        Err(error) => warning!(name, "it is still in the settings: {error}"),
     }
 }
 
@@ -411,7 +410,7 @@ fn wait_for(turn: Turn, name: &str, group: &Group) {
         };
         if current != Some(wait) {
             if wait != Wait::Turn {
-                println!("program {name}: waiting for {wait}");
+                note!(name, "waiting for {wait}");
             }
             set_status(name, Status::Held(wait));
             current = Some(wait);
@@ -423,7 +422,7 @@ fn wait_for(turn: Turn, name: &str, group: &Group) {
         });
     }
     if !group.is_stopping() {
-        println!("program {name}: starting");
+        note!(name, "starting");
         set_status(name, Status::Running);
     }
 }
@@ -446,35 +445,37 @@ fn keep_running(name: &str, arguments: &str, group: &Arc<Group>) {
     const STABLE_MS: u64 = 60_000;
     let path = format!("{DIRECTORY}/{name}.elf");
     let mut wait = MIN_WAIT_MS;
-    let end = loop {
+    let (end, is_error) = loop {
         if group.is_stopping() {
-            break format!("{}", Exit::Stopped);
+            break (format!("{}", Exit::Stopped), false);
         }
         let start = timer::uptime_ms();
         let result = Process::load(&path, arguments.into(), group, None);
         pass_turn(name);
         let result = result.map(Process::run);
+        // Those that fail are started again, unless they cannot even start.
+        let is_loaded = result.is_ok();
         let (end, must_repeat) = match result {
-            _ if group.is_stopping() => break format!("{}", Exit::Stopped),
+            _ if group.is_stopping() => break (format!("{}", Exit::Stopped), false),
             Ok(exit) => (format!("{exit}"), exit.is_failure()),
             Err(error) => (format!("{error}"), error.is_temporary()),
         };
         if !must_repeat {
-            break end;
+            break (end, !is_loaded);
         }
         if timer::uptime_ms() - start >= STABLE_MS {
             wait = MIN_WAIT_MS;
         }
-        println!(
-            "program {name}: {end}; starting it again in {} s",
-            wait / 1000
-        );
+        warning!(name, "{end}; starting it again in {} s", wait / 1000);
         set_status(name, Status::Waiting(end));
         group.sleep_ms(wait);
         set_status(name, Status::Running);
         wait = (wait * 2).min(MAX_WAIT_MS);
     };
-    println!("program {name}: {end}");
+    match is_error {
+        true => error!(name, "{end}"),
+        false => note!(name, "{end}"),
+    }
     set_status(name, Status::Ended(end));
 }
 
@@ -482,7 +483,7 @@ fn keep_running(name: &str, arguments: &str, group: &Arc<Group>) {
 fn on_card() -> Result<Vec<String>, fat::Error> {
     let entries = match fat::list(DIRECTORY) {
         Err(fat::Error::NotFound) => {
-            println!("programs: there is no {DIRECTORY} directory");
+            warning!("programs", "there is no {DIRECTORY} directory");
             return Ok(Vec::new());
         }
         result => result?,

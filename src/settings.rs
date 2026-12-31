@@ -20,7 +20,7 @@ pub const OLD_FILE: &str = "wifi.txt";
 pub const MISPLACED_FILE: &str = "system/settings.txt";
 
 /// Names of all the settings.
-const NAMES: [&str; 17] = [
+const NAMES: [&str; 18] = [
     "wifi.country",
     "wifi.ssid",
     "wifi.password",
@@ -38,6 +38,7 @@ const NAMES: [&str; 17] = [
     "admin.port",
     "admin.user",
     "admin.password",
+    "serial.colors",
 ];
 
 /// Settings of the network and the time.
@@ -84,6 +85,7 @@ pub enum Error {
     NameServer,
     TimeServer,
     Zone,
+    SerialColors,
     Delay,
     UpdateKey,
     AdminPort,
@@ -108,6 +110,7 @@ impl fmt::Display for Error {
             Error::NameServer => "\"net.dns\" must be an address like 192.168.1.1",
             Error::TimeServer => "\"time.ntp\" is not valid: it must be like pool.ntp.org",
             Error::Zone => "\"time.zone\" is unknown: it must be like Europe/Madrid",
+            Error::SerialColors => "\"serial.colors\" must be yes or no",
             Error::Delay => {
                 "\"programs.delay\" must be like web:5,client:30, with up to 3600 seconds"
             }
@@ -175,6 +178,16 @@ impl Settings {
             time_server: time_server.into(),
             zone,
         })
+    }
+}
+
+/// Whether what goes out through the serial port has colours, for the terminals that can show them.
+pub fn serial_colors(file: &[u8]) -> Result<bool, Error> {
+    let text = str::from_utf8(file).map_err(|_| Error::NotText)?;
+    match find(text, "serial.colors").unwrap_or_default() {
+        value if value.eq_ignore_ascii_case("yes") => Ok(true),
+        value if value.is_empty() || value.eq_ignore_ascii_case("no") => Ok(false),
+        _ => Err(Error::SerialColors),
     }
 }
 
@@ -333,6 +346,7 @@ pub fn access(file: &[u8]) -> Result<Access, Error> {
 pub fn check(file: &[u8]) -> Result<(), String> {
     Settings::parse(file)
         .and_then(|_| check_delays(file))
+        .and_then(|()| serial_colors(file).map(|_| ()))
         .map_err(|error| format!("{error}"))?;
     let unknown = unknown_lines(file);
     match unknown.is_empty() {

@@ -14,12 +14,12 @@ fn main() -> Result<(), Error> {
 
     // In the time zone of the settings.
     let date = time.local();
-    println!("time: it is {date}");
-    println!("time: there are {} hours left today", 23 - date.hour);
+    println!("It is {date}");
+    println!("There are {} hours left today", 23 - date.hour);
 
     // To measure, better the time since the board started: it never jumps.
     let start = uptime_ms();
     sleep_ms(500);
-    println!("time: I have slept for {} ms", uptime_ms() - start);
+    println!("I have slept for {} ms", uptime_ms() - start);
     Ok(())
 }

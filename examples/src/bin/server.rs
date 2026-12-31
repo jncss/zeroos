@@ -16,7 +16,7 @@ programs::program!(main);
 
 fn main() -> Result<(), Error> {
     let listener = Listener::open(8081)?;
-    println!("server: waiting for connections on port 8081");
+    println!("Waiting for connections on port 8081");
     loop {
         // One at a time: the others wait for their turn.
         let connection = listener.accept()?;

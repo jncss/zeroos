@@ -37,12 +37,12 @@ pub fn update_offset() {
     }
 }
 
-/// What the clocks around showed at `uptime_ms`, if the time is known now. It does not wait for
-/// anybody.
-pub fn local_date(uptime_ms: u64) -> Option<Date> {
+/// Milliseconds since 1970 that the clocks around showed when the board started, if the time is
+/// known now. It does not wait for anybody.
+pub fn local_start() -> Option<u64> {
     match LOCAL_BOOT_TIME.load(Relaxed) {
         0 => None,
-        boot_time => Some(Date::new((boot_time + uptime_ms) / 1000)),
+        boot_time => Some(boot_time),
     }
 }
 

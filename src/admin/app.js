@@ -775,6 +775,9 @@ const SETTINGS = [
     { name: 'admin.password', label: 'Password', isSecret: true, hint: 'From 8 to 64 characters.' },
     { name: 'admin.port', label: 'Port', hint: 'Without it, 88.' },
   ] },
+  { title: 'Serial port', note: 'The messages for a terminal connected to the board.', fields: [
+    { name: 'serial.colors', label: 'Colours', hint: 'yes or no. Without it, no: not all the terminals show them.' },
+  ] },
   { title: 'Updates from the computer', fields: [
     { name: 'update.key', label: 'Key', isSecret: true, hint: 'The one of “make key”. Without it, “make update” does not work.' },
   ] },
@@ -1546,24 +1549,80 @@ function update(view) {
   view.load(async () => { about ??= await board.json('about'); if (status) view.onstatus(); });
 }
 
+const plural = (count, what) => `${count} ${what}${count === 1 ? '' : 's'}`;
+
+/** Those that write in the log and are not programs. */
+const SYSTEM_ORIGINS = {
+  admin: 'Administration', card: 'microSD card', cron: 'Schedule', kernel: 'Fatal errors', log: 'Log', net: 'Network', programs: 'Programs, in general',
+  screen: 'Screen', start: 'Start', time: 'Time', trial: 'Trials', update: 'Updates', wifi: 'Wi-Fi',
+};
+const LEVELS = { ERROR: 'bad', FATAL: 'bad', WARN: 'warn', detail: 'detail' };
+
+/** Parts of a line of the log. Those of older versions have none, only the text. */
+function logLine(line) {
+  if (/^\d{4}-\d\d-\d\d$/.test(line)) return { day: line };
+  const [, time, mark, origin, rest] = /^([ \d:.]{12}) (.{6}) ([^\s|]+)(.*)$/.exec(line) ?? [];
+  if (!origin) return { text: line };
+  const isProgram = /^ *\|/.test(rest);
+  // The names fill 8 characters.
+  const text = isProgram ? rest.replace(/^ *\| ?/, '') : rest.slice(Math.max(1, 9 - origin.length));
+  return { time, origin, isProgram, text, level: LEVELS[mark.trim()] ?? '', label: mark.trim() };
+}
+
 function logs(view) {
   view.subtitle('The messages of the board');
-  const output = h('pre', { class: 'console', tabindex: 0 });
+  const output = h('div', { class: 'console', tabindex: 0 });
   const filter = h('input', { type: 'search', placeholder: 'Filter', 'aria-label': 'Filter', oninput: () => draw() });
+  const from = h('select', { 'aria-label': 'Who writes', onchange: () => draw() }, h('option', { value: '' }, 'Everybody'));
+  const isOn = (element) => element.getAttribute('aria-pressed') === 'true';
+  const toggle = (text) => {
+    const element = button(text, null, () => { element.setAttribute('aria-pressed', !isOn(element)); draw(); }, 'toggle');
+    element.setAttribute('aria-pressed', 'false');
+    return element;
+  };
+  const onlyProblems = toggle('Only problems'), withDetails = toggle('Details');
   const list = h('aside', {});
   let text = '', chosen = null, position = null, isAtEnd = true;
   output.addEventListener('scroll', () => { isAtEnd = output.scrollHeight - output.scrollTop - output.clientHeight < 40; });
 
+  /** The names in the messages, to choose one. */
+  const fillFrom = (lines) => {
+    const names = [...new Set(lines.map(({ origin }) => origin).filter(Boolean))].sort();
+    if (from.value && from.value !== '|' && !names.includes(from.value)) names.push(from.value);
+    if (from.dataset.names === names.join(' ')) return;
+    from.dataset.names = names.join(' ');
+    const old = from.value;
+    const option = (value, name) => h('option', { value }, name);
+    const others = names.filter((name) => !SYSTEM_ORIGINS[name]);
+    from.replaceChildren(option('', 'Everybody'), option('|', 'What the programs write'),
+      h('optgroup', { label: 'System' }, names.filter((name) => SYSTEM_ORIGINS[name]).map((name) => option(name, SYSTEM_ORIGINS[name]))),
+      others.length ? h('optgroup', { label: 'Programs' }, others.map((name) => option(name, name))) : '');
+    from.value = old;
+  };
   const draw = () => {
-    const wanted = filter.value.toLowerCase();
-    const lines = text.split('\n').filter((line) => !wanted || line.toLowerCase().includes(wanted));
-    output.replaceChildren(...lines.map((line, i) => {
-      const [, time = '', rest = ''] = /^((?:[\d-]{10} [\d:]{8} )?\[ *[\d.]+\] )?(.*)$/s.exec(line) ?? [];
-      const isAlert = /\*\*\*|\b(error|failed|panicked|lost)\b/i.test(rest);
-      const at = wanted ? rest.toLowerCase().indexOf(wanted) : -1;
-      const content = at < 0 ? [rest] : [rest.slice(0, at), h('mark', {}, rest.slice(at, at + wanted.length)), rest.slice(at + wanted.length)];
-      return h('span', { class: isAlert ? 'alert' : '' }, h('span', { class: 'time' }, time), content, i < lines.length - 1 ? '\n' : '');
-    }));
+    const wanted = filter.value.toLowerCase(), who = from.value;
+    const isOnlyProblems = isOn(onlyProblems), hasDetails = isOn(withDetails);
+    const lines = text.replace(/\n$/, '').split('\n').map(logLine);
+    fillFrom(lines);
+    const isWanted = (line) => (hasDetails || line.level !== 'detail') && (!isOnlyProblems || line.level === 'bad' || line.level === 'warn')
+      && (!who || (who === '|' ? line.isProgram : line.origin === who))
+      && (!wanted || `${line.time ?? ''} ${line.label ?? ''} ${line.origin ?? ''} ${line.text}`.toLowerCase().includes(wanted));
+    const shown = [];
+    let day = null;
+    for (const line of lines) {
+      if (line.day) { day = line.day; continue; }
+      if (!isWanted(line)) continue;
+      // Only the days that have something.
+      if (day) shown.push(h('div', { class: 'day' }, day));
+      day = null;
+      const at = wanted ? line.text.toLowerCase().indexOf(wanted) : -1;
+      const content = at < 0 ? [line.text] : [line.text.slice(0, at), h('mark', {}, line.text.slice(at, at + wanted.length)), line.text.slice(at + wanted.length)];
+      if (!line.origin) { shown.push(h('div', { class: 'line plain' }, content)); continue; }
+      const label = { ERROR: 'error', FATAL: 'fatal', WARN: 'warning' }[line.label];
+      shown.push(h('div', { class: `line ${line.isProgram ? 'program' : line.level}` }, h('span', { class: 'time' }, line.time), h('span', { class: 'origin', title: line.origin }, line.origin),
+        h('span', { class: 'text' }, label && h('b', {}, label), content)));
+    }
+    output.replaceChildren(...shown.length ? shown : [h('div', { class: 'time' }, text ? 'There is nothing like that here' : '')]);
     if (chosen === null && isAtEnd) output.scrollTop = output.scrollHeight;
   };
   const choose = async (number) => {
@@ -1579,6 +1638,11 @@ function logs(view) {
       draw();
       output.scrollTop = output.scrollHeight;
     });
+  };
+  /** Each answer starts with its day, which may be there already. */
+  const withoutDay = (more) => {
+    const day = /^\d{4}-\d\d-\d\d\n/.exec(more)?.[0];
+    return day && text.match(/^\d{4}-\d\d-\d\d\n/gm)?.at(-1) === day ? more.slice(day.length) : more;
   };
   let isBusy = false;
   /** The first line of the answer has the next position and how many bytes are lost. */
@@ -1598,21 +1662,23 @@ function logs(view) {
         if (lost && !isFirst) text += `(${lost} bytes lost)\n`;
         position = next;
         if (!more) return;
-        text = (text + more).slice(-300000);
+        text += withoutDay(more);
+        if (text.length > 300000) text = text.slice(text.indexOf('\n', text.length - 300000) + 1);
         draw();
       }
     } finally { isBusy = false; }
   };
   view.actions.append(button('Download', 'download', () => save(chosen === null ? 'messages.txt' : `log-${String(chosen).padStart(4, '0')}.txt`, utf8(text))));
-  view.main.append(h('section', { class: 'card' }, h('header', {}, h('h2', { class: 'grow' }, 'Messages'), h('div', {}, filter)), h('div', { class: 'logs' }, list, output)));
-  const item = (number, name, note) => {
-    const element = h('button', { type: 'button', onclick: () => choose(number) }, h('span', {}, name), h('span', { class: 'muted small' }, note));
+  view.main.append(h('section', { class: 'card' }, h('header', { class: 'log-tools' }, h('h2', { class: 'grow' }, 'Messages'), onlyProblems, withDetails, from, filter), h('div', { class: 'logs' }, list, output)));
+  const item = (number, name, note, marks = []) => {
+    const element = h('button', { type: 'button', onclick: () => choose(number) }, h('span', { class: 'grow' }, name, h('span', { class: 'muted small' }, note)), marks);
     element.dataset.number = number;
     return element;
   };
   view.load(async () => {
     const all = (await board.json('logs')).reverse();
-    list.replaceChildren(item(null, 'Live', 'now'), ...all.map(({ number, size: bytes }) => item(number, `Log ${number}`, size(bytes))));
+    list.replaceChildren(item(null, 'Live', 'now'), ...all.map(({ number, size: bytes, date, errors, warnings }) => item(number, `Log ${number}`, date || size(bytes), [
+      errors ? h('span', { class: 'badge bad', title: plural(errors, 'error') }, errors) : '', warnings ? h('span', { class: 'badge warn', title: plural(warnings, 'warning') }, warnings) : ''])));
     mark(list.firstChild, true);
   });
   view.every(1000, live);

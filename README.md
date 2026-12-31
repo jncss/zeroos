@@ -24,7 +24,7 @@ a keyboard.
   time from the internet. Programs can connect to servers and be servers.
 - **It looks after itself.** It keeps a log on the card, restarts after a fatal error or if it hangs,
   and is written so that a power cut does not leave files halfway.
-- **Screen.** The messages come out through HDMI and the serial port, but neither is needed.
+- **Screen.** The messages come out through HDMI, in colours, and through the serial port, but neither is needed.
 
 What it does not have: USB, Bluetooth, sound, graphics for the programs, or encrypted connections
 (HTTPS). It only works on the Zero 2 W, and is meant for a network that you trust.
@@ -78,7 +78,7 @@ The card is laid out like this:
 
 ### Serial console (optional)
 
-The messages of the screen also go out through the UART at 115200 baud. You need a **3.3 V** USB-serial
+The messages also go out through the UART at 115200 baud, in the format of the [log](#log). You need a **3.3 V** USB-serial
 adapter (5 V may damage the board):
 
 | Adapter | Raspberry Pi     |
@@ -89,7 +89,8 @@ adapter (5 V may damage the board):
 
 To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 
-If the board does not get to the network and there is no screen, this tells why.
+If the board does not get to the network and there is no screen, this tells why. With `serial.colors=yes` in the
+settings, the messages have colours, which not all the terminals can show.
 
 ## Programs
 
@@ -326,7 +327,7 @@ port, from 1 to 49151, there is `admin.port`. Without a user and a password ther
 | Wi-Fi    | The current connection, and the networks nearby                             |
 | Settings | `settings.txt`, as a form or as text                                        |
 | Update   | Installing a kernel and programs                                            |
-| Logs     | The messages as they come out, and the logs on the card                     |
+| Logs     | The messages as they come out, and the logs on the card: all, only the problems or those of one origin |
 
 It can also restart the board and turn it off; to start it again, unplug it and plug it in.
 
@@ -542,12 +543,35 @@ shows which settings change, but not their values.
 
 ## Log
 
-The messages of the screen are also saved on the microSD card, in `system/logs`, each one with
-the local date and time, and with the seconds since the board started. The board does not know
-the time until it arrives from the internet, a few seconds after the start: it is then added to
-the earlier messages too. Without internet, there are only the seconds. This way, what happened
-before unplugging the board is not lost. To bring them to the computer, with the same key as the
-updates:
+The messages of the kernel and of the programs are all alike: when, how serious they are, who writes them and what
+they say.
+
+    2026-12-31
+    23:43:30.118        hello    waiting for the network
+    23:43:33.268        wifi     connected (channel 7, -29 dBm)
+    23:43:36.395        hello  | Hello, world!
+    23:43:36.395        hello    ended with code 0
+    23:43:37.030        start    ready in 7.0 s: http://zeroos.local:88/
+    23:43:40.191 ERROR  blink    not found
+
+What a program writes has a `|`. There are four levels:
+
+| Level     | What it is                                                            | On the screen |
+|-----------|-----------------------------------------------------------------------|---------------|
+| `detail`  | Only useful to look for a problem, such as the version of the firmware | It is not there |
+| (nothing) | What usually happens                                                  | Grey          |
+| `WARN`    | Something is not as it should be, but the board goes on               | Yellow        |
+| `ERROR`   | Something could not be done. `FATAL`, if it stops the kernel          | Red           |
+
+The screen shows the seconds since the start instead of the time. When the board can be used, it says `ready`, with
+the address of the page and how many errors and warnings there have been: in green if there are none and in yellow
+if there are. After 30 seconds without network, it says so.
+
+The messages are also saved on the microSD card, in `system/logs`, so that what happened before unplugging the
+board is not lost. The board does not know the time until it arrives from the internet, a few seconds after the
+start: it is then added to the earlier messages too. Without internet, there are only the seconds since the start.
+They can be read in "Logs", on the [administration page](#administration-page), or brought to the computer with
+the same key as the updates:
 
     make logs
 
@@ -603,6 +627,7 @@ with `#` are comments. The file can be changed in "Settings", on the administrat
 | `admin.user`       | User of the administration page                 | There is no page                |
 | `admin.password`   | Its password, from 8 to 64 characters           | There is no page                |
 | `admin.port`       | Port of the page and of the computer            | 88                              |
+| `serial.colors`    | `yes`: colours in the serial port               | `no`                            |
 
 `admin.user` and `admin.password` go together: with only one of them, the settings are not valid.
 
@@ -686,13 +711,13 @@ card. `make sdcard` downloads them from the Raspberry Pi OS repository; they bel
 Broadcom and are not part of this project. The Zero 2 W has been made with two chips, and the same
 card works for both:
 
-| Chip                    | At the start                   | Files                 |
+| Chip                    | In the log, as a detail        | Files                 |
 | ----------------------- | ------------------------------ | --------------------- |
-| 43436 or 43436P         | `wifi: chip 43430, revision 2` | `brcmfmac43436-sdio`  |
-| 43436S                  | `wifi: chip 43430, revision 1` | `brcmfmac43436s-sdio` |
+| 43436 or 43436P         | `chip 43430, revision 2`       | `brcmfmac43436-sdio`  |
+| 43436S                  | `chip 43430, revision 1`       | `brcmfmac43436s-sdio` |
 
 The 43436S **has not been tried on a board yet**: its files are chosen as Raspberry Pi OS does, and the rest
-is the same. With any other chip it shows `firmware: unknown chip`, and everything works but the network.
+is the same. With any other chip the log says `firmware: unknown chip`, and everything works but the network.
 
 ## Building and testing
 
@@ -706,7 +731,7 @@ is the same. With any other chip it shows `firmware: unknown chip`, and everythi
 | `make settings`  | Sends the settings                                                         |
 | `make programs`  | Shows the programs of the board, and starts, stops or removes them         |
 | `make files`     | Shows what the programs have saved, and brings, sends or removes it        |
-| `make watch`     | Shows the messages of the board as they come out                           |
+| `make watch`     | Shows the messages of the board as they come out, in colours               |
 | `make logs`      | Brings the logs                                                            |
 | `make restart`   | Restarts the board                                                         |
 | `make objdump`   | Disassembles the kernel                                                    |
@@ -812,7 +837,7 @@ It starts on the bare hardware, with no other system below, and does not use any
 
 | File               | What it does                                                 |
 | ------------------ | ------------------------------------------------------------ |
-| `src/console.rs`   | `println!`, to the screen, the UART and the log              |
+| `src/console.rs`   | Messages with their level, to the screen, the UART and the log |
 | `src/log.rs`       | Log on the microSD card, in several files                    |
 | `src/screen.rs`    | Text screen over HDMI                                        |
 | `src/uart.rs`      | PL011 serial port                                            |

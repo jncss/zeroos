@@ -10,7 +10,7 @@
 
 mod expression;
 
-use crate::{abi, clock, fat, lock::Mutex, println, programs, sched, timer, trial};
+use crate::{abi, clock, fat, lock::Mutex, programs, sched, timer, trial};
 use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
 use core::fmt;
 pub use expression::Expression;
@@ -170,8 +170,8 @@ fn attend(line: &str, command: &Command) -> Result<(), String> {
     let time = clock::at(timer::uptime_ms());
     let result = command.run();
     match &result {
-        Ok(()) => println!("cron: {command}"),
-        Err(error) => println!("cron: {command}: {error}"),
+        Ok(()) => note!("cron", "{command}"),
+        Err(error) => error!("cron", "{command}: {error}"),
     }
     let error = result.as_ref().err().cloned();
     TABLE.with(|table| {
@@ -223,19 +223,23 @@ fn load() {
     let text = match fat::read(FILE) {
         Ok(file) => String::from_utf8_lossy(&file).into_owned(),
         Err(fat::Error::NotFound) => return,
-        Err(error) => return println!("cron: {FILE}: {error}"),
+        Err(error) => return error!("cron", "{FILE}: {error}"),
     };
     let jobs = parse(&text);
     for job in &jobs {
         if let Err(error) = &job.content {
-            println!("cron: {FILE}, line {}: {error}", job.number);
+            error!("cron", "{FILE}, line {}: {error}", job.number);
         }
     }
     let count = jobs
         .iter()
         .filter(|job| job.is_on && job.content.is_ok())
         .count();
-    println!("cron: {count} {}", if count == 1 { "job" } else { "jobs" });
+    note!(
+        "cron",
+        "{count} {}",
+        if count == 1 { "job" } else { "jobs" }
+    );
     TABLE.with(|table| *table = Table { text, jobs });
 }
 
@@ -255,7 +259,7 @@ pub fn save(file: &[u8]) -> Result<(), String> {
         }
     }
     fat::write(FILE, file, clock::local_time()).map_err(|error| format!("{FILE}: {error}"))?;
-    println!("cron: {FILE} saved");
+    note!("cron", "{FILE} saved");
     TABLE.with(|table| {
         for job in &mut jobs {
             let old = table.jobs.iter().find(|old| old.line == job.line);

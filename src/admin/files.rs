@@ -8,7 +8,7 @@ use super::json::{self, Object};
 use crate::{
     clock,
     fat::{self, Error},
-    println, programs,
+    programs,
 };
 use alloc::{format, string::String, vec::Vec};
 
@@ -53,8 +53,8 @@ fn change<R>(path: &str, what: &str, f: impl FnOnce() -> Result<R, Error>) -> Re
     check(path)?;
     let result = f().map_err(|error| format!("{path}: {error}"));
     match &result {
-        Ok(_) => println!("admin: {path} {what}"),
-        Err(error) => println!("admin: {error}"),
+        Ok(_) => note!("admin", "{path} {what}"),
+        Err(error) => warning!("admin", "{error}"),
     }
     result
 }

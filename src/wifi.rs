@@ -8,7 +8,7 @@ use crate::{
     chip::Chip,
     emmc, fat, mdns,
     net::{self, ETHERNET_HEADER},
-    println, random,
+    random,
     scan::{self, Event, Network},
     sched,
     settings::Settings,
@@ -295,9 +295,12 @@ impl Wifi {
             let (sent, window, damaged) = (wifi.sequence, wifi.window, wifi.damaged);
             match wifi.chip.state() {
                 Ok(state) => {
-                    println!("wifi: state: {state}; sent {sent}, up to {window}, {damaged} damaged")
+                    detail!(
+                        "wifi",
+                        "state: {state}; sent {sent}, up to {window}, {damaged} damaged"
+                    )
                 }
-                Err(_) => println!("wifi: state: the chip does not answer"),
+                Err(_) => detail!("wifi", "state: the chip does not answer"),
             }
         }
         result.map(|()| wifi)
@@ -465,7 +468,7 @@ impl Wifi {
                 return error;
             }
             if let Err(error) = error {
-                println!("wifi: {error}; trying again");
+                warning!("wifi", "{error}; trying again");
             }
             sched::sleep_ms(RETRY_MS);
         }
@@ -581,7 +584,10 @@ impl Wifi {
         match result {
             // Everything else works without them.
             Err(Cause::Refused(code)) => {
-                println!("wifi: the name of the board will not work: rejected ({code})");
+                warning!(
+                    "wifi",
+                    "the name of the board will not work: rejected ({code})"
+                );
                 Ok(())
             }
             result => result,

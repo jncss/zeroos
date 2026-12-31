@@ -18,7 +18,7 @@ use crate::{
     abi::Error,
     crypto,
     lock::Mutex,
-    mailbox, println, random, restart, sched,
+    mailbox, random, restart, sched,
     settings::{self, Access, Account},
     socket::{Listener, Socket},
     timer, trial,
@@ -215,7 +215,7 @@ impl Reply {
 pub fn start() {
     let access = match settings::access(&trial::settings().unwrap_or_default()) {
         Ok(access) => access,
-        Err(error) => return println!("admin: {}: {error}", settings::FILE),
+        Err(error) => return error!("admin", "{}: {error}", settings::FILE),
     };
     let (port, has_page) = (access.port, access.account.is_some());
     if !has_page && access.update_key.is_none() {
@@ -223,7 +223,7 @@ pub fn start() {
     }
     let listener = match Listener::open(port) {
         Ok(listener) => listener,
-        Err(error) => return println!("admin: port {port}: {error}"),
+        Err(error) => return error!("admin", "port {port}: {error}"),
     };
     if sched::spawn("admin", move || run(&listener, access)) && has_page {
         PORT.store(port, Relaxed);
@@ -243,7 +243,7 @@ fn run(listener: &Listener, access: Access) {
         computer: access.update_key.and_then(Computer::new),
     };
     if server.page.is_none() && server.computer.is_none() {
-        return println!("admin: not available: there are no random numbers");
+        return error!("admin", "not available: there are no random numbers");
     }
     let server = Arc::new(server);
     while !restart::is_coming() {
@@ -476,7 +476,7 @@ impl Service {
             }
             sessions.push(session);
         });
-        println!("admin: {} signs in from {address}", self.user);
+        detail!("admin", "{} signs in from {address}", self.user);
         let answer = Object::new()
             .text("session", &to_hex(&number))
             .text("proof", &to_hex(&proof));
@@ -513,7 +513,10 @@ impl Service {
             });
             1
         });
-        println!("admin: wrong user or password from {address} ({failures})");
+        warning!(
+            "admin",
+            "wrong user or password from {address} ({failures})"
+        );
     }
 
     fn has_session(&self, head: &str) -> bool {
@@ -563,7 +566,7 @@ impl Service {
             "logout" => {
                 self.sessions
                     .with(|sessions| sessions.retain(|session| session.number != number));
-                println!("admin: {} signs out from {address}", self.user);
+                detail!("admin", "{} signs out from {address}", self.user);
                 Ok(Vec::new())
             }
             _ => api::run(action, &content),

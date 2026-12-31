@@ -20,12 +20,52 @@ const GLYPH_HEIGHT: usize = 16;
 const MAX_COLUMNS: usize = WIDTH / GLYPH_WIDTH;
 const MAX_ROWS: usize = HEIGHT / GLYPH_HEIGHT;
 
-const FOREGROUND: u32 = 0xFFD0_D0D0;
+/// Colours of the text.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Color {
+    Normal,
+    White,
+    Gray,
+    Blue,
+    Green,
+    Yellow,
+    Red,
+}
+
+impl Color {
+    fn pixel(self) -> u32 {
+        match self {
+            Color::Normal => 0xFFD0_D0D0,
+            Color::White => 0xFFFF_FFFF,
+            Color::Gray => 0xFF78_8296,
+            Color::Blue => 0xFF7A_A8FF,
+            Color::Green => 0xFF5C_D68A,
+            Color::Yellow => 0xFFF5_C35A,
+            Color::Red => 0xFFFF_6E6E,
+        }
+    }
+
+    /// The most similar one of those of the terminals.
+    pub fn code(self) -> &'static str {
+        match self {
+            Color::Normal => "\x1b[0m",
+            Color::White => "\x1b[1m",
+            Color::Gray => "\x1b[90m",
+            Color::Blue => "\x1b[94m",
+            Color::Green => "\x1b[32m",
+            Color::Yellow => "\x1b[33m",
+            Color::Red => "\x1b[31m",
+        }
+    }
+}
+
 const BACKGROUND: u32 = 0xFF00_0000;
 
 /// Spleen 8x16 (see font/LICENSE): 256 Latin-1 characters of 16 bytes, one per row, with
 /// the leftmost pixel in the high bit.
 static FONT: &[u8; 256 * GLYPH_HEIGHT] = include_bytes!("../font/spleen-8x16.bin");
+
+const EMPTY: (u8, Color) = (0, Color::Normal);
 
 struct Screen {
     /// Address of the framebuffer, or 0 if there is none.
@@ -36,9 +76,13 @@ struct Screen {
     rows: usize,
     column: usize,
     row: usize,
+    /// Column where a long line goes on in the next row.
+    margin: usize,
+    /// The red is in the lowest byte of each pixel, instead of the blue.
+    is_red_first: bool,
     /// Visible text (0: empty). It allows scrolling without reading the framebuffer,
     /// which is very slow because it is uncached.
-    cells: [[u8; MAX_COLUMNS]; MAX_ROWS],
+    cells: [[(u8, Color); MAX_COLUMNS]; MAX_ROWS],
 }
 
 struct Global(UnsafeCell<Screen>);
@@ -54,7 +98,9 @@ static SCREEN: Global = Global(UnsafeCell::new(Screen {
     rows: 0,
     column: 0,
     row: 0,
-    cells: [[0; MAX_COLUMNS]; MAX_ROWS],
+    margin: 0,
+    is_red_first: false,
+    cells: [[EMPTY; MAX_COLUMNS]; MAX_ROWS],
 }));
 
 /// If drawing causes an exception, prevents the error message from drawing again and
@@ -79,14 +125,15 @@ pub fn init() -> Option<Range<usize>> {
     let (width, height) = (WIDTH as u32, HEIGHT as u32);
     #[rustfmt::skip]
     let mut message = Message([
-        36 * 4, 0,
+        40 * 4, 0,
         0x48003, 8, 0, width, height, // physical size
         0x48004, 8, 0, width, height, // virtual size: responses at 10 and 11
         0x48009, 8, 0, 0, 0,          // offset
         0x48005, 4, 0, 32,            // bits per pixel: response at 20
         0x48007, 4, 0, 2,             // ignore the alpha channel
-        0x40001, 8, 0, 4096, 0,       // allocation: address at 28 and size at 29
-        0x40008, 4, 0, 0,             // bytes per row: response at 33
+        0x48006, 4, 0, 0,             // blue in the lowest byte: response at 28
+        0x40001, 8, 0, 4096, 0,       // allocation: address at 32 and size at 33
+        0x40008, 4, 0, 0,             // bytes per row: response at 37
         0, 0,
     ]);
     if !mailbox::call(&mut message) {
@@ -96,8 +143,8 @@ pub fn init() -> Option<Range<usize>> {
     // The firmware may grant values other than the requested ones.
     let reply = message.0.map(|word| word as usize);
     let (width, height, depth) = (reply[10], reply[11], reply[20]);
-    let base = reply[28] & 0x3FFF_FFFF; // from GPU address to physical address
-    let (size, pitch) = (reply[29], reply[33]);
+    let base = reply[32] & 0x3FFF_FFFF; // from GPU address to physical address
+    let (size, pitch) = (reply[33], reply[37]);
     let memory = base..base + size;
     if depth != BYTES_PER_PIXEL * 8
         || pitch < width * BYTES_PER_PIXEL
@@ -114,6 +161,7 @@ pub fn init() -> Option<Range<usize>> {
     with_screen(|screen| {
         screen.base = base;
         screen.pitch = pitch;
+        screen.is_red_first = reply[28] == 1;
         screen.columns = (width / GLYPH_WIDTH).min(MAX_COLUMNS);
         screen.rows = (height / GLYPH_HEIGHT).min(MAX_ROWS);
     });
@@ -122,25 +170,34 @@ pub fn init() -> Option<Range<usize>> {
 
 /// Writes text at the cursor position. Does nothing if there is no screen. The console lock
 /// must be held.
-pub fn write(text: &str) {
+pub fn write(text: &str, color: Color) {
     with_screen(|screen| {
         if screen.base != 0 {
-            text.chars().for_each(|c| screen.put(c));
+            text.chars().for_each(|c| screen.put(c, color));
         }
     });
 }
 
+/// If the line that is being written is too long, it will go on under the cursor. The console lock
+/// must be held.
+pub fn set_margin() {
+    with_screen(|screen| screen.margin = screen.column);
+}
+
 impl Screen {
-    fn put(&mut self, c: char) {
+    fn put(&mut self, c: char, color: Color) {
         if c == '\n' {
             self.new_line();
+            self.margin = 0;
             return;
         }
         if self.column >= self.columns {
             self.new_line();
+            self.column = self.margin;
         }
         // The first 256 Unicode characters are those of Latin-1.
-        self.set_cell(self.column, self.row, u8::try_from(c).unwrap_or(b'?'));
+        let c = u8::try_from(c).unwrap_or(b'?');
+        self.set_cell(self.column, self.row, (c, color));
         self.column += 1;
     }
 
@@ -156,7 +213,7 @@ impl Screen {
                 let below = if row + 1 < self.rows {
                     self.cells[row + 1][column]
                 } else {
-                    0
+                    EMPTY
                 };
                 self.set_cell(column, row, below);
             }
@@ -164,11 +221,16 @@ impl Screen {
     }
 
     /// Changes a character, and only draws it if it differs from the one that was there.
-    fn set_cell(&mut self, column: usize, row: usize, c: u8) {
-        if self.cells[row][column] == c {
+    fn set_cell(&mut self, column: usize, row: usize, cell: (u8, Color)) {
+        if self.cells[row][column] == cell {
             return;
         }
-        self.cells[row][column] = c;
+        self.cells[row][column] = cell;
+        let (c, mut foreground) = (cell.0, cell.1.pixel());
+        if self.is_red_first {
+            // From ARGB to ABGR.
+            foreground = foreground.swap_bytes().rotate_right(8);
+        }
 
         let left =
             self.base + row * GLYPH_HEIGHT * self.pitch + column * GLYPH_WIDTH * BYTES_PER_PIXEL;
@@ -178,7 +240,7 @@ impl Screen {
                 let lit = bits & (0x80 >> x) != 0;
                 write_pixel(
                     left + y * self.pitch + x * BYTES_PER_PIXEL,
-                    if lit { FOREGROUND } else { BACKGROUND },
+                    if lit { foreground } else { BACKGROUND },
                 );
             }
         }

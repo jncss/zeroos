@@ -8,7 +8,7 @@ use super::{
 use crate::{
     clock, console, data, fat, kibibytes,
     lock::Mutex,
-    log, println, programs, random, settings, trial,
+    log, programs, random, settings, trial,
     update::{self, Action, Number, Signature, from_hex, to_hex},
 };
 use alloc::{format, string::String, vec::Vec};
@@ -246,9 +246,9 @@ fn write_program(directory: &str, name: &str, content: &[u8]) -> Result<bool, St
     let result = fat::create_directory(directory)
         .and_then(|_| fat::write(&path, content, clock::local_time()));
     match &result {
-        Ok(true) => println!("update: {path} written, {} KiB", kibibytes(content.len())),
+        Ok(true) => note!("update", "{path} written, {} KiB", kibibytes(content.len())),
         Ok(false) => {}
-        Err(error) => println!("update: {path}: {error}"),
+        Err(error) => error!("update", "{path}: {error}"),
     }
     result.map_err(|error| format!("{path}: {error}"))
 }

@@ -184,12 +184,26 @@ td .row.end { justify-content: flex-end; gap: 2px; flex-wrap: nowrap; }
 .signal i:nth-child(1) { height: 5px; } .signal i:nth-child(2) { height: 8px; } .signal i:nth-child(3) { height: 11px; } .signal i:nth-child(4) { height: 15px; }
 .signal i.on { background: var(--good); }
 .console { margin: 0; padding: 16px 18px; height: min(64vh, 640px); overflow: auto; background: #0d0f16; color: #d5daea; font: 12.5px/1.62 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.console .time { color: #6b7590; }
-.console .alert { color: #ff8b96; }
+.console .line { display: grid; grid-template-columns: 12ch minmax(8ch, max-content) minmax(0, 1fr); column-gap: 2ch; }
+.console .line.plain { display: block; }
+.console .time, .console .detail .text, .console .day { color: #77819c; }
+.console .day { margin: 10px 0 4px; padding-bottom: 4px; border-bottom: 1px solid #242a3b; }
+.console .day:first-child { margin-top: 0; }
+.console .origin { color: #7aa8ff; }
+.console .program .text { color: #fff; border-left: 2px solid #3b4664; margin-left: -1ch; padding-left: calc(1ch - 2px); }
+.console .warn .text { color: #f5c35a; }
+.console .bad .text { color: #ff8b96; }
+.console .text b { margin-right: 1ch; text-transform: uppercase; font-size: 11px; }
 .console mark { background: #f0b35755; color: inherit; border-radius: 3px; }
-.logs { display: grid; grid-template-columns: 210px minmax(0, 1fr); }
-.logs aside { border-right: 1px solid var(--line); max-height: min(64vh, 640px); overflow: auto; padding: 8px; display: grid; gap: 2px; align-content: start; }
-.logs aside button { border: 0; background: none; justify-content: space-between; border-radius: 8px; }
+.log-tools { flex-wrap: wrap; }
+.log-tools select, .log-tools input { width: auto; max-width: 190px; }
+.toggle[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.logs { display: grid; grid-template-columns: 232px minmax(0, 1fr); }
+.logs aside { border-right: 1px solid var(--line); max-height: min(64vh, 640px); overflow: hidden auto; padding: 8px; display: grid; gap: 2px; align-content: start; }
+.logs aside button { min-width: 0; border: 0; background: none; justify-content: space-between; border-radius: 8px; }
+.logs aside button .small { display: block; text-align: left; font-weight: 400; }
+.logs aside button .grow { text-align: left; }
+.logs aside .badge { padding: 1px 7px; }
 .logs aside button:hover { background: var(--soft); }
 .logs aside button[aria-current] { background: var(--accent-soft); color: var(--accent); }
 
@@ -224,6 +238,10 @@ button .spinner { width: 15px; height: 15px; border-width: 2px; }
   .stat .value { font-size: 23px; }
   .logs { grid-template-columns: minmax(0, 1fr); }
   .logs aside { border-right: 0; border-bottom: 1px solid var(--line); max-height: 150px; }
+  .console { padding: 12px; }
+  .console .line { display: block; }
+  .console .line > span { margin-right: 1ch; }
+  .console .program .text { margin-left: 0; }
   th, td { padding: 10px; }
   th, td .badge { white-space: normal; }
   .order li { padding: 10px 12px; }

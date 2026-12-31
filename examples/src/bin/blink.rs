@@ -13,7 +13,7 @@ programs::program!(main);
 
 fn main() -> Result<(), Error> {
     let mut led = Output::open(BOARD_LED, true)?;
-    println!("blink: the green LED of the board is blinking");
+    println!("The green LED of the board is blinking");
     // It goes on until the program is stopped. Then the LED stays lit, as before.
     loop {
         led.set(false);

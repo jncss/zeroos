@@ -25,7 +25,7 @@ El codi, els missatges i la pàgina d'administració són en anglès.
   d'internet. Els programes es poden connectar a servidors i fer de servidor.
 - **Es cuida sola.** Desa un registre a la targeta, es reinicia després d'un error fatal o si es penja,
   i està feta perquè un tall de corrent no deixi fitxers a mitges.
-- **Pantalla.** Els missatges surten per HDMI i pel port sèrie, però no calen ni l'una ni l'altre.
+- **Pantalla.** Els missatges surten per HDMI, en colors, i pel port sèrie, però no calen ni l'una ni l'altre.
 
 El que no té: USB, Bluetooth, so, gràfics per als programes ni connexions xifrades (HTTPS). Només
 funciona a la Zero 2 W, i és per a una xarxa de confiança.
@@ -80,8 +80,8 @@ La targeta queda ordenada així:
 
 ### Consola sèrie (opcional)
 
-Els missatges de la pantalla també surten per la UART a 115200 baud. Cal un adaptador USB-sèrie **de
-3,3 V** (5 V poden fer malbé la placa):
+Els missatges també surten per la UART a 115200 baud, amb el format del [registre](#registre). Cal un
+adaptador USB-sèrie **de 3,3 V** (5 V poden fer malbé la placa):
 
 | Adaptador | Raspberry Pi      |
 |-----------|-------------------|
@@ -91,7 +91,8 @@ Els missatges de la pantalla també surten per la UART a 115200 baud. Cal un ada
 
 Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 
-Si la placa no arriba a la xarxa i no hi ha pantalla, aquí es veu per què.
+Si la placa no arriba a la xarxa i no hi ha pantalla, aquí es veu per què. Amb `serial.colors=yes` a la
+configuració, els missatges tenen colors, que no tots els terminals saben mostrar.
 
 ## Programes
 
@@ -329,7 +330,7 @@ altre port, de l'1 al 49151, hi ha `admin.port`. Sense usuari i contrasenya no h
 | Wi-Fi    | La connexió actual i les xarxes properes                                                 |
 | Settings | `settings.txt`, com a formulari o com a text                                             |
 | Update   | Instal·lar un kernel i programes                                                         |
-| Logs     | Els missatges a mesura que surten, i els registres de la targeta                         |
+| Logs     | Els missatges a mesura que surten, i els registres de la targeta: tots, només els problemes o els d'un sol origen |
 
 També pot reiniciar la placa i apagar-la; per tornar-la a engegar, desendolla-la i endolla-la.
 
@@ -545,11 +546,34 @@ quins paràmetres canvien, però no els valors.
 
 ## Registre
 
-Els missatges de la pantalla també es desen a la microSD, a `system/logs`, cadascun amb la data
-i l'hora locals, i amb els segons que fa que la placa ha arrencat. La placa no sap l'hora fins
-que li arriba d'internet, uns segons després d'arrencar: llavors també l'afegeix als missatges
-anteriors. Sense internet, només hi ha els segons. Així no es perd el que ha passat abans de
-desendollar-la. Per baixar-los a l'ordinador, amb la mateixa clau que les actualitzacions:
+Els missatges del kernel i els dels programes són tots iguals: quan, com és de greu, qui l'escriu i què diu.
+
+    2026-12-31
+    23:43:30.118        hello    waiting for the network
+    23:43:33.268        wifi     connected (channel 7, -29 dBm)
+    23:43:36.395        hello  | Hello, world!
+    23:43:36.395        hello    ended with code 0
+    23:43:37.030        start    ready in 7.0 s: http://zeroos.local:88/
+    23:43:40.191 ERROR  blink    not found
+
+El que escriu un programa porta una `|`. Hi ha quatre nivells:
+
+| Nivell   | Què és                                                                 | A la pantalla |
+|----------|------------------------------------------------------------------------|---------------|
+| `detail` | Només serveix per buscar un problema, com ara la versió del firmware   | No hi surt    |
+| (res)    | El que passa normalment                                                | Gris          |
+| `WARN`   | Alguna cosa no va com hauria d'anar, però la placa continua            | Groc          |
+| `ERROR`  | Alguna cosa no s'ha pogut fer. `FATAL`, si atura el kernel             | Vermell       |
+
+La pantalla mostra els segons des de l'arrencada en lloc de l'hora. Quan la placa ja es pot fer servir, diu `ready`,
+amb l'adreça de la pàgina i quants errors i avisos hi ha hagut: en verd si no n'hi ha cap i en groc si n'hi ha.
+Després de 30 segons sense xarxa, ho diu.
+
+Els missatges també es desen a la microSD, a `system/logs`, i així no es perd el que ha passat abans de desendollar
+la placa. La placa no sap l'hora fins que li arriba d'internet, uns segons després d'arrencar: llavors també
+l'afegeix als missatges anteriors. Sense internet, només hi ha els segons des de l'arrencada. Es poden llegir a
+«Logs», a la [pàgina d'administració](#pàgina-dadministració), o baixar-los a l'ordinador amb la mateixa clau que les
+actualitzacions:
 
     make logs
 
@@ -606,6 +630,7 @@ amb `#` són comentaris. El fitxer es pot canviar a "Settings", a la pàgina d'a
 | `admin.user`       | Usuari de la pàgina d'administració                  | No hi ha pàgina               |
 | `admin.password`   | La seva contrasenya, de 8 a 64 caràcters             | No hi ha pàgina               |
 | `admin.port`       | Port de la pàgina i de l'ordinador                   | 88                            |
+| `serial.colors`    | `yes`: colors al port sèrie                          | `no`                          |
 
 `admin.user` i `admin.password` van junts: amb només un dels dos, la configuració no és vàlida.
 
@@ -689,13 +714,13 @@ El xip necessita uns fitxers, que ha de trobar a la carpeta `system/wifi` de la 
 part d'aquest projecte. La Zero 2 W s'ha fabricat amb dos xips, i la mateixa targeta serveix per a
 tots dos:
 
-| Xip                 | En arrencar                    | Fitxers               |
+| Xip                 | Al registre, com a detall      | Fitxers               |
 | ------------------- | ------------------------------ | --------------------- |
-| 43436 o 43436P      | `wifi: chip 43430, revision 2` | `brcmfmac43436-sdio`  |
-| 43436S              | `wifi: chip 43430, revision 1` | `brcmfmac43436s-sdio` |
+| 43436 o 43436P      | `chip 43430, revision 2`       | `brcmfmac43436-sdio`  |
+| 43436S              | `chip 43430, revision 1`       | `brcmfmac43436s-sdio` |
 
 El 43436S **encara no s'ha provat en cap placa**: els fitxers es trien com ho fa Raspberry Pi OS, i la resta
-és igual. Amb qualsevol altre xip surt `firmware: unknown chip`, i funciona tot menys la xarxa.
+és igual. Amb qualsevol altre xip el registre diu `firmware: unknown chip`, i funciona tot menys la xarxa.
 
 ## Compilar i provar
 
@@ -709,7 +734,7 @@ El 43436S **encara no s'ha provat en cap placa**: els fitxers es trien com ho fa
 | `make settings`  | Envia la configuració                                                      |
 | `make programs`  | Mostra els programes de la placa, i els engega, els atura o els esborra    |
 | `make files`     | Mostra el que han desat els programes, i ho baixa, ho envia o ho esborra   |
-| `make watch`     | Mostra els missatges de la placa a mesura que surten                       |
+| `make watch`     | Mostra els missatges de la placa a mesura que surten, en colors            |
 | `make logs`      | Baixa els registres                                                        |
 | `make restart`   | Reinicia la placa                                                          |
 | `make objdump`   | Desassembla el kernel                                                      |
@@ -814,7 +839,7 @@ Arrenca directament sobre el maquinari, sense cap altre sistema a sota, i no fa 
 
 | Fitxer             | Què fa                                                        |
 | ------------------ | ------------------------------------------------------------- |
-| `src/console.rs`   | `println!`, cap a la pantalla, la UART i el registre          |
+| `src/console.rs`   | Missatges amb el seu nivell, a la pantalla, la UART i el registre |
 | `src/log.rs`       | Registre a la microSD, en diversos fitxers                    |
 | `src/screen.rs`    | Pantalla de text per HDMI                                     |
 | `src/uart.rs`      | Port sèrie PL011                                              |

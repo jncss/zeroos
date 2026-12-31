@@ -43,3 +43,6 @@ wifi.password=your-password
 #admin.password=
 # Also optional: another port, from 1 to 49151. The updates go through it too.
 #admin.port=88
+
+# Optional: "yes" to have the messages of the serial port in colours, if the terminal can show them.
+#serial.colors=yes

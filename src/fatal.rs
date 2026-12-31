@@ -12,7 +12,7 @@
 //! saved. That is why the watchdog is only started once the file is ready.
 
 use crate::{
-    console, fat, log, println, restart,
+    clock, console, fat, log, restart,
     sd::{self, BLOCK},
     timer, trial,
 };
@@ -74,9 +74,13 @@ struct Header {
     errors: u32,
     /// Not 0: the kernel is running, and there is no text yet.
     is_running: u32,
+    /// The two halves of `clock::local_start`, or 0 if the time was not known.
+    start: [u32; 2],
 }
 
-const HUNG: &str = "\n*** the kernel stopped and could not save why: restarted by the watchdog\n";
+/// As if the console had written it, without the time.
+const HUNG: &str =
+    "             FATAL  kernel   it stopped and could not save why: restarted by the watchdog\n";
 
 /// What the previous start left in the file, if it ended with an error.
 pub fn last() -> Result<Option<Record>, fat::Error> {
@@ -132,7 +136,10 @@ pub fn close() {
     if is_ready()
         && let Err(error) = fat::replace(FILE, &empty(0, false))
     {
-        println!("log: {error}; the next start will take this one for an error");
+        warning!(
+            "log",
+            "{error}; the next start will take this one for an error"
+        );
     }
 }
 
@@ -166,15 +173,15 @@ pub fn save_and_restart() {
         (false, previous) => previous.saturating_add(1),
     };
     match write(errors) {
-        Ok(()) => println!("*** saved: the next start will add it to the log"),
-        Err(error) => println!("*** not saved in the log: {error}"),
+        Ok(()) => fatal!("saved: the next start will add it to the log"),
+        Err(error) => fatal!("not saved in the log: {error}"),
     }
     restart::feed_watchdog();
     if errors >= MAX_ERRORS {
         restart::stop_watchdog();
         return show_limit(errors);
     }
-    println!("*** restarting in {} s", READING_MS / 1000);
+    fatal!("restarting in {} s", READING_MS / 1000);
     let end = timer::uptime_ms() + READING_MS;
     while timer::uptime_ms() < end {
         spin_loop();
@@ -184,7 +191,7 @@ pub fn save_and_restart() {
 
 /// Tells that the board is not going to restart any more.
 pub fn show_limit(errors: u32) {
-    println!("*** {errors} errors in a row: not restarting; unplug the board and plug it in again");
+    fatal!("{errors} errors in a row: not restarting; unplug the board and plug it in again");
 }
 
 fn write(errors: u32) -> Result<(), fat::Error> {
@@ -205,6 +212,7 @@ fn write(errors: u32) -> Result<(), fat::Error> {
     }
 
     // At the end: without it, the rest does not count.
+    let start_time = clock::local_start().unwrap_or(0);
     let header = Header {
         log,
         size: (end - start) as u32,
@@ -212,6 +220,7 @@ fn write(errors: u32) -> Result<(), fat::Error> {
         sum,
         errors,
         is_running: 0,
+        start: [start_time as u32, (start_time >> 32) as u32],
     };
     write_block(&mut card, 0, &header.encode())
 }
@@ -228,6 +237,8 @@ impl Header {
             self.sum,
             self.errors,
             self.is_running,
+            self.start[0],
+            self.start[1],
         ];
         for (field, number) in fields.iter_mut().zip(numbers) {
             *field = number.to_le_bytes();
@@ -239,7 +250,7 @@ impl Header {
     fn parse(block: &[u8; BLOCK]) -> Option<Self> {
         let fields = block.strip_prefix(&start_of(0))?.as_chunks::<4>().0;
         let number = |index: usize| u32::from_le_bytes(fields[index]);
-        let [log, size, lost, sum, errors, is_running] = core::array::from_fn(number);
+        let [log, size, lost, sum, errors, is_running, low, high] = core::array::from_fn(number);
         Some(Self {
             log,
             size,
@@ -247,6 +258,7 @@ impl Header {
             sum,
             errors,
             is_running,
+            start: [low, high],
         })
     }
 }
@@ -301,11 +313,13 @@ fn parse(content: &[u8]) -> Option<Record> {
         .copied()
         .collect();
     text.truncate(size);
-    (add_to_sum(SUM_START, &text) == header.sum).then_some(Record {
+    let start = header.start[0] as u64 | (header.start[1] as u64) << 32;
+    let start = Some(start).filter(|&start| start != 0);
+    (add_to_sum(SUM_START, &text) == header.sum).then(|| Record {
         log: Some(header.log),
         lost: header.lost,
         errors: header.errors,
-        text,
+        text: console::with_dates(&text, start, &mut None),
     })
 }
 
