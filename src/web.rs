@@ -29,6 +29,8 @@ pub trait Site {
     fn confirm(&mut self) -> Result<(), String>;
     /// Writes a program. Returns `false` if it was already there.
     fn write_program(&mut self, name: &str, content: &[u8]) -> Result<bool, String>;
+    /// The same, with the examples.
+    fn write_example(&mut self, name: &str, content: &[u8]) -> Result<bool, String>;
     /// Restarts the board to try out other settings. Returns which ones change, or `None` if
     /// they are the same.
     fn try_settings(&mut self, file: &[u8]) -> Result<Option<String>, String>;
@@ -74,6 +76,7 @@ enum Kind {
     Kernel,
     /// With its name.
     Program(String),
+    Example(String),
     Settings,
     /// Of a program, with its path: `program/name`.
     File(String),
@@ -180,6 +183,7 @@ impl Server {
         let action = match &kind {
             Kind::Kernel => Action::Install,
             Kind::Program(name) => Action::Program(name),
+            Kind::Example(name) => Action::Example(name),
             Kind::Settings => Action::Settings,
             Kind::File(path) => Action::WriteFile(path),
         };
@@ -191,6 +195,10 @@ impl Server {
             Kind::Kernel => (site.install(content), ("202 Accepted", "installing\n")),
             Kind::Program(name) => (
                 site.write_program(&name, &content),
+                ("201 Created", "written\n"),
+            ),
+            Kind::Example(name) => (
+                site.write_example(&name, &content),
                 ("201 Created", "written\n"),
             ),
             Kind::File(path) => {
@@ -251,6 +259,11 @@ impl Server {
                         Ok(name) if update::is_program(name) => Kind::Program(name.into()),
                         _ => return Err(bad_request()),
                     },
+                    None if path.starts_with(b"/update/examples/") => {
+                        let name = str::from_utf8(&path[b"/update/examples/".len()..]);
+                        let name = name.ok().filter(|name| update::is_program(name));
+                        Kind::Example(name.ok_or_else(bad_request)?.into())
+                    }
                     None if path == b"/update" => Kind::Kernel,
                     None if path == b"/update/settings" => Kind::Settings,
                     None => return Err(Answer::not_found()),

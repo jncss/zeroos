@@ -7,7 +7,7 @@ SLOT    := build/kernel-slot.img
 NAMES   := $(basename $(notdir $(wildcard programs/src/bin/*.rs)))
 PROGRAMS := $(NAMES:%=build/programs/%.elf)
 # On the card, they are in a directory of their own, where they are not started. Those chosen with
-# EXAMPLES="web led" are also with the programs, and are the ones sent to the board.
+# EXAMPLES="web led" are also with the programs.
 EXAMPLE_NAMES := $(basename $(notdir $(wildcard examples/src/bin/*.rs)))
 ALL_EXAMPLES := $(EXAMPLE_NAMES:%=build/examples/%.elf)
 CHOSEN   := $(EXAMPLES:%=build/examples/%.elf)
@@ -113,7 +113,7 @@ build/wifi/%:
 	curl -fL --no-progress-meter -o $@.tmp $(WIFI_URL)/$*
 	mv $@.tmp $@
 
-update_FILES   = $(IMG) $(PROGRAMS) $(CHOSEN)
+update_FILES   = $(IMG) $(PROGRAMS) $(CHOSEN) examples $(ALL_EXAMPLES)
 settings_FILES = $(SDCARD)/settings.txt
 logs_FILES     = build/logs
 # Make has a GET of its own, from another time.
@@ -123,8 +123,8 @@ endif
 files_FILES    = build/files $(if $(GET),get $(GET))$(if $(SEND),send $(SEND))$(if $(REMOVE),remove $(REMOVE))
 programs_FILES = $(if $(START),start $(START))$(if $(STOP),stop $(STOP))$(if $(RESTART),restart $(RESTART))$(if $(REMOVE),remove $(REMOVE))
 
-# Sends the kernel and the programs to a board through the network: make update BOARD=192.168.1.50
-update: $(IMG) $(PROGRAMS) $(CHOSEN)
+# Sends the kernel, the programs and the examples to a board through the network: make update BOARD=192.168.1.50
+update: $(IMG) $(PROGRAMS) $(ALL_EXAMPLES) $(CHOSEN)
 # Sends the settings that are in build/sdcard: make settings BOARD=192.168.1.50
 # Brings the log of a board to build/logs: make logs BOARD=192.168.1.50
 # Shows how the programs of a board are: make programs BOARD=192.168.1.50. It also starts them or

@@ -11,6 +11,8 @@ use alloc::{format, string::String, sync::Arc, vec::Vec};
 
 /// Directory of the microSD card with the programs.
 pub const DIRECTORY: &str = "programs";
+/// Those that are only there to be moved to the other one.
+pub const EXAMPLES: &str = "examples";
 
 /// The last time that each program was started, if it has been. There is one for each name.
 static STARTED: Mutex<Vec<Program>> = Mutex::new(Vec::new());

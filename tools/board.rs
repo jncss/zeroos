@@ -1,7 +1,7 @@
 //! Talks to a board through the network, from the computer:
 //!
-//! - `make update BOARD=192.168.1.50` sends the kernel and the programs. It confirms the kernel
-//!   when it works.
+//! - `make update BOARD=192.168.1.50` sends the kernel, the programs and the examples. It
+//!   confirms the kernel when it works.
 //! - `make settings BOARD=192.168.1.50` sends `build/sdcard/settings.txt`, and confirms it when
 //!   the board connects with it.
 //! - `make programs BOARD=192.168.1.50` shows how the programs are, and starts, stops or
@@ -51,6 +51,7 @@ const MAX_ANSWER: u64 = 1 << 20;
 
 const USAGE: &str = "usage:
   board update <board> <key file> <kernel file> [<program file>...]
+               [examples <example file>...]
   board settings <board> <key file> <settings file>
   board programs <board> <key file> [start|stop|restart <program>]
   board programs <board> <key file> remove <program>...
@@ -146,18 +147,24 @@ fn run() -> Result<()> {
     }
 }
 
-fn update(board: &Board, kernel: &str, programs: &[&str]) -> Result<()> {
+/// Reads programs, with their names.
+fn read_programs<'a>(paths: &[&'a str]) -> Result<Vec<(&'a str, Vec<u8>)>> {
+    let read = |&path: &&'a str| {
+        let name = Path::new(path).file_name().and_then(|name| name.to_str());
+        let name = name.filter(|name| update::is_program(name));
+        let name = name.ok_or_else(|| format!("{path}: not a valid name for a program"))?;
+        Ok((name, read(path)?))
+    };
+    paths.iter().map(read).collect()
+}
+
+/// After the programs, `files` can have the word `examples` and the examples.
+fn update(board: &Board, kernel: &str, files: &[&str]) -> Result<()> {
     // Everything is read before changing anything on the board.
     let kernel = read(kernel)?;
-    let programs: Vec<_> = programs
-        .iter()
-        .map(|&path| {
-            let name = Path::new(path).file_name().and_then(|name| name.to_str());
-            let name = name.filter(|name| update::is_program(name));
-            let name = name.ok_or_else(|| format!("{path}: not a valid name for a program"))?;
-            Ok((name, read(path)?))
-        })
-        .collect::<Result<_>>()?;
+    let mut files = files.splitn(2, |&file| file == "examples");
+    let programs = read_programs(files.next().unwrap_or_default())?;
+    let examples = read_programs(files.next().unwrap_or_default())?;
 
     // The kernel goes first: the programs may need it.
     let mut has_changed = board.update_kernel(&kernel)?;
@@ -191,6 +198,19 @@ fn update(board: &Board, kernel: &str, programs: &[&str]) -> Result<()> {
         programs.retain(|program| started.contains(&program.name.as_str()));
         show_programs(&programs)?;
     }
+    let mut new_examples = 0;
+    for (file, content) in &examples {
+        let target = format!("PUT /update/examples/{file}");
+        let (answer, _) = board.request(&target, Action::Example(file), content)?;
+        if answer.code == 201 {
+            println!("examples/{file}: written");
+            new_examples += 1;
+        }
+    }
+    if new_examples == 0 && !examples.is_empty() {
+        println!("examples: no changes");
+    }
+    has_changed |= new_examples > 0;
     println!(
         "{}",
         if has_changed {

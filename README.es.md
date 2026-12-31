@@ -407,8 +407,10 @@ partir de ahí:
 Compila el kernel y los programas y los envía. Si el kernel ha cambiado, la placa lo
 comprueba, lo escribe en la tarjeta, se reinicia para probarlo y, si el ordenador puede
 volver a conectarse a ella, se lo queda. Después escribe los programas que hayan cambiado y,
-sin reiniciar la placa, vuelve a arrancar los que funcionaban y los que se arrancan con ella.
-En total tarda menos de un minuto.
+sin reiniciar la placa, vuelve a arrancar los que funcionaban y los que se arrancan con ella. Al
+final escribe los ejemplos que hayan cambiado en la carpeta `examples`; si has movido alguno a
+`programs`, allí no se cambia, a no ser que lo elijas con `EXAMPLES`. En total tarda menos de un
+minuto.
 
 La tarjeta tiene dos kernels, `system/kernel-a.img` y `system/kernel-b.img`, de 1 MiB cada
 uno. El nuevo se escribe siempre en el lugar del que no se usa, de modo que la placa puede

@@ -402,8 +402,9 @@ then on:
 It builds the kernel and the programs and sends them. If the kernel has changed, the board
 checks it, writes it to the card, restarts to try it out and, if the computer can connect to
 it again, keeps it. Then it writes the programs that have changed and, without restarting the
-board, starts again those that were running and those that start with it. All of it takes less
-than a minute.
+board, starts again those that were running and those that start with it. Last, it writes the examples
+that have changed in the `examples` directory; one that has been moved to `programs` is not changed
+there, unless it is chosen with `EXAMPLES`. All of it takes less than a minute.
 
 The card has two kernels, `system/kernel-a.img` and `system/kernel-b.img`, of 1 MiB each. The
 new one is always written in the place of the one that is not used, so the board can still

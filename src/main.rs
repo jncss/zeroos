@@ -447,17 +447,11 @@ impl Site for Board {
     }
 
     fn write_program(&mut self, name: &str, content: &[u8]) -> Result<bool, String> {
-        if !trial::is_idle() {
-            return Err(format!("{}", trial::Error::Busy));
-        }
-        let path = format!("{}/{name}", programs::DIRECTORY);
-        let result = fat::write(&path, content, clock::local_time());
-        match &result {
-            Ok(true) => println!("update: {path} written, {} KiB", kibibytes(content.len())),
-            Ok(false) => {}
-            Err(error) => println!("update: {path}: {error}"),
-        }
-        result.map_err(|error| format!("{path}: {error}"))
+        write_program(programs::DIRECTORY, name, content)
+    }
+
+    fn write_example(&mut self, name: &str, content: &[u8]) -> Result<bool, String> {
+        write_program(programs::EXAMPLES, name, content)
     }
 
     fn programs(&self) -> Result<String, String> {
@@ -509,6 +503,22 @@ impl Site for Board {
     fn log(&self, number: u32) -> Result<Option<String>, String> {
         log::read(number).map_err(|error| format!("{error}"))
     }
+}
+
+/// Writes a program that has arrived in an update. Returns `false` if it was already there.
+fn write_program(directory: &str, name: &str, content: &[u8]) -> Result<bool, String> {
+    if !trial::is_idle() {
+        return Err(format!("{}", trial::Error::Busy));
+    }
+    let path = format!("{directory}/{name}");
+    let result = fat::create_directory(directory)
+        .and_then(|_| fat::write(&path, content, clock::local_time()));
+    match &result {
+        Ok(true) => println!("update: {path} written, {} KiB", kibibytes(content.len())),
+        Ok(false) => {}
+        Err(error) => println!("update: {path}: {error}"),
+    }
+    result.map_err(|error| format!("{path}: {error}"))
 }
 
 /// Sets the clock and shows the time.

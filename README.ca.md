@@ -405,8 +405,9 @@ d'aquí:
 Compila el kernel i els programes i els envia. Si el kernel ha canviat, la placa el
 comprova, l'escriu a la targeta, es reinicia per provar-lo i, si l'ordinador s'hi pot tornar
 a connectar, se'l queda. Després escriu els programes que hagin canviat i, sense reiniciar la
-placa, torna a engegar els que funcionaven i els que s'engeguen amb ella. En total tarda menys
-d'un minut.
+placa, torna a engegar els que funcionaven i els que s'engeguen amb ella. Al final escriu els
+exemples que hagin canviat a la carpeta `examples`; si n'has mogut algun a `programs`, allà no es
+canvia, si no és que el tries amb `EXAMPLES`. En total tarda menys d'un minut.
 
 La targeta té dos kernels, `system/kernel-a.img` i `system/kernel-b.img`, d'1 MiB cadascun.
 El nou s'escriu sempre al lloc del que no es fa servir, de manera que la placa pot arrencar

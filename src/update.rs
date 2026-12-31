@@ -30,6 +30,8 @@ pub enum Action<'a> {
     Confirm,
     /// Write a program, whose file has this name.
     Program(&'a str),
+    /// The same, but in the directory of the examples, where it is not started.
+    Example(&'a str),
     Restart,
     /// List the programs.
     Programs,
@@ -74,6 +76,7 @@ pub fn sign(key: &str, action: Action, number: &Number, content: &[u8]) -> Signa
         Action::Install => "install".into(),
         Action::Confirm => "confirm".into(),
         Action::Program(name) => format!("program {name}"),
+        Action::Example(name) => format!("example {name}"),
         Action::Restart => "restart".into(),
         Action::Programs => "programs".into(),
         Action::Start(name) => format!("start {name}"),
