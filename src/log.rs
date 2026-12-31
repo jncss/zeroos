@@ -44,8 +44,14 @@ struct Log {
 pub fn run(clock: Option<u32>) {
     let recovered = recover();
     match &recovered {
-        Ok(Some(number)) => {
+        Ok(Some((number, errors))) => {
             println!("log: the previous start ended with an error: see the end of number {number}");
+            if *errors > 1 {
+                println!(
+                    "log: {errors} errors in a row, of {} at most",
+                    fatal::MAX_ERRORS
+                );
+            }
         }
         Ok(None) => {}
         Err(error) => println!("log: last error of the kernel: {error}"),
@@ -60,8 +66,8 @@ pub fn run(clock: Option<u32>) {
         Err::<_, fat::Error>(error) => return println!("log: {error}"),
     }
     // If the last error could not be read, it is left for the next start.
-    if recovered.is_ok()
-        && let Err(error) = fatal::prepare(clock)
+    if let Ok(last) = recovered
+        && let Err(error) = fatal::prepare(clock, last.map_or(0, |(_, errors)| errors))
     {
         println!("log: {error}; the errors that stop the kernel will not be saved");
     }
@@ -92,11 +98,17 @@ pub fn saved() -> (u32, usize) {
 }
 
 /// Adds to the log the error that ended the previous start, if there was one. Returns the
-/// number of the file where it is.
-fn recover() -> Result<Option<u32>, fat::Error> {
-    let Some(Record { log, lost, text }) = fatal::last()? else {
+/// number of the file where it is, and how many errors there have been in a row.
+fn recover() -> Result<Option<(u32, u32)>, fat::Error> {
+    let Some(record) = fatal::last()? else {
         return Ok(None);
     };
+    let Record {
+        log,
+        lost,
+        errors,
+        text,
+    } = record;
     let mut content = Vec::new();
     if lost > 0 {
         content.extend(format!("({lost} bytes lost)\n").bytes());
@@ -106,13 +118,13 @@ fn recover() -> Result<Option<u32>, fat::Error> {
     match files()?.last() {
         Some(&(number, file, size)) if number == log && size + content.len() <= MAX_SIZE => {
             fat::append(&path(file), &content)?;
-            Ok(Some(number))
+            Ok(Some((number, errors)))
         }
         // It had not started, or it was full.
         _ => {
             let mut own = Log::start()?;
             own.append(&content)?;
-            Ok(Some(own.number))
+            Ok(Some((own.number, errors)))
         }
     }
 }

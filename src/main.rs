@@ -639,7 +639,7 @@ extern "C" fn exception_handler(vector: u64, esr: u64, elr: u64, far: u64) -> ! 
     if esr >> 26 & 0x3F == 0x25 && mmu::is_stack_guard(far as usize) {
         println!("stack overflow");
     }
-    fatal::save();
+    fatal::save_and_restart();
     halt()
 }
 
@@ -647,7 +647,7 @@ extern "C" fn exception_handler(vector: u64, esr: u64, elr: u64, far: u64) -> ! 
 fn panic(info: &PanicInfo) -> ! {
     begin_fatal();
     println!("*** core {}, {}: {info}", smp::core_id(), task_name());
-    fatal::save();
+    fatal::save_and_restart();
     halt()
 }
 

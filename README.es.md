@@ -94,7 +94,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `programs/`        | Los programas y su biblioteca                                |
 | `src/console.rs`   | `println!`, hacia la pantalla, la UART y el registro         |
 | `src/log.rs`       | Registro en la microSD, en varios archivos                   |
-| `src/fatal.rs`     | Guardar en la tarjeta los errores que detienen el kernel     |
+| `src/fatal.rs`     | Guardar los errores que detienen el kernel, y reiniciar      |
 | `src/screen.rs`    | Pantalla de texto por HDMI                                   |
 | `src/restart.rs`   | Reinicio de la placa y su watchdog                           |
 | `src/trial.rs`     | Prueba de otro kernel o de otra configuración                |
@@ -113,8 +113,8 @@ La MMU hace un mapa de identidad: código solo ejecutable, constantes solo de le
 no ejecutables. La dirección 0 y la página de debajo de la pila no están mapeadas, de modo
 que los punteros nulos y los desbordamientos de pila provocan una excepción.
 
-Un error fatal del kernel en cualquier núcleo detiene los demás. Un error de un programa solo
-detiene ese programa.
+Un error fatal del kernel en cualquier núcleo detiene los demás y, a los 10 segundos, reinicia
+la placa (véase [Registro](#registro)). Un error de un programa solo detiene ese programa.
 
 ## Tareas
 
@@ -328,6 +328,11 @@ fallado, y lo dice en el suyo. El archivo se reserva cuando arranca la placa, y 
 sin usar el sistema de archivos, que podría ser lo que ha fallado. Los errores de antes de
 que empiece el registro, más o menos un segundo después de arrancar, solo se ven en la
 pantalla.
+
+Una vez guardado el error, la placa se reinicia sola a los 10 segundos, que dan tiempo a leer
+la pantalla. Tras 3 errores seguidos se queda detenida, hasta que se desenchufa y se vuelve a
+enchufar. Un error después de haber funcionado 10 minutos o más no cuenta como seguido. Si el
+error no se puede guardar, la placa tampoco se reinicia, porque no podría contarlos.
 
 El registro no tiene contraseñas ni claves, pero sí los nombres de las redes Wi-Fi de
 alrededor. Por eso hace falta la clave para leerlo.

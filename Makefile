@@ -58,9 +58,10 @@ build/tryboot.txt: sd/config.txt
 # make qemu QEMU_DISPLAY=none
 QEMU_DISPLAY ?= gtk
 
-# raspi3ap is the closest QEMU machine: same SoC and 512 MB of RAM.
+# raspi3ap is the closest QEMU machine: same SoC and 512 MB of RAM. When the kernel restarts
+# the board, QEMU ends: otherwise, it would look as if it had just been plugged in.
 qemu: $(IMG) $(SDIMG)
-	qemu-system-aarch64 -M raspi3ap -kernel $< -drive file=$(SDIMG),if=sd,format=raw -display $(QEMU_DISPLAY) -serial mon:stdio
+	qemu-system-aarch64 -M raspi3ap -no-reboot -kernel $< -drive file=$(SDIMG),if=sd,format=raw -display $(QEMU_DISPLAY) -serial mon:stdio
 
 $(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS)
 	rm -f $@

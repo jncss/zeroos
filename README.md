@@ -91,7 +91,7 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `programs/`        | The programs and their library                               |
 | `src/console.rs`   | `println!`, to the screen, the UART and the log              |
 | `src/log.rs`       | Log on the microSD card, in several files                    |
-| `src/fatal.rs`     | Saving on the card the errors that stop the kernel           |
+| `src/fatal.rs`     | Saving the errors that stop the kernel, and restarting       |
 | `src/screen.rs`    | Text screen over HDMI                                        |
 | `src/restart.rs`   | Restarting the board, and its watchdog                       |
 | `src/trial.rs`     | Trying out another kernel or other settings                  |
@@ -110,8 +110,8 @@ The MMU uses an identity map: code is execute-only, constants are read-only and 
 executable. Address 0 and the page below the stack are not mapped, so null pointers and
 stack overflows raise an exception.
 
-A fatal kernel error on any core stops the others. An error in a program only stops that
-program.
+A fatal kernel error on any core stops the others and, after 10 seconds, restarts the board
+(see [Log](#log)). An error in a program only stops that program.
 
 ## Tasks
 
@@ -321,6 +321,11 @@ The next start adds it to the end of the log of the start that failed, and says 
 own. The file is reserved when the board starts, and written without using the file system,
 which might be what failed. Errors from before the log starts, about one second after the
 board does, can only be seen on the screen.
+
+Once the error is saved, the board restarts by itself after 10 seconds, which leaves time to
+read the screen. After 3 errors in a row it stays stopped, until it is unplugged and plugged
+in again. An error after working for 10 minutes or more does not count as in a row. If the
+error cannot be saved, the board does not restart either, as it could not count them.
 
 The log has no passwords or keys, but it does have the names of the Wi-Fi networks nearby.
 That is why the key is needed to read it.

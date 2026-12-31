@@ -1,18 +1,27 @@
-//! Saves on the microSD card the messages of an error that stops the kernel.
+//! Saves on the microSD card the messages of an error that stops the kernel, and restarts the
+//! board.
 //!
 //! By then nothing can be relied on: the error may be in the dynamic memory, in the file
 //! system or in whoever had the card. That is why there is a file reserved from the start, and
 //! its blocks are written directly, after setting up the card again. The next start adds
 //! what it has to the log.
+//!
+//! The file also has how many errors there have been in a row, so that a board that always
+//! fails does not restart forever. That is why, if the error cannot be saved, the board stays
+//! stopped.
 
 use crate::{
-    console, fat, log, println,
+    console, fat, log, println, restart,
     sd::{self, BLOCK},
+    timer, trial,
 };
 use alloc::{vec, vec::Vec};
-use core::sync::atomic::{
-    AtomicBool, AtomicU32,
-    Ordering::{Acquire, Relaxed, Release},
+use core::{
+    hint::spin_loop,
+    sync::atomic::{
+        AtomicBool, AtomicU32,
+        Ordering::{Acquire, Relaxed, Release},
+    },
 };
 
 const FILE: &str = "system/logs/error.bin";
@@ -25,9 +34,18 @@ const ROOM: usize = BLOCK - START;
 /// The first block does not have text, but what is needed to read it.
 const CAPACITY: usize = (BLOCKS - 1) * ROOM;
 
+/// After this many errors in a row, the board stays stopped.
+pub const MAX_ERRORS: u32 = 3;
+/// An error after working for this long has nothing to do with the previous ones.
+const STABLE_MS: u64 = 10 * 60 * 1000;
+/// Time to read the message on the screen.
+const READING_MS: u64 = 10_000;
+
 /// Where each block of the file is on the card.
 static PLACES: [AtomicU32; BLOCKS] = [const { AtomicU32::new(0) }; BLOCKS];
 static CARD_CLOCK: AtomicU32 = AtomicU32::new(0);
+/// Errors in a row before this start.
+static PREVIOUS_ERRORS: AtomicU32 = AtomicU32::new(0);
 static IS_READY: AtomicBool = AtomicBool::new(false);
 static IS_SAVING: AtomicBool = AtomicBool::new(false);
 
@@ -37,6 +55,8 @@ pub struct Record {
     pub log: u32,
     /// Bytes that did not fit, before the text.
     pub lost: u32,
+    /// Errors in a row, counting this one. 0: it was of a kernel, or settings, on trial.
+    pub errors: u32,
     pub text: Vec<u8>,
 }
 
@@ -50,8 +70,9 @@ pub fn last() -> Result<Option<Record>, fat::Error> {
 }
 
 /// Creates the file, or empties it, and notes where it is. From then on, errors are saved.
-/// `clock` is the result of `mailbox::sd_clock`.
-pub fn prepare(clock: Option<u32>) -> Result<(), fat::Error> {
+/// `clock` is the result of `mailbox::sd_clock`, and `errors`, how many there have been in a
+/// row.
+pub fn prepare(clock: Option<u32>, errors: u32) -> Result<(), fat::Error> {
     let mut empty = vec![0; BLOCKS * BLOCK];
     for (index, block) in empty.as_chunks_mut::<BLOCK>().0.iter_mut().enumerate() {
         block[..START].copy_from_slice(&start_of(index));
@@ -66,24 +87,45 @@ pub fn prepare(clock: Option<u32>) -> Result<(), fat::Error> {
         place.store(block, Relaxed);
     }
     CARD_CLOCK.store(clock.ok_or(sd::Error::NoClock)?, Relaxed);
+    // Whoever unplugs the board and plugs it in again wants it to try again.
+    let errors = if restart::was_restarted() { errors } else { 0 };
+    PREVIOUS_ERRORS.store(errors, Relaxed);
     IS_READY.store(true, Release);
     Ok(())
 }
 
-/// Saves the messages that the log has not saved. It must only be called by a core that is
-/// reporting a fatal error, with the others stopped.
-pub fn save() {
+/// Saves the messages that the log has not saved and restarts the board. It only returns if
+/// the board must stay stopped. It must only be called by a core that is reporting a fatal
+/// error, with the others stopped.
+pub fn save_and_restart() {
     // Without the file, or if the error is in here, there is nothing else to be done.
     if !IS_READY.load(Acquire) || IS_SAVING.swap(true, Relaxed) {
         return;
     }
-    match write() {
-        Ok(()) => println!("*** saved: the next start will add it to the log"),
-        Err(error) => println!("*** not saved in the log: {error}"),
+    // After a trial, the usual kernel and settings come back: they have not failed.
+    let errors = match (trial::is_on_trial(), PREVIOUS_ERRORS.load(Relaxed)) {
+        (true, _) => 0,
+        (false, _) if timer::uptime_ms() >= STABLE_MS => 1,
+        (false, previous) => previous.saturating_add(1),
+    };
+    if let Err(error) = write(errors) {
+        return println!("*** not saved in the log: {error}");
     }
+    println!("*** saved: the next start will add it to the log");
+    if errors >= MAX_ERRORS {
+        return println!(
+            "*** {errors} errors in a row: not restarting; unplug the board and plug it in again"
+        );
+    }
+    println!("*** restarting in {} s", READING_MS / 1000);
+    let end = timer::uptime_ms() + READING_MS;
+    while timer::uptime_ms() < end {
+        spin_loop();
+    }
+    restart::restart()
 }
 
-fn write() -> Result<(), fat::Error> {
+fn write(errors: u32) -> Result<(), fat::Error> {
     let mut card = sd::Card::new(Some(CARD_CLOCK.load(Relaxed)))?;
     let (log, saved) = log::saved();
     let end = console::written();
@@ -103,7 +145,13 @@ fn write() -> Result<(), fat::Error> {
     // At the end: without it, the rest does not count.
     block.fill(0);
     block[..START].copy_from_slice(&start_of(0));
-    let numbers = [log, (end - start) as u32, (start - saved) as u32, sum];
+    let numbers = [
+        log,
+        (end - start) as u32,
+        (start - saved) as u32,
+        sum,
+        errors,
+    ];
     for (field, number) in block[START..]
         .as_chunks_mut::<4>()
         .0
@@ -147,7 +195,7 @@ fn parse(content: &[u8]) -> Option<Record> {
         let field = first[START..].as_chunks::<4>().0[index];
         u32::from_le_bytes(field)
     };
-    let [log, size, lost, sum] = core::array::from_fn(number);
+    let [log, size, lost, sum, errors] = core::array::from_fn(number);
     let size = size as usize;
     let used = size.div_ceil(ROOM);
     let is_marked = |(index, block): (usize, &[u8; BLOCK])| block[..START] == start_of(index);
@@ -160,7 +208,12 @@ fn parse(content: &[u8]) -> Option<Record> {
         .copied()
         .collect();
     text.truncate(size);
-    (add_to_sum(SUM_START, &text) == sum).then_some(Record { log, lost, text })
+    (add_to_sum(SUM_START, &text) == sum).then_some(Record {
+        log,
+        lost,
+        errors,
+        text,
+    })
 }
 
 const SUM_START: u32 = 0x811C_9DC5;

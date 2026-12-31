@@ -93,7 +93,7 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `programs/`        | Els programes i la seva biblioteca                            |
 | `src/console.rs`   | `println!`, cap a la pantalla, la UART i el registre          |
 | `src/log.rs`       | Registre a la microSD, en diversos fitxers                    |
-| `src/fatal.rs`     | Desar a la targeta els errors que aturen el kernel            |
+| `src/fatal.rs`     | Desar els errors que aturen el kernel, i reiniciar            |
 | `src/screen.rs`    | Pantalla de text per HDMI                                     |
 | `src/restart.rs`   | Reinici de la placa i el seu watchdog                         |
 | `src/trial.rs`     | Prova d'un altre kernel o d'una altra configuració            |
@@ -112,8 +112,9 @@ La MMU fa un mapa d'identitat: codi només executable, constants només de lectu
 dades no executables. L'adreça 0 i la pàgina de sota la pila no estan mapejades,
 de manera que els punters nuls i els desbordaments de pila donen una excepció.
 
-Un error fatal del kernel en qualsevol nucli atura els altres. Un error d'un programa
-només atura el programa.
+Un error fatal del kernel en qualsevol nucli atura els altres i, al cap de 10 segons,
+reinicia la placa (vegeu [Registre](#registre)). Un error d'un programa només atura el
+programa.
 
 ## Tasques
 
@@ -324,6 +325,11 @@ L'arrencada següent l'afegeix al final del registre de la que ha fallat, i ho d
 fitxer es reserva quan arrenca la placa, i s'hi escriu sense fer servir el sistema de
 fitxers, que podria ser el que ha fallat. Els errors d'abans que comenci el registre, més o
 menys un segon després d'arrencar, només es veuen a la pantalla.
+
+Un cop desat l'error, la placa es reinicia sola al cap de 10 segons, que donen temps de llegir
+la pantalla. Després de 3 errors seguits es queda aturada, fins que es desendolla i es torna a
+endollar. Un error després d'haver funcionat 10 minuts o més no compta com a seguit. Si
+l'error no es pot desar, la placa tampoc no es reinicia, perquè no podria comptar-los.
 
 El registre no té contrasenyes ni claus, però sí els noms de les xarxes Wi-Fi del voltant.
 Per això cal la clau per llegir-lo.
