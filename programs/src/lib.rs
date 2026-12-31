@@ -126,7 +126,7 @@ impl fmt::Display for Error {
             Error::NotFound => "not found",
             Error::NotAFile => "it is not a file",
             Error::NotADirectory => "it is not a directory",
-            Error::Card => "the microSD card cannot be read",
+            Error::Card => "the microSD card cannot be read or written",
             Error::NoMemory => "not enough memory",
             Error::NotExecutable => "it is not a valid program",
             Error::TooMany => "too many of them open or running",
@@ -134,8 +134,9 @@ impl fmt::Display for Error {
             Error::Timeout => "there is no answer",
             Error::Refused => "the other end refuses it",
             Error::Lost => "the connection has been lost",
-            Error::Forbidden => "programs are not allowed to open it",
+            Error::Forbidden => "programs are not allowed to use it",
             Error::InUse => "it is already in use",
+            Error::Full => "there is no space left for it",
         })
     }
 }

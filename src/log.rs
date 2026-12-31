@@ -135,7 +135,7 @@ fn recover() -> Result<Option<(u32, u32)>, fat::Error> {
         Some(&(number, file, size))
             if log.is_none_or(|log| log == number) && size + content.len() <= MAX_SIZE =>
         {
-            fat::append(&path(file), &content)?;
+            fat::append(&path(file), &content, None)?;
             Ok(Some((number, errors)))
         }
         // It had not started, or it was full.
@@ -251,7 +251,7 @@ impl Log {
             self.file = (self.file + 1) % FILES;
             self.create(&note)?;
         }
-        fat::append(&path(self.file), text)?;
+        fat::append(&path(self.file), text, None)?;
         self.size += text.len();
         Ok(())
     }

@@ -7,10 +7,21 @@ mod write;
 
 use crate::{
     lock::Mutex,
+    sched,
     sd::{self, BLOCK},
 };
-use alloc::{string::String, vec::Vec};
-use core::fmt;
+use alloc::{
+    string::String,
+    sync::{Arc, Weak},
+    vec::Vec,
+};
+use core::{
+    fmt,
+    sync::atomic::{
+        AtomicBool, AtomicUsize,
+        Ordering::{Acquire, Relaxed, Release},
+    },
+};
 
 /// Maximum size of a directory according to the specification: 65536 entries.
 const MAX_DIRECTORY_SIZE: usize = 65536 * ENTRY_SIZE;
@@ -21,6 +32,8 @@ const ATTRIBUTE_DIRECTORY: u8 = 0x10;
 const ATTRIBUTE_LONG_NAME: u8 = 0x0F;
 
 static VOLUME: Mutex<Option<Volume>> = Mutex::new(None);
+/// How many tasks are waiting for it.
+static WAITING: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Error {
@@ -94,12 +107,16 @@ struct Volume {
     /// Last block read from the table, and which one it is.
     table_block: [u8; BLOCK],
     table_block_number: Option<u32>,
+    /// First cluster of each open file, and its `is_gone`.
+    open_files: Vec<(u32, Weak<AtomicBool>)>,
 }
 
 /// Open file: where its content is.
 pub struct File {
     pub size: usize,
     runs: Vec<Run>,
+    /// It has been replaced or removed: what is there now may belong to any other file.
+    is_gone: Arc<AtomicBool>,
 }
 
 /// Consecutive clusters: they are read all at once.
@@ -154,15 +171,20 @@ pub fn replace(path: &str, content: &[u8]) -> Result<(), Error> {
 /// will be either the old file or the new one, whole. `time` is the date it will have, in
 /// seconds since 1970 and local time. Returns `false` if it already had that content.
 ///
-/// If somebody has the old file open, what they read from then on may be anything.
+/// If somebody has the old file open, they cannot read it any more.
 pub fn write(path: &str, content: &[u8], time: Option<u64>) -> Result<bool, Error> {
     with_volume(|volume| volume.write_file(path, content, time))
 }
 
 /// Adds `content` to the end of a file. If the power is cut, the file will be as it was or have
-/// it whole.
-pub fn append(path: &str, content: &[u8]) -> Result<(), Error> {
-    with_volume(|volume| volume.append_file(path, content))
+/// it whole. `time` is as in `write`; if it is not known, the date does not change.
+pub fn append(path: &str, content: &[u8], time: Option<u64>) -> Result<(), Error> {
+    with_volume(|volume| volume.append_file(path, content, time))
+}
+
+/// Removes a file. If the power is cut, it may still be there.
+pub fn remove(path: &str) -> Result<(), Error> {
+    with_volume(|volume| volume.remove_file(path))
 }
 
 /// Creates a directory. Returns `false` if it already existed.
@@ -172,7 +194,16 @@ pub fn create_directory(path: &str) -> Result<bool, Error> {
 
 /// Opens a file to read it in chunks.
 pub fn open(path: &str) -> Result<File, Error> {
-    with_volume(|volume| volume.open_file(path))
+    with_volume(|volume| {
+        let file = volume.open_file(path)?;
+        if let Some(run) = file.runs.first() {
+            let files = &mut volume.open_files;
+            files.retain(|(_, is_gone)| is_gone.strong_count() > 0);
+            files.try_reserve(1).map_err(|_| Error::NoMemory)?;
+            files.push((run.first, Arc::downgrade(&file.is_gone)));
+        }
+        Ok(file)
+    })
 }
 
 /// Blocks of the card where a file is, in order. It is only true until somebody replaces it.
@@ -190,12 +221,25 @@ impl File {
     /// Reads `size` bytes from position `offset`, or fewer if the file ends
     /// before that.
     pub fn read(&self, offset: usize, size: usize) -> Result<Vec<u8>, Error> {
-        with_volume(|volume| volume.read_file(self, offset, size))
+        with_volume(|volume| match self.is_gone.load(Acquire) {
+            true => Err(Error::NotFound),
+            false => volume.read_file(self, offset, size),
+        })
     }
 }
 
 fn with_volume<R>(f: impl FnOnce(&mut Volume) -> Result<R, Error>) -> Result<R, Error> {
-    VOLUME.with(|mounted| f(mounted.as_mut().ok_or(Error::NotMounted)?))
+    /// More than a tick, which is what those who are waiting take to notice that it is free.
+    const TURN_MS: u64 = 15;
+    // Otherwise, a program that uses the card endlessly would hardly leave it to anybody else.
+    if WAITING.load(Relaxed) > 0 {
+        sched::sleep_ms(TURN_MS);
+    }
+    WAITING.fetch_add(1, Relaxed);
+    VOLUME.with(|mounted| {
+        WAITING.fetch_sub(1, Relaxed);
+        f(mounted.as_mut().ok_or(Error::NotMounted)?)
+    })
 }
 
 impl Volume {
@@ -263,6 +307,7 @@ impl Volume {
             root,
             table_block: [0; BLOCK],
             table_block_number: None,
+            open_files: Vec::new(),
         })
     }
 
@@ -315,6 +360,7 @@ impl Volume {
         Ok(File {
             size: entry.size,
             runs,
+            is_gone: Arc::new(AtomicBool::new(false)),
         })
     }
 

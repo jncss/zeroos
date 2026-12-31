@@ -87,9 +87,10 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/sdio.rs`      | Comunicació amb dispositius SDIO                              |
 | `src/emmc.rs`      | Controlador del xip Wi-Fi                                     |
 | `src/fat.rs`       | Lectura i substitució de fitxers en FAT32                     |
-| `src/fat/write.rs` | Creació de fitxers i carpetes FAT32 i canvis de mida          |
+| `src/fat/write.rs` | Crear fitxers FAT32, canviar-ne la mida i esborrar-los        |
 | `src/process.rs`   | Execució de programes i crides al kernel                      |
 | `src/programs.rs`  | Engegar i aturar els programes                                |
+| `src/data.rs`      | El que poden fer els programes amb la targeta                 |
 | `src/space.rs`     | Memòria que veu cada programa                                 |
 | `src/elf.rs`       | Lectura d'executables ELF                                     |
 | `programs/`        | Els programes i la seva biblioteca                            |
@@ -168,13 +169,14 @@ més. Si un programa falla (el kernel l'atura, o acaba amb un codi diferent de 0
 torna a engegar: al cap d'1 segon, després de 2, de 4, i així fins a 5 minuts, o d'1 segon un
 altre cop si havia funcionat un minut. Els que engega un altre programa són cosa seva.
 
-N'hi ha set d'exemple:
+N'hi ha vuit d'exemple:
 
 - `hello` escriu i dorm.
 - `files` llista una carpeta de la microSD i en llegeix un fitxer.
 - `primes` reparteix un càlcul entre quatre còpies d'ell mateix, una per nucli.
-- `intruder` prova de llegir la configuració i, amb una còpia d'ell mateix, la memòria del
-  kernel, que no l'ha de deixar.
+- `intruder` prova de llegir la configuració, d'escriure fora de la seva carpeta i, amb una còpia
+  d'ell mateix, de llegir la memòria del kernel, que no l'ha de deixar.
+- `counter` compta quantes vegades s'ha engegat, encara que es desendolli la placa.
 - `fetch` demana una pàgina web a un servidor d'internet, `example.com`, i en mostra el títol.
 - `serve` és un servidor web, al port 8080.
 - `switch` encén i apaga un LED, al GPIO 17, des d'una pàgina web al port 8081 o amb un botó, al
@@ -210,6 +212,24 @@ La biblioteca, `programs`, ofereix:
     let fill = process::start("/programs/hello.elf", "arguments")?;
     let resultat = fill.wait()?;                      // Exit::Code(0) si ha anat bé
     let text = process::arguments();                  // a l'altre programa
+
+Cada programa també pot desar fitxers, a la seva carpeta de la targeta:
+
+    file::write("estat.txt", "engegat")?;             // el fitxer sencer, fins a 1 MB
+    file::append("mesures.txt", "21.5\n")?;           // al final, o el crea
+    let estat = file::read("estat.txt")?;
+    file::remove("estat.txt")?;
+    for entrada in file::list("")? { /* el que ha desat */ }
+
+Els camins que no comencen amb `/` són dins d'aquesta carpeta, que per a `hello` és
+`/data/hello`. El kernel la crea quan cal. Un programa només pot escriure allà, i els altres no la
+poden llegir. Si es talla el corrent, cada fitxer queda com era abans o després del canvi, mai a
+mitges. Els noms poden tenir lletres sense accents, xifres, `-`, `_` i `.`, però no poden començar
+ni acabar amb un punt.
+
+Cada programa pot tenir 256 fitxers i 64 MB. Les dates dels fitxers són de 1980 fins que la placa
+sap l'hora. Escriure desgasta la targeta: en lloc de desar cada mesura, ajunta'n unes quantes i
+desa-les un cop per minut, per exemple.
 
 I, per fer servir la xarxa:
 
@@ -297,11 +317,13 @@ un altre d'exactament la mateixa mida, sense tocar l'estructura del sistema de f
 `fat::write` crea un fitxer, o el substitueix per un altre de qualsevol mida: el contingut
 nou s'escriu en espai lliure i només després ocupa el lloc de l'antic, de manera que, si es
 talla el corrent, sempre hi ha un fitxer sencer, l'antic o el nou. `fat::append` allarga un
-fitxer i `fat::create_directory` crea una carpeta. Totes comproven el que escriuen.
+fitxer, `fat::remove` l'esborra i `fat::create_directory` crea una carpeta. Totes comproven el
+que escriuen. Un fitxer obert ja no es pot llegir quan se substitueix o s'esborra.
 
-Els programes només poden llegir, i no pas tot: com que poden fer servir la xarxa, el kernel
-no els deixa obrir res que pugui revelar la contrasenya de la Wi-Fi o la clau de les
-actualitzacions. És a dir, la carpeta `system`, els fitxers i les carpetes que comencen amb un
+Els programes només poden escriure a la seva carpeta, dins de `data`, i no ho poden llegir tot:
+com que poden fer servir la xarxa, el kernel no els deixa obrir el que han desat els altres
+programes, ni res que pugui revelar la contrasenya de la Wi-Fi o la clau de les actualitzacions.
+És a dir, la carpeta `system`, els fitxers i les carpetes que comencen amb un
 punt (com la paperera que alguns ordinadors deixen a la targeta) i els fitxers que es diuen
 `settings.txt` o `wifi.txt`, a qualsevol carpeta. Si deses a la targeta una còpia de la
 configuració amb un altre nom, els programes la podran llegir.

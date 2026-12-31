@@ -9,6 +9,7 @@ mod chip;
 mod clock;
 mod console;
 mod crypto;
+mod data;
 mod dhcp;
 mod dns;
 mod elf;
@@ -369,15 +370,6 @@ struct Board {
     zone: Zone,
 }
 
-impl Board {
-    /// For the dates of the files, in seconds since 1970.
-    fn local_time(&self) -> Option<u64> {
-        let time = clock::at(timer::uptime_ms())?;
-        let (_, offset) = self.zone.at(time);
-        Some(time.saturating_add_signed(offset))
-    }
-}
-
 impl Site for Board {
     /// State of the board. Anybody on the network can see it.
     fn page(&self) -> String {
@@ -414,7 +406,7 @@ impl Site for Board {
     }
 
     fn confirm(&mut self) -> Result<(), String> {
-        trial::confirm(self.local_time()).map_err(|error| format!("{error}"))
+        trial::confirm(clock::local_time()).map_err(|error| format!("{error}"))
     }
 
     fn try_settings(&mut self, file: &[u8]) -> Result<Option<String>, String> {
@@ -443,7 +435,7 @@ impl Site for Board {
             return Err(format!("{}", trial::Error::Busy));
         }
         let path = format!("{}/{name}", programs::DIRECTORY);
-        let result = fat::write(&path, content, self.local_time());
+        let result = fat::write(&path, content, clock::local_time());
         match &result {
             Ok(true) => println!("update: {path} written, {} KB", content.len() >> 10),
             Ok(false) => {}
@@ -481,7 +473,7 @@ impl Site for Board {
 
 /// Sets the clock and shows the time.
 fn show_time(boot_time: u64, zone: Zone) {
-    let correction = clock::set(boot_time);
+    let correction = clock::set(boot_time, zone);
     let now = Moment((boot_time + timer::uptime_ms()) / 1000, zone);
     match correction {
         None => println!("time: {now}"),

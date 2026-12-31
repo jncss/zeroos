@@ -1,6 +1,6 @@
 //! Tries to do what programs are not allowed to. The kernel must not let it read the
-//! settings, which have the password of the Wi-Fi network, and must stop the copy of itself
-//! that reads the kernel's memory. Everything else must go on as if nothing had happened.
+//! settings, which have the password of the Wi-Fi network, or write outside its directory, and
+//! must stop the copy of itself that reads the kernel's memory. Everything else must go on as if nothing had happened.
 
 #![no_std]
 #![no_main]
@@ -27,6 +27,11 @@ fn main() {
         Err(Error::Forbidden) => println!("intruder: I cannot read the settings"),
         Err(error) => fail(format_args!("settings: {error}")),
         Ok(_) => fail(format_args!("I was able to read the settings")),
+    }
+    match file::write("/programs/intruder.txt", "I was here") {
+        Err(Error::Forbidden) => println!("intruder: I cannot write outside my directory"),
+        Err(error) => fail(format_args!("writing: {error}")),
+        Ok(()) => fail(format_args!("I was able to write outside my directory")),
     }
     let copy = process::start("/programs/intruder.elf", READ_KERNEL);
     match copy.and_then(|copy| copy.wait()) {

@@ -1,7 +1,7 @@
 //! Date and time. The board has no clock of its own: it does not know them until the
 //! network tells it.
 
-use crate::zone::Zone;
+use crate::{lock::Mutex, timer, zone::Zone};
 use core::{
     fmt,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
@@ -12,8 +12,12 @@ pub const DAY: u64 = 86_400;
 /// Milliseconds from 1970 until the board was started, or 0 if unknown.
 static BOOT_TIME: AtomicU64 = AtomicU64::new(0);
 
-/// Sets the clock. Returns by how many milliseconds it moved, if it was already set.
-pub fn set(boot_time: u64) -> Option<i64> {
+/// The one of the board, once it is set.
+static ZONE: Mutex<Option<Zone>> = Mutex::new(None);
+
+/// Sets the clock and its time zone. Returns by how many milliseconds it moved, if it was already set.
+pub fn set(boot_time: u64, zone: Zone) -> Option<i64> {
+    ZONE.with(|current| *current = Some(zone));
     match BOOT_TIME.swap(boot_time, Relaxed) {
         0 => None,
         before => Some(boot_time as i64 - before as i64),
@@ -26,6 +30,14 @@ pub fn at(uptime_ms: u64) -> Option<u64> {
         0 => None,
         boot_time => Some((boot_time + uptime_ms) / 1000),
     }
+}
+
+/// The time now, as the clocks around show it, in seconds since 1970: for the dates of the
+/// files. It can only be used from tasks.
+pub fn local_time() -> Option<u64> {
+    let time = at(timer::uptime_ms())?;
+    let (_, offset) = ZONE.with(|zone| *zone)?.at(time);
+    Some(time.saturating_add_signed(offset))
 }
 
 /// A moment, in seconds since 1970, to be shown in a time zone.

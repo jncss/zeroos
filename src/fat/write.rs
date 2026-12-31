@@ -1,5 +1,5 @@
-//! Creating files and directories, making files longer, and replacing them with others of any
-//! size.
+//! Creating files and directories, making files longer, replacing them with others of any size,
+//! and removing them.
 //!
 //! The power may be cut at any time. That is why the new content is written first, in free
 //! clusters, and only then does the directory point to it, by writing a single block. Until
@@ -9,8 +9,8 @@
 //! When a file is made longer, its new size is what is written last.
 
 use super::{
-    ATTRIBUTE_DIRECTORY, ATTRIBUTE_LONG_NAME, ENTRY_SIZE, Entry, Error, MAX_DIRECTORY_SIZE, Run,
-    Volume, lowercase, parse_entries, u32_at,
+    ATTRIBUTE_DIRECTORY, ATTRIBUTE_LONG_NAME, ENTRY_SIZE, Entry, Error, MAX_DIRECTORY_SIZE,
+    Release, Run, Volume, lowercase, parse_entries, u32_at,
 };
 use crate::{clock, sd::BLOCK};
 use alloc::{format, string::String, vec, vec::Vec};
@@ -63,12 +63,45 @@ impl Volume {
         );
         set_time(entry, time);
         directory.write(self)?;
-        self.set_clusters(old_runs.iter().flat_map(Run::clusters), |_| FREE_CLUSTER)?;
+        self.free(&old_runs)?;
         Ok(true)
     }
 
+    pub(super) fn remove_file(&mut self, path: &str) -> Result<(), Error> {
+        let (mut directory, _, old) = self.find_to_change(path)?;
+        let old = old.ok_or(Error::NotFound)?;
+        if old.is_directory {
+            return Err(Error::NotAFile);
+        }
+        let runs = match old.first_cluster {
+            0 => Vec::new(),
+            first => self.runs(first, self.cluster_limit as usize)?,
+        };
+        self.forget_free_count()?;
+        directory.remove(self, old.position)?;
+        self.free(&runs)
+    }
+
+    /// Frees all the clusters of a file, which must no longer be in any directory.
+    fn free(&mut self, runs: &[Run]) -> Result<(), Error> {
+        if let Some(run) = runs.first() {
+            let files = self.open_files.iter();
+            for (_, is_gone) in files.filter(|(first, _)| *first == run.first) {
+                if let Some(is_gone) = is_gone.upgrade() {
+                    is_gone.store(true, Release);
+                }
+            }
+        }
+        self.set_clusters(runs.iter().flat_map(Run::clusters), |_| FREE_CLUSTER)
+    }
+
     /// Adds `content` to the end of a file.
-    pub(super) fn append_file(&mut self, path: &str, content: &[u8]) -> Result<(), Error> {
+    pub(super) fn append_file(
+        &mut self,
+        path: &str,
+        content: &[u8],
+        time: Option<u64>,
+    ) -> Result<(), Error> {
         let (mut directory, _, old) = self.find_to_change(path)?;
         let old = old.ok_or(Error::NotFound)?;
         if content.is_empty() {
@@ -106,6 +139,9 @@ impl Volume {
         }
         let entry = &mut directory.data[old.position..][..ENTRY_SIZE];
         set_content(entry, first_cluster, size);
+        if time.is_some() {
+            set_time(entry, time);
+        }
         directory.write(self)
     }
 
@@ -392,7 +428,33 @@ impl Directory {
         // In the blocks before it, the entry of the file goes after the pieces of its name.
         let last = end(&self.old) / BLOCK;
         let hidden = last + 1..old.len();
-        let order = hidden.chain(0..old.len().min(last + 1));
+        self.write_blocks(volume, hidden.chain(0..old.len().min(last + 1)))
+    }
+
+    /// Removes the file whose entry is at `position`, with the pieces of its name.
+    fn remove(&mut self, volume: &mut Volume, position: usize) -> Result<(), Error> {
+        let entries = self.data.as_chunks_mut::<ENTRY_SIZE>().0;
+        let index = position / ENTRY_SIZE;
+        let checksum = super::checksum(&entries[index]);
+        entries[index][0] = DELETED;
+        for entry in entries[..index].iter_mut().rev() {
+            let is_piece = entry[0] != DELETED && entry[11] == ATTRIBUTE_LONG_NAME;
+            if !is_piece || entry[13] != checksum {
+                break;
+            }
+            entry[0] = DELETED;
+        }
+        // The entry goes before the pieces: without them, the file would have another name.
+        self.write_blocks(volume, (0..self.data.len() / BLOCK).rev())
+    }
+
+    /// Writes the blocks that have changed, in the given order.
+    fn write_blocks(
+        &self,
+        volume: &mut Volume,
+        order: impl Iterator<Item = usize>,
+    ) -> Result<(), Error> {
+        let old = self.old.as_chunks::<BLOCK>().0;
         for (index, block) in order.map(|index| (index, &self.data[index * BLOCK..][..BLOCK])) {
             if *block == old[index] {
                 continue;

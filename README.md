@@ -85,9 +85,10 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/sdio.rs`      | Communication with SDIO devices                              |
 | `src/emmc.rs`      | Wi-Fi chip controller                                        |
 | `src/fat.rs`       | Reading and replacing FAT32 files                            |
-| `src/fat/write.rs` | Creating FAT32 files and directories and changing their size |
+| `src/fat/write.rs` | Creating, resizing and removing FAT32 files                  |
 | `src/process.rs`   | Running programs and system calls                            |
 | `src/programs.rs`  | Starting and stopping the programs                           |
+| `src/data.rs`      | What programs can do with the card                           |
 | `src/space.rs`     | Memory seen by each program                                  |
 | `src/elf.rs`       | Reading ELF executables                                      |
 | `programs/`        | The programs and their library                               |
@@ -166,13 +167,14 @@ starts it again: after 1 second, then 2, then 4, and so on up to 5 minutes, or f
 again if it had been running for a minute. The programs that are started by another program are
 up to it.
 
-There are seven examples:
+There are eight examples:
 
 - `hello` prints and sleeps.
 - `files` lists a directory of the microSD card and reads a file from it.
 - `primes` splits a computation among four copies of itself, one per core.
-- `intruder` tries to read the settings and, with a copy of itself, the kernel's memory; the
-  kernel must not let it.
+- `intruder` tries to read the settings, to write outside its directory and, with a copy of
+  itself, to read the kernel's memory; the kernel must not let it.
+- `counter` counts how many times it has been started, even if the board is unplugged.
 - `fetch` asks an internet server, `example.com`, for a web page and shows its title.
 - `serve` is a web server, on port 8080.
 - `switch` turns on and off a LED, on GPIO 17, from a web page on port 8081 or with a button, on
@@ -208,6 +210,23 @@ The library, `programs`, offers:
     let child = process::start("/programs/hello.elf", "arguments")?;
     let result = child.wait()?;                     // Exit::Code(0) if it went well
     let text = process::arguments();                // in the other program
+
+Each program can also save files, in its own directory of the card:
+
+    file::write("state.txt", "on")?;                // the whole file, up to 1 MB
+    file::append("measures.txt", "21.5\n")?;        // at the end, or creates it
+    let state = file::read("state.txt")?;
+    file::remove("state.txt")?;
+    for entry in file::list("")? { /* what it has saved */ }
+
+The paths that do not start with `/` are in that directory, which is `/data/hello` for `hello`.
+The kernel creates it when it is needed. A program can only write there, and the others cannot
+read it. If the power is cut, each file is as it was before or after the change, never halfway.
+Names can have letters without accents, digits, `-`, `_` and `.`, but not start or end with a dot.
+
+Each program can have 256 files and 64 MB. The dates of the files are those of 1980 until the
+board knows the time. Writing wears the card out: rather than saving each measure, put several
+together, and save them once a minute for example.
 
 And, to use the network:
 
@@ -294,11 +313,14 @@ one of exactly the same size, without touching the structure of the file system.
 `fat::write` creates a file, or replaces it with another one of any size: the new content is
 written in free space and only then takes the place of the old one, so if the power is cut
 there is always a whole file, either the old one or the new one. `fat::append` makes a file
-longer and `fat::create_directory` creates a directory. All of them check what they write.
+longer, `fat::remove` removes it and `fat::create_directory` creates a directory. All of them
+check what they write. A file that is open cannot be read any more once it is replaced or
+removed.
 
-Programs can only read, and not everything: as they can use the network, the kernel does not
-let them open anything that could give away the password of the Wi-Fi network or the key of
-the updates. That is the `system` directory, files and directories whose name starts with a
+Programs can only write in their own directory, inside `data`, and they cannot read everything:
+as they can use the network, the kernel does not let them open what other programs have saved, nor
+anything that could give away the password of the Wi-Fi network or the key of the updates. That is
+the `system` directory, files and directories whose name starts with a
 dot (such as the trash that some computers leave on the card), and the files called
 `settings.txt` or `wifi.txt`, in any directory. If you keep a copy of the settings on the card
 with another name, programs can read it.

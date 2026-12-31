@@ -1,4 +1,6 @@
-//! Files and directories of the microSD card, read-only. Paths start at the root.
+//! Files and directories of the microSD card. Paths that start with `/` do so at the root. The
+//! others are in the directory of the program, the only one where it can write: for
+//! `/programs/hello.elf`, `state.txt` is `/data/hello/state.txt`.
 
 use crate::{Error, Handle, abi, call};
 use alloc::{string::String, vec::Vec};
@@ -70,7 +72,29 @@ pub fn read(path: &str) -> Result<Vec<u8>, Error> {
     File::open(path)?.read_to_end()
 }
 
-/// Content of a directory. The root is `/`.
+/// Saves a file, or replaces the one there was, with up to 1 MB. If the power is cut, there will be
+/// either the old one or the new one, whole.
+pub fn write(path: &str, content: impl AsRef<[u8]>) -> Result<(), Error> {
+    save(abi::WRITE_FILE, path, content.as_ref())
+}
+
+/// Adds something to the end of a file, or creates it. If the power is cut, all of it will be there
+/// or nothing.
+pub fn append(path: &str, content: impl AsRef<[u8]>) -> Result<(), Error> {
+    save(abi::APPEND_FILE, path, content.as_ref())
+}
+
+fn save(number: usize, path: &str, content: &[u8]) -> Result<(), Error> {
+    let (path, size) = (path.as_ptr() as usize, path.len());
+    let arguments = [path, size, content.as_ptr() as usize, content.len()];
+    call(number, arguments).map(|_| ())
+}
+
+pub fn remove(path: &str) -> Result<(), Error> {
+    call(abi::REMOVE_FILE, [path.as_ptr() as usize, path.len(), 0, 0]).map(|_| ())
+}
+
+/// Content of a directory. The root is `/`, and the directory of the program is an empty text.
 pub fn list(path: &str) -> Result<Vec<Entry>, Error> {
     let content = File::from_call(abi::OPEN_DIRECTORY, path)?.read_to_end()?;
     let mut rest = content.as_slice();

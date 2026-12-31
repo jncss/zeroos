@@ -4,9 +4,11 @@
 //! onwards. The result comes back in x0, and the other registers do not change. If the call
 //! fails, the result is an `Error`.
 //!
-//! Texts are UTF-8 and are passed as two arguments: address and size. Paths start at the
-//! root of the microSD card and are separated by `/`. The ones that could give away the
-//! password of the Wi-Fi network cannot be used: see `Error::Forbidden`.
+//! Texts are UTF-8 and are passed as two arguments: address and size. Paths are separated by `/`,
+//! and start at the root of the microSD card if they start with `/`, or in the directory of the
+//! program otherwise: `/data/hello` for `/programs/hello.elf`. It is the only one where it can
+//! write. A program that is not in `/programs` uses the one of the program that starts it. Some
+//! paths cannot be used: see `Error::Forbidden`.
 //!
 //! Files, directories, started programs, connections, ports and pins are identified by a number
 //! given by the kernel, which is valid until `CLOSE` is called or the program ends.
@@ -90,6 +92,16 @@ pub const READ_PIN: usize = 23;
 /// Changes the level of an output. x0: number; x1: 1 for high or 0 for low.
 pub const WRITE_PIN: usize = 24;
 
+/// Saves a file, or replaces it with another one. x0, x1: path; x2, x3: whole content, which can be
+/// `MAX_SAVE` at most. If the power is cut, there will be either the old file or the new one. If a
+/// program has the old one open, it cannot read it any more.
+pub const WRITE_FILE: usize = 25;
+/// Adds something to the end of a file, or creates it. The arguments are as in `WRITE_FILE`. If the
+/// power is cut, all of it will be there or nothing.
+pub const APPEND_FILE: usize = 26;
+/// Removes a file. x0, x1: path.
+pub const REMOVE_FILE: usize = 27;
+
 /// Input, without any resistor or with one inside the chip.
 pub const PIN_INPUT: usize = 0;
 pub const PIN_PULL_UP: usize = 1;
@@ -101,6 +113,8 @@ pub const PIN_HIGH: usize = 4;
 /// What is written in a single call comes out together, not mixed with anything else.
 pub const MAX_WRITE: usize = 256;
 pub const MAX_READ: usize = 32 << 10;
+/// What can be saved at once.
+pub const MAX_SAVE: usize = 1 << 20;
 /// Maximum size of paths and arguments.
 pub const MAX_TEXT: usize = 1024;
 /// Numbers a program can have in use at the same time.
@@ -130,17 +144,20 @@ pub enum Error {
     Refused,
     /// The connection has been lost.
     Lost,
-    /// Programs cannot open `system`, anything whose name starts with a dot, the settings, nor the
-    /// pins that the board needs.
+    /// Programs cannot open `system`, the directories of other programs in `data`, anything whose
+    /// name starts with a dot, the settings, nor the pins that the board needs. They can only write
+    /// files in their own directory.
     Forbidden,
     /// Another program, or the kernel, already uses the port or the pin.
     InUse,
+    /// There is no space left on the card, or the program has saved too much: 256 files or 64 MB.
+    Full,
 }
 
 // Each side only uses a part of it.
 #[allow(dead_code)]
 impl Error {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::Invalid,
         Self::NotFound,
         Self::NotAFile,
@@ -155,6 +172,7 @@ impl Error {
         Self::Lost,
         Self::Forbidden,
         Self::InUse,
+        Self::Full,
     ];
 
     /// The value of x0 for a result.

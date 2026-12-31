@@ -172,7 +172,7 @@ fn keep_running(name: &str, group: &Arc<Group>) {
     let mut wait = MIN_WAIT_MS;
     let end = loop {
         let start = timer::uptime_ms();
-        let result = Process::load(&path, String::new(), group).map(Process::run);
+        let result = Process::load(&path, String::new(), group, None).map(Process::run);
         let (end, must_repeat) = match result {
             _ if group.is_stopping() => break format!("{}", Exit::Stopped),
             Ok(exit) => (format!("{exit}"), exit.is_failure()),

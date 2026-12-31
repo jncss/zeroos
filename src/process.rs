@@ -5,9 +5,11 @@
 //! anything it is not allowed to, only that program stops and the kernel goes on.
 
 use crate::{
-    abi, console, elf, fat, heap, irq,
+    abi, console,
+    data::Folder,
+    elf, fat, heap, irq,
     pins::Pin,
-    println, sched, settings,
+    println, sched,
     socket::{self, Listener, Socket},
     space::{self, AddressSpace, USER},
     timer,
@@ -113,12 +115,11 @@ impl From<fat::Error> for abi::Error {
             | fat::Error::NotMounted
             | fat::Error::NotFat32
             | fat::Error::Corrupt
-            // Programs cannot write.
             | fat::Error::DifferentSize
             | fat::Error::NotWritten
-            | fat::Error::NotWritable
-            | fat::Error::BadName
-            | fat::Error::Full => Self::Card,
+            | fat::Error::NotWritable => Self::Card,
+            fat::Error::BadName => Self::Invalid,
+            fat::Error::Full => Self::Full,
         }
     }
 }
@@ -259,6 +260,7 @@ pub struct Process {
     space: AddressSpace,
     registers: Registers,
     arguments: String,
+    folder: Folder,
     handles: [Option<Handle>; abi::MAX_HANDLES],
     /// The last one, as fields are dropped in order: when it is no longer counted, its ports and
     /// pins are already free.
@@ -281,8 +283,14 @@ enum Handle {
 const RUNNING: usize = usize::MAX;
 
 impl Process {
-    /// Loads a program from the microSD card.
-    pub fn load(path: &str, arguments: String, group: &Arc<Group>) -> Result<Self, Error> {
+    /// Loads a program from the microSD card. `parent` is the directory of the program that
+    /// starts it, if there is one.
+    pub fn load(
+        path: &str,
+        arguments: String,
+        group: &Arc<Group>,
+        parent: Option<&Folder>,
+    ) -> Result<Self, Error> {
         let member = Member::new(group);
         let mut space = AddressSpace::new()?;
         let image = fat::read(path)?;
@@ -300,6 +308,7 @@ impl Process {
                 ..Default::default()
             },
             arguments,
+            folder: Folder::new(path, parent),
             handles: [const { None }; abi::MAX_HANDLES],
             member,
         })
@@ -314,6 +323,7 @@ impl Process {
         let mut running = Running {
             registers: self.registers,
             arguments: &self.arguments,
+            folder: &self.folder,
             handles: &mut self.handles,
             group,
         };
@@ -330,6 +340,7 @@ impl Process {
 struct Running<'a> {
     registers: Registers,
     arguments: &'a str,
+    folder: &'a Folder,
     handles: &'a mut [Option<Handle>; abi::MAX_HANDLES],
     group: &'a Arc<Group>,
 }
@@ -397,12 +408,13 @@ impl Running<'_> {
             abi::FREE => check(space.free(a)),
 
             abi::OPEN_FILE => {
-                let path = read_path(space, a, b)?;
+                let path = self.folder.to_read(&read_text(space, a, b)?)?;
                 self.open(|_| Ok(Handle::File(fat::open(&path)?)))
             }
             abi::OPEN_DIRECTORY => {
-                let path = read_path(space, a, b)?;
-                self.open(|_| Ok(Handle::Directory(encode_directory(&fat::list(&path)?)?)))
+                let path = read_text(space, a, b)?;
+                let folder = self.folder;
+                self.open(|_| Ok(Handle::Directory(encode_directory(&folder.list(&path)?)?)))
             }
             abi::SIZE => match self.handle(a)? {
                 Handle::File(file) => Ok(file.size),
@@ -427,11 +439,25 @@ impl Running<'_> {
                 }
             }
 
+            abi::WRITE_FILE | abi::APPEND_FILE => {
+                let path = read_text(space, a, b)?;
+                let content = read_content(space, c, d)?;
+                match number {
+                    abi::WRITE_FILE => self.folder.write(&path, &content)?,
+                    _ => self.folder.append(&path, &content)?,
+                }
+                Ok(0)
+            }
+            abi::REMOVE_FILE => {
+                self.folder.remove(&read_text(space, a, b)?)?;
+                Ok(0)
+            }
+
             abi::START => {
-                let path = read_path(space, a, b)?;
+                let path = self.folder.to_read(&read_text(space, a, b)?)?;
                 let arguments = read_text(space, c, d)?;
-                let group = self.group;
-                self.open(|_| Ok(Handle::Child(start(path, arguments, group)?)))
+                let (group, folder) = (self.group, self.folder);
+                self.open(|_| Ok(Handle::Child(start(path, arguments, group, folder)?)))
             }
             abi::WAIT => match self.handle(a)? {
                 Handle::Child(result) => loop {
@@ -559,34 +585,27 @@ fn read_text(space: &AddressSpace, address: usize, size: usize) -> Result<String
     String::from_utf8(text).map_err(|_| abi::Error::Invalid)
 }
 
-/// Copies a path from the memory of the program, and checks that it can be used.
-fn read_path(space: &AddressSpace, address: usize, size: usize) -> Result<String, abi::Error> {
-    let path = read_text(space, address, size)?;
-    match is_private(&path) {
-        true => Err(abi::Error::Forbidden),
-        false => Ok(path),
+/// Copies what a program wants to save.
+fn read_content(space: &AddressSpace, address: usize, size: usize) -> Result<Vec<u8>, abi::Error> {
+    check(size <= abi::MAX_SAVE)?;
+    let mut content = Vec::new();
+    if heap::is_low() || content.try_reserve_exact(size).is_err() {
+        return Err(abi::Error::NoMemory);
     }
-}
-
-/// Whether what is there could give away the password of the Wi-Fi network or the key of the
-/// updates: programs can use the network.
-fn is_private(path: &str) -> bool {
-    /// It has the settings on trial and the log.
-    const SYSTEM: &str = "system";
-    fat::names(path).enumerate().any(|(depth, name)| {
-        (depth == 0 && name == SYSTEM)
-            // Computers keep there what has been deleted, for example.
-            || name.starts_with('.')
-            // Also the copies that some editors make, such as `settings.txt~`.
-            || name.starts_with(settings::FILE)
-            || name.starts_with(settings::OLD_FILE)
-    })
+    content.resize(size, 0);
+    check(space.read(address, &mut content))?;
+    Ok(content)
 }
 
 /// Starts a program in its own task. Errors while loading it are seen here; the result
 /// will be stored in the returned value.
-fn start(path: String, arguments: String, group: &Arc<Group>) -> Result<Arc<AtomicUsize>, Error> {
-    let process = Process::load(&path, arguments, group)?;
+fn start(
+    path: String,
+    arguments: String,
+    group: &Arc<Group>,
+    parent: &Folder,
+) -> Result<Arc<AtomicUsize>, Error> {
+    let process = Process::load(&path, arguments, group, Some(parent))?;
     let result = Arc::new(AtomicUsize::new(RUNNING));
     let child_result = result.clone();
     let is_started = sched::spawn("program", move || {

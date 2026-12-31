@@ -88,9 +88,10 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/sdio.rs`      | Comunicación con dispositivos SDIO                           |
 | `src/emmc.rs`      | Controlador del chip Wi-Fi                                   |
 | `src/fat.rs`       | Lectura y sustitución de archivos en FAT32                   |
-| `src/fat/write.rs` | Creación de archivos y carpetas FAT32 y cambios de tamaño    |
+| `src/fat/write.rs` | Crear archivos FAT32, cambiar su tamaño y borrarlos          |
 | `src/process.rs`   | Ejecución de programas y llamadas al kernel                  |
 | `src/programs.rs`  | Arrancar y detener los programas                             |
+| `src/data.rs`      | Lo que pueden hacer los programas con la tarjeta             |
 | `src/space.rs`     | Memoria que ve cada programa                                 |
 | `src/elf.rs`       | Lectura de ejecutables ELF                                   |
 | `programs/`        | Los programas y su biblioteca                                |
@@ -168,13 +169,14 @@ más. Si un programa falla (el kernel lo detiene, o acaba con un código distint
 lo vuelve a arrancar: al cabo de 1 segundo, luego de 2, de 4, y así hasta 5 minutos, o de 1
 segundo otra vez si había funcionado un minuto. Los que arranca otro programa son cosa suya.
 
-Hay siete de ejemplo:
+Hay ocho de ejemplo:
 
 - `hello` escribe y duerme.
 - `files` lista una carpeta de la microSD y lee un archivo de ella.
 - `primes` reparte un cálculo entre cuatro copias de sí mismo, una por núcleo.
-- `intruder` intenta leer la configuración y, con una copia de sí mismo, la memoria del kernel,
-  que no se lo debe permitir.
+- `intruder` intenta leer la configuración, escribir fuera de su carpeta y, con una copia de sí
+  mismo, leer la memoria del kernel, que no se lo debe permitir.
+- `counter` cuenta cuántas veces se ha arrancado, aunque se desenchufe la placa.
 - `fetch` pide una página web a un servidor de internet, `example.com`, y muestra su título.
 - `serve` es un servidor web, en el puerto 8080.
 - `switch` enciende y apaga un LED, en el GPIO 17, desde una página web en el puerto 8081 o con un
@@ -210,6 +212,24 @@ La biblioteca, `programs`, ofrece:
     let hijo = process::start("/programs/hello.elf", "argumentos")?;
     let resultado = hijo.wait()?;                        // Exit::Code(0) si ha ido bien
     let texto = process::arguments();                    // en el otro programa
+
+Cada programa también puede guardar archivos, en su carpeta de la tarjeta:
+
+    file::write("estado.txt", "encendido")?;             // el archivo entero, hasta 1 MB
+    file::append("medidas.txt", "21.5\n")?;              // al final, o lo crea
+    let estado = file::read("estado.txt")?;
+    file::remove("estado.txt")?;
+    for entrada in file::list("")? { /* lo que ha guardado */ }
+
+Las rutas que no empiezan por `/` están dentro de esa carpeta, que para `hello` es `/data/hello`.
+El kernel la crea cuando hace falta. Un programa solo puede escribir allí, y los demás no pueden
+leerla. Si se corta la corriente, cada archivo queda como era antes o después del cambio, nunca a
+medias. Los nombres pueden tener letras sin acentos, cifras, `-`, `_` y `.`, pero no pueden
+empezar ni acabar por un punto.
+
+Cada programa puede tener 256 archivos y 64 MB. Las fechas de los archivos son de 1980 hasta que
+la placa sabe la hora. Escribir desgasta la tarjeta: en lugar de guardar cada medida, junta unas
+cuantas y guárdalas una vez por minuto, por ejemplo.
 
 Y, para usar la red:
 
@@ -298,12 +318,13 @@ de exactamente el mismo tamaño, sin tocar la estructura del sistema de archivos
 `fat::write` crea un archivo, o lo sustituye por otro de cualquier tamaño: el contenido
 nuevo se escribe en espacio libre y solo después ocupa el lugar del antiguo, de modo que, si
 se corta la corriente, siempre hay un archivo entero, el antiguo o el nuevo. `fat::append`
-alarga un archivo y `fat::create_directory` crea una carpeta. Todas comprueban lo que
-escriben.
+alarga un archivo, `fat::remove` lo borra y `fat::create_directory` crea una carpeta. Todas
+comprueban lo que escriben. Un archivo abierto ya no se puede leer cuando se sustituye o se
+borra.
 
-Los programas solo pueden leer, y no todo: como pueden usar la red, el kernel no les deja
-abrir nada que pueda revelar la contraseña de la Wi-Fi o la clave de las actualizaciones. Es
-decir, la carpeta `system`, los archivos y las carpetas que empiezan por un punto (como la
+Los programas solo pueden escribir en su carpeta, dentro de `data`, y no pueden leerlo todo: como
+pueden usar la red, el kernel no les deja abrir lo que han guardado los demás programas, ni nada
+que pueda revelar la contraseña de la Wi-Fi o la clave de las actualizaciones. Es decir, la carpeta `system`, los archivos y las carpetas que empiezan por un punto (como la
 papelera que algunos ordenadores dejan en la tarjeta) y los archivos que se llaman
 `settings.txt` o `wifi.txt`, en cualquier carpeta. Si guardas en la tarjeta una copia de la
 configuración con otro nombre, los programas la podrán leer.
