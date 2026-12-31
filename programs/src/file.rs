@@ -72,7 +72,7 @@ pub fn read(path: &str) -> Result<Vec<u8>, Error> {
     File::open(path)?.read_to_end()
 }
 
-/// Saves a file, or replaces the one there was, with up to 1 MB. If the power is cut, there will be
+/// Saves a file, or replaces the one there was, with up to 1 MiB. If the power is cut, there will be
 /// either the old one or the new one, whole.
 pub fn write(path: &str, content: impl AsRef<[u8]>) -> Result<(), Error> {
     save(abi::WRITE_FILE, path, content.as_ref())

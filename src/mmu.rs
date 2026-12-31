@@ -5,15 +5,15 @@
 //! | Addresses                 | Content                  | Mapped as           |
 //! |---------------------------|--------------------------|---------------------|
 //! | 0x0000_0000 - 0x0000_0FFF | armstub, null pointers   | nothing             |
-//! | 0x0000_1000 - 0x001F_FFFF | stacks and kernel        | 4 KB pages          |
+//! | 0x0000_1000 - 0x001F_FFFF | stacks and kernel        | 4 KiB pages         |
 //! | 0x0020_0000 - 0x1BFF_FFFF | free RAM                 | normal, RW          |
 //! | 0x1C00_0000 - 0x3EFF_FFFF | GPU memory, holes        | nothing             |
 //! | 0x3F00_0000 - 0x401F_FFFF | peripherals              | device, RW          |
-//! | 0x8000_0000 - 0xBFFF_FFFF | task stacks              | 4 KB pages          |
-//! | 0xC000_0000 - 0xFFFF_FFFF | program (`space.rs`)     | 4 KB pages          |
+//! | 0x8000_0000 - 0xBFFF_FFFF | task stacks              | 4 KiB pages         |
+//! | 0xC000_0000 - 0xFFFF_FFFF | program (`space.rs`)     | 4 KiB pages         |
 //!
 //! Each program has its own level 1 table, which only differs from that of the kernel in
-//! the last GB. The rest is there, but programs cannot access it.
+//! the last GiB. The rest is there, but programs cannot access it.
 //!
 //! Of the GPU memory, only the framebuffer is mapped, uncached.
 
@@ -30,7 +30,7 @@ pub const PAGE: usize = 4 << 10;
 pub const BLOCK: usize = 2 << 20;
 pub const GIB: usize = 1 << 30;
 
-/// End of the ARM RAM: 512 MB minus gpu_mem in sd/config.txt.
+/// End of the ARM RAM: 512 MiB minus gpu_mem in sd/config.txt.
 pub const RAM_END: usize = (512 - 64) << 20;
 
 /// Size of the stack of each task.
@@ -41,8 +41,8 @@ const _: () = assert!(2 * RAM_END <= GIB);
 
 // Table descriptors.
 pub const TABLE: u64 = 0b11; // levels 1 and 2: points to another table
-const BLOCK_ENTRY: u64 = 0b01; // level 2: 2 MB block
-pub const PAGE_ENTRY: u64 = 0b11; // level 3: 4 KB page
+const BLOCK_ENTRY: u64 = 0b01; // level 2: 2 MiB block
+pub const PAGE_ENTRY: u64 = 0b11; // level 3: 4 KiB page
 const USER: u64 = 1 << 6; // accessible from EL0
 const READ_ONLY: u64 = 1 << 7;
 const INNER_SHAREABLE: u64 = 0b11 << 8;
@@ -71,7 +71,7 @@ pub const USER_CODE: u64 =
 pub const USER_CONSTANTS: u64 = USER_CODE | NO_EXEC_EL0;
 pub const USER_DATA: u64 = USER_CONSTANTS & !READ_ONLY;
 
-/// TTBR0 with 32-bit addresses and 4 KB pages; table walks go through the cache. TTBR1
+/// TTBR0 with 32-bit addresses and 4 KiB pages; table walks go through the cache. TTBR1
 /// disabled. 32-bit physical addresses.
 const TCR: u64 = 32 // T0SZ
     | 0b01 << 8 // IRGN0: write-back
@@ -124,13 +124,13 @@ impl Table {
 }
 
 static LEVEL1: Table = Table::new();
-/// First GB: RAM and peripherals.
+/// First GiB: RAM and peripherals.
 static LEVEL2_LOW: Table = Table::new();
-/// Second GB: local controller.
+/// Second GiB: local controller.
 static LEVEL2_LOCAL: Table = Table::new();
-/// First 2 MB: stacks and kernel.
+/// First 2 MiB: stacks and kernel.
 static LEVEL3: Table = Table::new();
-/// Third GB: task stacks.
+/// Third GiB: task stacks.
 static LEVEL2_STACKS: Table = Table::new();
 
 /// Protects the tables of the stack area.
@@ -196,7 +196,7 @@ fn build_tables(framebuffer: Option<Range<usize>>) {
     LEVEL1.set(STACKS / GIB, LEVEL2_STACKS.address() | TABLE);
 }
 
-/// Permissions of a page in the first 2 MB, or `None` if it must not be mapped.
+/// Permissions of a page in the first 2 MiB, or `None` if it must not be mapped.
 fn first_block_attributes(page: usize) -> Option<u64> {
     if page == 0 || is_stack_guard(page) {
         None

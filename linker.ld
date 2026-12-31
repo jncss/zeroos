@@ -50,4 +50,4 @@ SECTIONS
 
 ASSERT(_start == KERNEL_ADDR, "_start is not at the beginning of the image")
 ASSERT(__ram_used_start >= PAGE, "the stacks reach the first page")
-ASSERT(__bss_end <= 2M, "the kernel does not fit in the first 2 MB, which are mapped by pages")
+ASSERT(__bss_end <= 2M, "the kernel does not fit in the first 2 MiB, which are mapped by pages")

@@ -52,7 +52,7 @@ const CLOCK_MANUAL: u8 = 1 << 5;
 const CLOCK_BASIC_READY: u8 = 1 << 6;
 const CLOCK_FAST_READY: u8 = 1 << 7;
 
-/// The window is 32 KB. Bit 15 requests 32-bit accesses.
+/// The window is 32 KiB. Bit 15 requests 32-bit accesses.
 const WINDOW_SIZE: u32 = 0x8000;
 const WINDOW_32_BITS: u32 = 0x8000;
 
@@ -274,7 +274,7 @@ impl Chip {
                         }
                     }
                     if size > 1 {
-                        continue; // registers take 4 or 8 KB: this is memory
+                        continue; // registers take 4 or 8 KiB: this is memory
                     }
                     let kind = word >> 6 & 0b11;
                     let is_reset = match kind {

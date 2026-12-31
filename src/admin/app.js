@@ -349,9 +349,9 @@ function chart(values, max = 1) {
 }
 
 function size(bytes) {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
   let unit = 0;
-  while (bytes >= 1024 && unit < units.length - 1) { bytes /= 1024; unit++; }
+  while (bytes >= 1023.5 && unit < units.length - 1) { bytes /= 1024; unit++; } // it would be rounded to 1024
   return `${unit && bytes < 100 ? bytes.toFixed(1) : Math.round(bytes)} ${units[unit]}`;
 }
 function duration(seconds) {
@@ -995,7 +995,7 @@ function update(view) {
     if (!await ask('Update the board?', `This installs ${what}. ${kernel ? 'The board restarts to try out the new kernel and, if this page cannot connect again, goes back to the previous one after 3 minutes.' : 'Those that are running start again.'}`, 'Update')) return;
     await attempt(async () => {
       if (kernel) {
-        if (kernel.size > WHOLE) throw new Error('A kernel cannot take up more than 1 MB');
+        if (kernel.size > WHOLE) throw new Error('A kernel cannot take up more than 1 MiB');
         const message = progress('Sending the kernel');
         message.set(.4);
         let answer;

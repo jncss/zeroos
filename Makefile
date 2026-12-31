@@ -1,7 +1,7 @@
 TARGET  := target/aarch64-unknown-none-softfloat/release
 ELF     := $(TARGET)/zeroos
 IMG     := build/kernel8.img
-# The same kernel as it goes on the card: it takes up 1 MB, so that a larger one can be
+# The same kernel as it goes on the card: it takes up 1 MiB, so that a larger one can be
 # written later in its place.
 SLOT    := build/kernel-slot.img
 NAMES   := $(basename $(notdir $(wildcard programs/src/bin/*.rs)))
@@ -18,7 +18,7 @@ WIFI     := $(addprefix build/wifi/brcmfmac43436-sdio.,bin txt clm_blob)
 HOST    := $(shell rustc -vV | sed -n 's/^host: //p')
 LLVM    := $(shell rustc --print sysroot)/lib/rustlib/$(HOST)/bin
 
-# Card for QEMU: a 63 MB FAT32 partition with the same content as build/sdcard,
+# Card for QEMU: a 63 MiB FAT32 partition with the same content as build/sdcard,
 # except for the firmware and the settings.
 SDIMG   := build/sd.img
 
@@ -58,7 +58,7 @@ build/tryboot.txt: sd/config.txt
 # make qemu QEMU_DISPLAY=none
 QEMU_DISPLAY ?= gtk
 
-# raspi3ap is the closest QEMU machine: same SoC and 512 MB of RAM. When the kernel restarts
+# raspi3ap is the closest QEMU machine: same SoC and 512 MiB of RAM. When the kernel restarts
 # the board, QEMU ends: otherwise, it would look as if it had just been plugged in. Its
 # watchdog does not wait (see src/restart.rs).
 qemu: $(IMG) $(SDIMG)

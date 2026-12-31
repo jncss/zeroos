@@ -13,7 +13,7 @@ kernel_address=0x80000
 enable_uart=1
 init_uart_clock=48000000
 
-# Memory reserved for the GPU, in MB. Must match RAM_END in src/mmu.rs.
+# Memory reserved for the GPU, in MiB. Must match RAM_END in src/mmu.rs.
 gpu_mem=64
 
 # HDMI: enables the output even if the monitor is not detected at boot, and without

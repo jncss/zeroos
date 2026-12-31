@@ -81,7 +81,11 @@ impl fmt::Display for Error {
             Error::Kernel(path, error) => write!(f, "{path}: {error}"),
             Error::Firmware => f.write_str("the firmware does not accept the request"),
             Error::UnknownKernel(path) => write!(f, "{path}: not one of the two kernels"),
-            Error::TooLarge(size) => write!(f, "the kernel does not fit in {} KB", size >> 10),
+            Error::TooLarge(size) => write!(
+                f,
+                "the kernel does not fit in {} KiB",
+                crate::kibibytes(*size)
+            ),
             Error::NotOnTrial => f.write_str("there is nothing on trial"),
             Error::NoMemory => f.write_str("not enough memory"),
             Error::Busy => f.write_str("not now: another update is not over yet"),
@@ -283,7 +287,10 @@ fn is_usual(image: &[u8]) -> bool {
 fn write(image: &[u8]) -> Result<(), Error> {
     let start = timer::uptime_ms();
     let path = spare_kernel()?;
-    println!("update: writing {} KB in {path}", image.len() >> 10);
+    println!(
+        "update: writing {} KiB in {path}",
+        crate::kibibytes(image.len())
+    );
     let card_error = |error| Error::Kernel(path.into(), error);
     let size = fat::open(path).map_err(card_error)?.size;
     if image.len() > size {

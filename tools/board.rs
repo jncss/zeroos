@@ -394,7 +394,7 @@ fn send_file(board: &Board, directory: &Path, path: &str) -> Result<()> {
     let source = directory.join(path);
     let content = fs::read(&source).map_err(|error| format!("{}: {error}", source.display()))?;
     if content.len() > update::MAX_SIZE {
-        return Err(format!("{}: it is larger than 1 MB", source.display()));
+        return Err(format!("{}: it is larger than 1 MiB", source.display()));
     }
     board.request(
         &format!("PUT /files/{path}"),
@@ -531,7 +531,7 @@ fn bring_logs(board: &Board, directory: &Path) -> Result<()> {
 fn read(path: &str) -> Result<Vec<u8>> {
     let content = fs::read(path).map_err(|error| format!("{path}: {error}"))?;
     if !(1..=update::MAX_SIZE).contains(&content.len()) {
-        return Err(format!("{path}: it must take up from 1 byte to 1 MB"));
+        return Err(format!("{path}: it must take up from 1 byte to 1 MiB"));
     }
     Ok(content)
 }
@@ -546,7 +546,7 @@ impl Board<'_> {
     /// Returns `false` if the board already had this kernel.
     fn update_kernel(&self, image: &[u8]) -> Result<bool> {
         self.check_idle()?;
-        println!("kernel: sending {} KB...", image.len() >> 10);
+        println!("kernel: sending {} KiB...", (image.len() + 512) >> 10);
         let (answer, before) = self.request("PUT /update", Action::Install, image)?;
         if answer.code == 200 {
             println!("kernel: no changes");

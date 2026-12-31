@@ -44,7 +44,7 @@ fn serve(port: u16) -> Result<(), Error> {
 fn page(visits: u32) -> String {
     let mut programs = String::new();
     for entry in file::list("/programs").unwrap_or_default() {
-        programs += &format!("<li>{} ({} KB)\n", entry.name, entry.size >> 10);
+        programs += &format!("<li>{} ({} KiB)\n", entry.name, (entry.size + 512) >> 10);
     }
     format!(
         "<!DOCTYPE html>\n\

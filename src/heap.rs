@@ -14,7 +14,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 
-/// Blocks go from 2^5 = 32 bytes to 2^27 = 128 MB.
+/// Blocks go from 2^5 = 32 bytes to 2^27 = 128 MiB.
 const MIN_ORDER: usize = 5;
 const MAX_ORDER: usize = 27;
 const ORDERS: usize = MAX_ORDER - MIN_ORDER + 1;
@@ -22,13 +22,13 @@ const ORDERS: usize = MAX_ORDER - MIN_ORDER + 1;
 /// Memory that programs cannot use up. The kernel stops if it has none left for its own
 /// things, such as stacks and queues: that must not depend on what they do.
 const RESERVE: usize = 32 << 20;
-/// Blocks larger than this one (64 KB) never come from the reserve either. Only the content
+/// Blocks larger than this one (64 KiB) never come from the reserve either. Only the content
 /// of files needs them, and whoever requests it knows what to do if there is none.
 const MAX_RESERVED_ORDER: usize = 16;
 
 static TOTAL: AtomicUsize = AtomicUsize::new(0);
 
-/// The first 2 MB belong to the kernel (linker.ld checks it).
+/// The first 2 MiB belong to the kernel (linker.ld checks it).
 const START: usize = 2 << 20;
 
 #[global_allocator]

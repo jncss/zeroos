@@ -114,7 +114,7 @@ extern "C" fn kernel_main() -> ! {
     // After the UART and the screen, so that an error here can be seen.
     mmu::init(framebuffer);
     heap::init(ram_end);
-    println!("memory: {} MB free", heap::free_bytes() >> 20);
+    println!("memory: {} MiB free", mebibytes(heap::free_bytes()));
 
     irq::init();
     irq::init_core();
@@ -421,7 +421,10 @@ impl Site for Board {
                 format!("{hours} h {minutes} min {} s", seconds % 60),
             ),
             ("Time", time),
-            ("Free memory", format!("{} MB", heap::free_bytes() >> 20)),
+            (
+                "Free memory",
+                format!("{} MiB", mebibytes(heap::free_bytes())),
+            ),
         ])
     }
 
@@ -461,7 +464,7 @@ impl Site for Board {
         let path = format!("{}/{name}", programs::DIRECTORY);
         let result = fat::write(&path, content, clock::local_time());
         match &result {
-            Ok(true) => println!("update: {path} written, {} KB", content.len() >> 10),
+            Ok(true) => println!("update: {path} written, {} KiB", kibibytes(content.len())),
             Ok(false) => {}
             Err(error) => println!("update: {path}: {error}"),
         }
@@ -583,6 +586,15 @@ fn stop() -> ! {
     begin_fatal();
     restart::stop_watchdog();
     halt()
+}
+
+/// Rounded, as on the administration page.
+fn kibibytes(bytes: usize) -> usize {
+    (bytes + (1 << 9)) >> 10
+}
+
+fn mebibytes(bytes: usize) -> usize {
+    (bytes + (1 << 19)) >> 20
 }
 
 /// Stops the current core forever.

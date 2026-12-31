@@ -135,7 +135,7 @@ la placa (véase [Registro](#registro)). Un error de un programa solo detiene es
     });
 
 Una tarea acaba cuando la función retorna, y entonces se libera su memoria. No hay ningún
-límite fijo: cada una gasta 16 KB de pila, y `spawn` devuelve `false` si no hay memoria
+límite fijo: cada una gasta 16 KiB de pila, y `spawn` devuelve `false` si no hay memoria
 suficiente. Se reparten entre los cuatro núcleos, y el timer les quita el turno cada 10 ms si
 no lo ceden antes con `sched::sleep_ms` o `sched::yield_now`.
 
@@ -153,8 +153,8 @@ tarea y núcleo:
 
     use alloc::{format, vec::Vec};
 
-Usa toda la RAM libre a partir de los 2 MB. Cada petición ocupa una potencia de dos, de 32
-bytes a 128 MB: pedir 5 KB gasta 8. Si no hay memoria suficiente, el kernel se detiene con un
+Usa toda la RAM libre a partir de los 2 MiB. Cada petición ocupa una potencia de dos, de 32
+bytes a 128 MiB: pedir 5 KiB gasta 8. Si no hay memoria suficiente, el kernel se detiene con un
 error; para evitarlo existe `Vec::try_reserve`.
 
 La memoria que se comparta con la GPU o el DMA (que no ven las cachés del ARM) se deberá
@@ -220,7 +220,7 @@ La biblioteca, `programs`, ofrece:
 
 Cada programa también puede guardar archivos, en su carpeta de la tarjeta:
 
-    file::write("estado.txt", "encendido")?;             // el archivo entero, hasta 1 MB
+    file::write("estado.txt", "encendido")?;             // el archivo entero, hasta 1 MiB
     file::append("medidas.txt", "21.5\n")?;              // al final, o lo crea
     let estado = file::read("estado.txt")?;
     file::remove("estado.txt")?;
@@ -232,7 +232,7 @@ leerla. Si se corta la corriente, cada archivo queda como era antes o después d
 medias. Los nombres pueden tener letras sin acentos, cifras, `-`, `_` y `.`, pero no pueden
 empezar ni acabar por un punto.
 
-Cada programa puede tener 256 archivos y 64 MB. Las fechas de los archivos son de 1980 hasta que
+Cada programa puede tener 256 archivos y 64 MiB. Las fechas de los archivos son de 1980 hasta que
 la placa sabe la hora. Escribir desgasta la tarjeta: en lugar de guardar cada medida, junta unas
 cuantas y guárdalas una vez por minuto, por ejemplo.
 
@@ -332,9 +332,9 @@ son:
 
 - 255 programas en marcha, y 16 archivos, carpetas, programas, conexiones, puertos,
   pines o aparatos I2C abiertos por cada uno. Entre todos, 32 conexiones.
-- 64 KB de pila por programa.
-- Toda la memoria libre menos 32 MB, que quedan reservados para el kernel. Cada zona mide como
-  mucho 128 MB, y ocupa una potencia de dos.
+- 64 KiB de pila por programa.
+- Toda la memoria libre menos 32 MiB, que quedan reservados para el kernel. Cada zona mide como
+  mucho 128 MiB, y ocupa una potencia de dos.
 - `f32` y `f64` funcionan, pero calculados por software: no se pueden usar los registros de
   coma flotante.
 
@@ -384,7 +384,7 @@ volver a conectarse a ella, se lo queda. Después escribe los programas que haya
 sin reiniciar la placa, vuelve a arrancar los que funcionaban y los que se arrancan con ella.
 En total tarda menos de un minuto.
 
-La tarjeta tiene dos kernels, `system/kernel-a.img` y `system/kernel-b.img`, de 1 MB cada
+La tarjeta tiene dos kernels, `system/kernel-a.img` y `system/kernel-b.img`, de 1 MiB cada
 uno. El nuevo se escribe siempre en el lugar del que no se usa, de modo que la placa puede
 arrancar aunque se corte la corriente. Si el kernel nuevo se cuelga, el watchdog del chip
 reinicia la placa antes de 15 segundos con el anterior; si no se confirma, la placa vuelve a
@@ -441,7 +441,7 @@ Para ver qué han guardado los programas, bajarlo al ordenador, enviarlo o borra
     make files BOARD=192.168.1.42 REMOVE=counter/count.txt
 
 Se bajan a `build/files/counter/`, encima de los que ya haya, y se envían desde allí: se puede
-bajar un archivo, cambiarlo y volver a enviarlo. Para enviarlos, pueden ocupar hasta 1 MB. Un
+bajar un archivo, cambiarlo y volver a enviarlo. Para enviarlos, pueden ocupar hasta 1 MiB. Un
 programa en marcha no se da cuenta hasta que vuelve a leer el archivo, y puede escribir encima: es
 mejor detenerlo antes.
 
@@ -503,11 +503,14 @@ los archivos del firmware y `settings.txt`, que se cambia en "Settings".
 Si se va la corriente justo mientras se cambia un nombre, el archivo puede quedar con los dos. No se
 pierde nada, pero revisa la tarjeta en un ordenador (`fsck.fat` o `chkdsk`) antes de borrar ninguno.
 
-Los archivos de más de 1 MB se envían a trozos, con un nombre acabado en `.part` hasta que están
+Los archivos de más de 1 MiB se envían a trozos, con un nombre acabado en `.part` hasta que están
 completos. El registro dice entonces cuánto ha tardado, y qué parte de ese tiempo ha sido para la
 tarjeta. "Cancel" detiene la transferencia y borra lo que había llegado; si ya había un archivo con
 ese nombre, se queda como estaba. Los más pequeños se envían de una vez: el que se está enviando
 llega, y los siguientes ya no se envían.
+
+Los tamaños cuentan de 1024 en 1024, en KiB y MiB. Un gestor de archivos que cuente de 1000 en 1000
+muestra un número mayor para el mismo archivo: 71,0 MB son 67,7 MiB.
 
 La página forma parte del kernel, y no usa HTTPS. En su lugar, la contraseña no viaja nunca por la
 red: el navegador solo demuestra que la sabe, y ambos extremos sacan de ella una clave para cifrar y
@@ -531,7 +534,7 @@ Los deja en `build/logs/`, un archivo por cada arranque de la placa. El último 
 arranque actual. Si la placa no se conecta a la red, los archivos también se pueden leer
 poniendo la tarjeta en el ordenador.
 
-Hay 16 archivos de hasta 64 KB: cuando ya se han usado todos, se escribe sobre el más
+Hay 16 archivos de hasta 64 KiB: cuando ya se han usado todos, se escribe sobre el más
 antiguo. Las novedades se guardan una vez por segundo, de modo que al desenchufar la placa
 se pierde como mucho el último segundo.
 

@@ -28,8 +28,8 @@ pub const UPTIME_MS: usize = 3;
 /// the total size of the text, even if it does not fit.
 pub const ARGUMENTS: usize = 4;
 
-/// Allocates memory. x0: bytes. Returns the address, a multiple of 64 KB, of a region full
-/// of zeros and rounded up to 4 KB pages.
+/// Allocates memory. x0: bytes. Returns the address, a multiple of 64 KiB, of a region full
+/// of zeros and rounded up to 4 KiB pages.
 pub const ALLOCATE: usize = 5;
 /// Gives back a whole memory region. x0: the address returned by `ALLOCATE`.
 pub const FREE: usize = 6;
@@ -175,7 +175,7 @@ pub enum Error {
     Forbidden,
     /// Another program, or the kernel, already uses the port, the pin or the I2C device.
     InUse,
-    /// There is no space left on the card, or the program has saved too much: 256 files or 64 MB.
+    /// There is no space left on the card, or the program has saved too much: 256 files or 64 MiB.
     Full,
 }
 

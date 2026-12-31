@@ -132,7 +132,7 @@ A fatal kernel error on any core stops the others and, after 10 seconds, restart
     });
 
 A task ends when its function returns, and its memory is then freed. There is no fixed limit:
-each one takes 16 KB of stack, and `spawn` returns `false` if there is not enough memory.
+each one takes 16 KiB of stack, and `spawn` returns `false` if there is not enough memory.
 They are spread over the four cores, and the timer preempts them every 10 ms if they do not
 yield earlier with `sched::sleep_ms` or `sched::yield_now`.
 
@@ -150,8 +150,8 @@ core:
 
     use alloc::{format, vec::Vec};
 
-It uses all the free RAM after the first 2 MB. Each request takes up a power of two, from 32
-bytes to 128 MB: asking for 5 KB uses 8. If there is not enough memory, the kernel stops with
+It uses all the free RAM after the first 2 MiB. Each request takes up a power of two, from 32
+bytes to 128 MiB: asking for 5 KiB uses 8. If there is not enough memory, the kernel stops with
 an error; `Vec::try_reserve` avoids it.
 
 Memory shared with the GPU or DMA (which do not see the ARM caches) will have to be cleaned
@@ -219,7 +219,7 @@ The library, `programs`, offers:
 
 Each program can also save files, in its own directory of the card:
 
-    file::write("state.txt", "on")?;                // the whole file, up to 1 MB
+    file::write("state.txt", "on")?;                // the whole file, up to 1 MiB
     file::append("measures.txt", "21.5\n")?;        // at the end, or creates it
     let state = file::read("state.txt")?;
     file::remove("state.txt")?;
@@ -230,7 +230,7 @@ The kernel creates it when it is needed. A program can only write there, and the
 read it. If the power is cut, each file is as it was before or after the change, never halfway.
 Names can have letters without accents, digits, `-`, `_` and `.`, but not start or end with a dot.
 
-Each program can have 256 files and 64 MB. The dates of the files are those of 1980 until the
+Each program can have 256 files and 64 MiB. The dates of the files are those of 1980 until the
 board knows the time. Writing wears the card out: rather than saving each measure, put several
 together, and save them once a minute for example.
 
@@ -328,9 +328,9 @@ All this is done with system calls, described in `programs/src/abi.rs`. The limi
 
 - 255 running programs, and 16 open files, directories, programs, connections, ports, pins
   or I2C devices for each of them. All of them together, 32 connections.
-- 64 KB of stack per program.
-- All the free memory except 32 MB, which are reserved for the kernel. Each region is at most
-  128 MB, and takes up a power of two.
+- 64 KiB of stack per program.
+- All the free memory except 32 MiB, which are reserved for the kernel. Each region is at most
+  128 MiB, and takes up a power of two.
 - `f32` and `f64` work, but are computed in software: the floating-point registers cannot be
   used.
 
@@ -381,7 +381,7 @@ it again, keeps it. Then it writes the programs that have changed and, without r
 board, starts again those that were running and those that start with it. All of it takes less
 than a minute.
 
-The card has two kernels, `system/kernel-a.img` and `system/kernel-b.img`, of 1 MB each. The
+The card has two kernels, `system/kernel-a.img` and `system/kernel-b.img`, of 1 MiB each. The
 new one is always written in the place of the one that is not used, so the board can still
 start if the power is cut. If the new kernel stops, the watchdog of the chip restarts the
 board within 15 seconds with the previous one; if it is not confirmed, the board goes back
@@ -436,7 +436,7 @@ To see what the programs have saved, bring it to the computer, send it or remove
     make files BOARD=192.168.1.42 REMOVE=counter/count.txt
 
 They are brought to `build/files/counter/`, over those already there, and sent from there: a file
-can be brought, changed and sent back. They can be up to 1 MB to be sent. A program that is
+can be brought, changed and sent back. They can be up to 1 MiB to be sent. A program that is
 running does not notice until it reads the file again, and may write over it: it is better to
 stop it first.
 
@@ -498,10 +498,13 @@ files of the firmware and `settings.txt`, which is changed in "Settings".
 If the power goes out just while something is being renamed, it may be left with both names. Nothing
 is lost, but check the card on a computer (`fsck.fat` or `chkdsk`) before removing either of them.
 
-Files over 1 MB are sent in pieces, under a name that ends in `.part` until they are complete. The
+Files over 1 MiB are sent in pieces, under a name that ends in `.part` until they are complete. The
 log then says how long it took, and how much of that time was spent on the card. "Cancel" stops the
 transfer and removes what had arrived; if there was already a file with that name, it stays as it
 was. Smaller files are sent in one go: the one on its way arrives, and those after it are not sent.
+
+Sizes count by 1024, in KiB and MiB. A file manager that counts by 1000 shows a larger number for
+the same file: 71.0 MB are 67.7 MiB.
 
 The page is part of the kernel, and does not use HTTPS. Instead, the password never goes over the
 network: the browser only proves that it knows it, and both ends get a key from it to encrypt and
@@ -525,7 +528,7 @@ It leaves them in `build/logs/`, one file for each start of the board. The last 
 of the current start. If the board does not connect to the network, the files can also be
 read by putting the card in the computer.
 
-There are 16 files of up to 64 KB: when they are all used, the oldest one is written over.
+There are 16 files of up to 64 KiB: when they are all used, the oldest one is written over.
 What is new is saved once per second, so unplugging the board loses the last second at most.
 
 If an error stops the kernel (`***`), its message is also saved, in `system/logs/error.bin`.

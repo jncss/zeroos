@@ -143,10 +143,10 @@ pub fn rename(from: &str, to: &str, can_replace: bool) -> Result<(), String> {
     let times = upload.map(|upload| {
         let ms = (timer::uptime_ms() - upload.started_ms).max(1);
         format!(
-            " ({} bytes in {} s, {} KB/s; {} s on the card)",
+            " ({} bytes in {} s, {} KiB/s; {} s on the card)",
             upload.size,
             ms / 1000,
-            upload.size as u64 / ms,
+            upload.size as u64 * 1000 / 1024 / ms,
             upload.writing_ms / 1000
         )
     });

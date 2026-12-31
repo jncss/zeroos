@@ -20,7 +20,7 @@ use core::{
     },
 };
 
-/// Program area: the last GB of the 32-bit addresses. Must match
+/// Program area: the last GiB of the 32-bit addresses. Must match
 /// programs/linker.ld.
 pub const USER: Range<usize> = 3 * GIB..4 * GIB;
 
@@ -55,7 +55,7 @@ pub struct AddressSpace {
     regions: Vec<Region>,
     level1: Box<Table>,
     level2: Box<Table>,
-    /// The level 3 tables, which cover 2 MB each, with their position in `level2`, by which
+    /// The level 3 tables, which cover 2 MiB each, with their position in `level2`, by which
     /// they are sorted.
     level3: Vec<(usize, Box<Table>)>,
     asid: Asid,

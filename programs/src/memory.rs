@@ -1,6 +1,6 @@
 //! Dynamic memory for programs: supports `Vec`, `String` and the rest of `alloc`.
 //!
-//! Block sizes are powers of two. Those up to 32 KB come from 64 KB regions that are
+//! Block sizes are powers of two. Those up to 32 KiB come from 64 KiB regions that are
 //! requested from the kernel and split in halves; when freed, they are kept for the next
 //! request of the same size. Larger ones are requested from the kernel and given back to
 //! it.
@@ -12,7 +12,7 @@ use core::{
     ptr,
 };
 
-/// Small blocks go from 2^4 = 16 bytes to 2^15 = 32 KB.
+/// Small blocks go from 2^4 = 16 bytes to 2^15 = 32 KiB.
 const MIN_ORDER: usize = 4;
 const CHUNK_ORDER: usize = 16;
 
@@ -32,7 +32,7 @@ fn order_for(layout: Layout) -> usize {
 }
 
 // SAFETY: every block is large enough, aligned to its size and does not overlap any other.
-// Large ones are aligned to 64 KB, and none needing more than that is handed out.
+// Large ones are aligned to 64 KiB, and none needing more than that is handed out.
 unsafe impl GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let order = order_for(layout);

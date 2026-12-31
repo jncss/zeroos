@@ -135,7 +135,7 @@ programa.
     });
 
 Una tasca acaba quan la funció retorna, i llavors se n'allibera la memòria. No hi ha
-cap límit fix: cadascuna gasta 16 KB de pila, i `spawn` retorna `false` si no n'hi ha
+cap límit fix: cadascuna gasta 16 KiB de pila, i `spawn` retorna `false` si no n'hi ha
 prou. Es reparteixen entre els quatre nuclis, i el timer els treu el torn cada 10 ms
 si no el cedeixen abans amb `sched::sleep_ms` o `sched::yield_now`.
 
@@ -153,8 +153,8 @@ qualsevol tasca i nucli:
 
     use alloc::{format, vec::Vec};
 
-Fa servir tota la RAM lliure a partir dels 2 MB. Cada petició ocupa una potència de
-dos, de 32 bytes a 128 MB: demanar 5 KB en gasta 8. Si no hi ha prou memòria, el
+Fa servir tota la RAM lliure a partir dels 2 MiB. Cada petició ocupa una potència de
+dos, de 32 bytes a 128 MiB: demanar 5 KiB en gasta 8. Si no hi ha prou memòria, el
 kernel s'atura amb un error; per evitar-ho hi ha `Vec::try_reserve`.
 
 La memòria que es comparteixi amb la GPU o el DMA (que no veuen les caches de
@@ -220,7 +220,7 @@ La biblioteca, `programs`, ofereix:
 
 Cada programa també pot desar fitxers, a la seva carpeta de la targeta:
 
-    file::write("estat.txt", "engegat")?;             // el fitxer sencer, fins a 1 MB
+    file::write("estat.txt", "engegat")?;             // el fitxer sencer, fins a 1 MiB
     file::append("mesures.txt", "21.5\n")?;           // al final, o el crea
     let estat = file::read("estat.txt")?;
     file::remove("estat.txt")?;
@@ -232,7 +232,7 @@ poden llegir. Si es talla el corrent, cada fitxer queda com era abans o després
 mitges. Els noms poden tenir lletres sense accents, xifres, `-`, `_` i `.`, però no poden començar
 ni acabar amb un punt.
 
-Cada programa pot tenir 256 fitxers i 64 MB. Les dates dels fitxers són de 1980 fins que la placa
+Cada programa pot tenir 256 fitxers i 64 MiB. Les dates dels fitxers són de 1980 fins que la placa
 sap l'hora. Escriure desgasta la targeta: en lloc de desar cada mesura, ajunta'n unes quantes i
 desa-les un cop per minut, per exemple.
 
@@ -331,9 +331,9 @@ Tot això es fa amb crides al kernel, descrites a `programs/src/abi.rs`. Els lí
 
 - 255 programes en marxa, i 16 fitxers, carpetes, programes, connexions, ports,
   pins o aparells I2C oberts per cadascun. Entre tots, 32 connexions.
-- 64 KB de pila per programa.
-- Tota la memòria lliure menys 32 MB, que queden reservats per al kernel. Cada zona fa
-  com a molt 128 MB, i ocupa una potència de dos.
+- 64 KiB de pila per programa.
+- Tota la memòria lliure menys 32 MiB, que queden reservats per al kernel. Cada zona fa
+  com a molt 128 MiB, i ocupa una potència de dos.
 - `f32` i `f64` funcionen, però calculats per programa: no es poden fer servir els
   registres de coma flotant.
 
@@ -383,7 +383,7 @@ a connectar, se'l queda. Després escriu els programes que hagin canviat i, sens
 placa, torna a engegar els que funcionaven i els que s'engeguen amb ella. En total tarda menys
 d'un minut.
 
-La targeta té dos kernels, `system/kernel-a.img` i `system/kernel-b.img`, d'1 MB cadascun.
+La targeta té dos kernels, `system/kernel-a.img` i `system/kernel-b.img`, d'1 MiB cadascun.
 El nou s'escriu sempre al lloc del que no es fa servir, de manera que la placa pot arrencar
 encara que es talli el corrent. Si el kernel nou es penja, el watchdog del xip reinicia la
 placa abans de 15 segons amb l'anterior; si no es confirma, la placa hi torna sola al cap de
@@ -439,7 +439,7 @@ Per veure què han desat els programes, baixar-ho a l'ordinador, enviar-ho o esb
     make files BOARD=192.168.1.42 REMOVE=counter/count.txt
 
 Es baixen a `build/files/counter/`, a sobre dels que ja hi hagi, i s'envien des d'allà: es pot
-baixar un fitxer, canviar-lo i tornar-lo a enviar. Per enviar-los, poden fer fins a 1 MB. Un
+baixar un fitxer, canviar-lo i tornar-lo a enviar. Per enviar-los, poden fer fins a 1 MiB. Un
 programa en marxa no se n'adona fins que torna a llegir el fitxer, i hi pot escriure a sobre:
 val més aturar-lo abans.
 
@@ -501,11 +501,14 @@ els fitxers del firmware i `settings.txt`, que es canvia a "Settings".
 Si se'n va el corrent just mentre es canvia un nom, el fitxer pot quedar amb tots dos. No es perd res,
 però revisa la targeta en un ordinador (`fsck.fat` o `chkdsk`) abans d'esborrar-ne cap.
 
-Els fitxers de més d'1 MB s'envien a trossos, amb un nom acabat en `.part` fins que són complets. El
+Els fitxers de més d'1 MiB s'envien a trossos, amb un nom acabat en `.part` fins que són complets. El
 registre diu llavors quant ha trigat, i quina part d'aquest temps ha estat per a la targeta.
 "Cancel" atura la transferència i esborra el que havia arribat; si ja hi havia un fitxer amb aquest
 nom, es queda com estava. Els més petits s'envien d'un sol cop: el que s'està enviant arriba, i els
 següents ja no s'envien.
+
+Les mides compten de 1024 en 1024, en KiB i MiB. Un gestor de fitxers que compti de 1000 en 1000
+mostra un número més gran per al mateix fitxer: 71,0 MB són 67,7 MiB.
 
 La pàgina forma part del kernel, i no fa servir HTTPS. En lloc d'això, la contrasenya no viatja mai
 per la xarxa: el navegador només demostra que la sap, i tots dos extrems en treuen una clau per xifrar
@@ -530,7 +533,7 @@ Els deixa a `build/logs/`, un fitxer per cada arrencada de la placa. L'últim é
 l'arrencada actual. Si la placa no es connecta a la xarxa, els fitxers també es poden llegir
 posant la targeta a l'ordinador.
 
-Hi ha 16 fitxers de fins a 64 KB: quan ja s'han fet servir tots, s'escriu sobre el més vell.
+Hi ha 16 fitxers de fins a 64 KiB: quan ja s'han fet servir tots, s'escriu sobre el més vell.
 Les novetats es desen un cop per segon, de manera que en desendollar la placa es perd com a
 molt l'últim segon.
 
