@@ -568,8 +568,9 @@ de la configuració.
 
 Per als noms que acaben en `.local` no cal preparar res: qui en busca un ho pregunta a tota la xarxa,
 i la placa respon (mDNS). En saben Windows, macOS, iOS, les versions recents d'Android i la majoria
-de distribucions de Linux; a Linux cal l'Avahi, o systemd-resolved amb mDNS activat. La placa, en canvi,
-no busca aquests noms: els programes que es connecten a un altre aparell de la xarxa en necessiten
+de distribucions de Linux; a Linux cal l'Avahi, o systemd-resolved amb mDNS activat. Els navegadors
+instal·lats amb Flatpak no poden fer servir l'Avahi: si no troben el nom, fes servir l'adreça. La placa,
+en canvi, no busca aquests noms: els programes que es connecten a un altre aparell de la xarxa en necessiten
 l'adreça.
 
 Al navegador, `http://zeroos.local/` mostra una pàgina petita amb la
