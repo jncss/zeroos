@@ -1,5 +1,5 @@
-//! Library for zeroos programs: `println!`, time, files, other programs, network and
-//! dynamic memory.
+//! Library for zeroos programs: `println!`, time, files, other programs, network, web pages,
+//! pins and dynamic memory.
 
 #![no_std]
 
@@ -9,7 +9,9 @@ pub mod abi;
 pub mod file;
 mod memory;
 pub mod net;
+pub mod pin;
 pub mod process;
+pub mod web;
 
 pub use abi::Error;
 use core::{arch::asm, fmt, panic::PanicInfo};
@@ -133,7 +135,7 @@ impl fmt::Display for Error {
             Error::Refused => "the other end refuses it",
             Error::Lost => "the connection has been lost",
             Error::Forbidden => "programs are not allowed to open it",
-            Error::InUse => "the port is already in use",
+            Error::InUse => "it is already in use",
         })
     }
 }

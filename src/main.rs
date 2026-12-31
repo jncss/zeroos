@@ -26,6 +26,7 @@ mod mmio;
 mod mmu;
 mod net;
 mod ntp;
+mod pins;
 mod process;
 mod random;
 mod restart;
@@ -691,6 +692,7 @@ fn begin_fatal() {
     if !smp::stop_others() {
         halt();
     }
+    pins::stop_all();
     println!();
 }
 

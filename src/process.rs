@@ -5,7 +5,9 @@
 //! anything it is not allowed to, only that program stops and the kernel goes on.
 
 use crate::{
-    abi, console, elf, fat, heap, irq, println, sched, settings,
+    abi, console, elf, fat, heap, irq,
+    pins::Pin,
+    println, sched, settings,
     socket::{self, Listener, Socket},
     space::{self, AddressSpace, USER},
     timer,
@@ -209,6 +211,7 @@ enum Handle {
     Child(Arc<AtomicUsize>),
     Connection(Socket),
     Port(Listener),
+    Pin(Pin),
 }
 
 const RUNNING: usize = usize::MAX;
@@ -412,6 +415,14 @@ impl Running<'_> {
                 let (address, port) = self.connection(a)?.remote()?;
                 Ok(usize::from(port) << 32 | address.to_bits() as usize)
             }
+
+            abi::OPEN_PIN => self.open(|_| Ok(Handle::Pin(Pin::open(a, b)?))),
+            abi::READ_PIN => Ok(self.pin(a)?.level().into()),
+            abi::WRITE_PIN => {
+                check(b <= 1)?;
+                self.pin(a)?.set_level(b == 1)?;
+                Ok(0)
+            }
             _ => Err(abi::Error::Invalid),
         }
     }
@@ -426,6 +437,13 @@ impl Running<'_> {
     fn connection(&self, number: usize) -> Result<&Socket, abi::Error> {
         match self.handle(number)? {
             Handle::Connection(socket) => Ok(socket),
+            _ => Err(abi::Error::Invalid),
+        }
+    }
+
+    fn pin(&self, number: usize) -> Result<&Pin, abi::Error> {
+        match self.handle(number)? {
+            Handle::Pin(pin) => Ok(pin),
             _ => Err(abi::Error::Invalid),
         }
     }

@@ -1,4 +1,6 @@
-use crate::{mmio, timer};
+//! Pins of the chip.
+
+use crate::{lock::Lock, mmio, timer};
 
 const GPFSEL0: usize = mmio::GPIO;
 const GPSET0: usize = mmio::GPIO + 0x1C;
@@ -23,14 +25,20 @@ pub enum Function {
 #[repr(u32)]
 pub enum Pull {
     None = 0b00,
+    Down = 0b01,
     Up = 0b10,
 }
+
+/// Several pins share the registers of `set_function` and `set_pull`.
+static LOCK: Lock = Lock::new();
 
 pub fn set_function(pin: u32, function: Function) {
     let reg = GPFSEL0 + (pin / 10) as usize * 4;
     let shift = (pin % 10) * 3;
-    let value = mmio::read(reg) & !(0b111 << shift);
-    mmio::write(reg, value | (function as u32) << shift);
+    LOCK.with(|| {
+        let value = mmio::read(reg) & !(0b111 << shift);
+        mmio::write(reg, value | (function as u32) << shift);
+    });
 }
 
 /// Function of a pin, with the values of `Function`.
@@ -42,12 +50,14 @@ pub fn function(pin: u32) -> u32 {
 pub fn set_pull(pin: u32, pull: Pull) {
     let clock = GPPUDCLK0 + (pin / 32) as usize * 4;
     // Sequence from the manual: 150 cycles must pass between steps.
-    mmio::write(GPPUD, pull as u32);
-    timer::delay_us(5);
-    mmio::write(clock, 1 << (pin % 32));
-    timer::delay_us(5);
-    mmio::write(GPPUD, 0);
-    mmio::write(clock, 0);
+    LOCK.with(|| {
+        mmio::write(GPPUD, pull as u32);
+        timer::delay_us(5);
+        mmio::write(clock, 1 << (pin % 32));
+        timer::delay_us(5);
+        mmio::write(GPPUD, 0);
+        mmio::write(clock, 0);
+    });
 }
 
 /// Sets the level of an output pin.

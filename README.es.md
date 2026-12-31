@@ -104,6 +104,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/mailbox.rs`   | Peticiones al firmware de la GPU                             |
 | `src/uart.rs`      | Puerto serie PL011                                           |
 | `src/gpio.rs`      | Pines y LED                                                  |
+| `src/pins.rs`      | Pines del conector para los programas                        |
 | `src/mmu.rs`       | Tablas de páginas, permisos y cachés                         |
 | `src/irq.rs`       | Controladores de interrupciones y despacho                   |
 | `src/timer.rs`     | Interrupción periódica, esperas y tiempo encendida           |
@@ -166,7 +167,7 @@ más. Si un programa falla (el kernel lo detiene, o acaba con un código distint
 lo vuelve a arrancar: al cabo de 1 segundo, luego de 2, de 4, y así hasta 5 minutos, o de 1
 segundo otra vez si había funcionado un minuto. Los que arranca otro programa son cosa suya.
 
-Hay seis de ejemplo:
+Hay siete de ejemplo:
 
 - `hello` escribe y duerme.
 - `files` lista una carpeta de la microSD y lee un archivo de ella.
@@ -175,6 +176,8 @@ Hay seis de ejemplo:
   que no se lo debe permitir.
 - `fetch` pide una página web a un servidor de internet, `example.com`, y muestra su título.
 - `serve` es un servidor web, en el puerto 8080.
+- `switch` enciende y apaga un LED, en el GPIO 17, desde una página web en el puerto 8081 o con un
+  botón, en el GPIO 27.
 
 Para hacer uno nuevo, crea `programs/src/bin/nombre.rs`:
 
@@ -233,14 +236,45 @@ Los programas también pueden ser servidores:
 El puerto sigue abierto cuando la Wi-Fi se pierde y vuelve, y queda libre cuando el programa
 acaba. Hasta 8 conexiones pueden esperar a que las acepten; las siguientes tienen que volver a
 probar. Para atender varias a la vez, `accept_within(10)` espera 10 ms como máximo, y `receive`
-no espera si `timeout_ms` es 0: `programs/src/bin/serve.rs` es un servidor web que lo hace, en
-`http://DIRECCIÓN:8080/`. Tened en cuenta que puede conectarse cualquiera de la red.
+no espera si `timeout_ms` es 0. Para páginas web, la biblioteca ya lo hace:
+
+    use programs::web::{Answer, Server};
+
+    let mut server = Server::open(8080)?;
+    loop {
+        server.attend(1000, |request| match (request.method, request.path) {
+            ("GET", "/") => Answer::page("<h1>Hola</h1>".into()),
+            _ => Answer::not_found(),
+        })?;
+    }
+
+Ten en cuenta que cualquiera de la red puede conectarse a un servidor.
+
+Los programas también pueden usar los pines del conector de 40:
+
+    use programs::pin::{Input, Output, Pull};
+
+    let mut led = Output::open(17, false)?;         // GPIO 17, apagado
+    led.set(true);
+    let button = Input::open(27, Pull::Up)?;        // el botón va entre el pin y GND
+    if !button.is_high() { /* está pulsado */ }
+
+Los pines son los GPIO del 2 al 13 y del 16 al 27; los demás son de la placa, del puerto serie o
+de lo que identifica las placas que se enchufan encima. El 2 y el 3 tienen una resistencia fija
+hacia arriba. Cada pin solo es de un programa a la vez.
+Cuando el programa acaba, aunque sea por un error, o si el kernel se detiene, el pin vuelve a ser
+una entrada. La biblioteca mira el nivel cuando se le pide, y `sleep_ms` tarda como mínimo 10 ms:
+no sirve para señales rápidas.
+
+**Los pines van a 3,3 V: 5 V estropean la placa.** Cada salida da como mucho 16 mA: un LED
+necesita una resistencia, por ejemplo de 330 ohmios, y un motor o un relé no se pueden conectar
+directamente.
 
 Todo esto se hace con llamadas al kernel, descritas en `programs/src/abi.rs`. Los límites
 son:
 
-- 255 programas en marcha, y 16 archivos, carpetas, programas, conexiones o puertos
-  abiertos por cada uno. Entre todos, 32 conexiones.
+- 255 programas en marcha, y 16 archivos, carpetas, programas, conexiones, puertos
+  o pines abiertos por cada uno. Entre todos, 32 conexiones.
 - 64 KB de pila por programa.
 - Toda la memoria libre menos 32 MB, que quedan reservados para el kernel. Cada zona mide como
   mucho 128 MB, y ocupa una potencia de dos.

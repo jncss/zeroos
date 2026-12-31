@@ -101,6 +101,7 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/mailbox.rs`   | Requests to the GPU firmware                                 |
 | `src/uart.rs`      | PL011 serial port                                            |
 | `src/gpio.rs`      | Pins and LED                                                 |
+| `src/pins.rs`      | Pins of the connector for the programs                       |
 | `src/mmu.rs`       | Page tables, permissions and caches                          |
 | `src/irq.rs`       | Interrupt controllers and dispatching                        |
 | `src/timer.rs`     | Periodic interrupt, waits and uptime                         |
@@ -164,7 +165,7 @@ starts it again: after 1 second, then 2, then 4, and so on up to 5 minutes, or f
 again if it had been running for a minute. The programs that are started by another program are
 up to it.
 
-There are six examples:
+There are seven examples:
 
 - `hello` prints and sleeps.
 - `files` lists a directory of the microSD card and reads a file from it.
@@ -173,6 +174,8 @@ There are six examples:
   kernel must not let it.
 - `fetch` asks an internet server, `example.com`, for a web page and shows its title.
 - `serve` is a web server, on port 8080.
+- `switch` turns on and off a LED, on GPIO 17, from a web page on port 8081 or with a button, on
+  GPIO 27.
 
 To make a new one, create `programs/src/bin/name.rs`:
 
@@ -231,13 +234,43 @@ Programs can also be servers:
 The port goes on when the Wi-Fi is lost and comes back, and it is free again when the program
 ends. Up to 8 connections can wait to be accepted; the next ones have to try again. To attend to
 several at once, `accept_within(10)` waits for 10 ms at most, and `receive` does not wait if
-`timeout_ms` is 0: `programs/src/bin/serve.rs` is a web server that does so, at
-`http://ADDRESS:8080/`. Keep in mind that anyone on the network can connect to it.
+`timeout_ms` is 0. For web pages, the library already does it:
+
+    use programs::web::{Answer, Server};
+
+    let mut server = Server::open(8080)?;
+    loop {
+        server.attend(1000, |request| match (request.method, request.path) {
+            ("GET", "/") => Answer::page("<h1>Hello</h1>".into()),
+            _ => Answer::not_found(),
+        })?;
+    }
+
+Keep in mind that anyone on the network can connect to a server.
+
+Programs can use the pins of the 40-pin connector too:
+
+    use programs::pin::{Input, Output, Pull};
+
+    let mut led = Output::open(17, false)?;         // GPIO 17, turned off
+    led.set(true);
+    let button = Input::open(27, Pull::Up)?;        // the button goes between the pin and GND
+    if !button.is_high() { /* it is pressed */ }
+
+The pins are GPIO 2 to 13 and 16 to 27; the others belong to the board, to the serial port or to
+what identifies the boards plugged in on top. GPIO 2 and 3 have a fixed resistor that pulls them
+up. Each pin is only for one program at a time. When the
+program ends, even because of an error, or if the kernel stops, the pin is an input again. The
+library checks the level when it is asked to, and `sleep_ms` takes 10 ms at least, so it is not
+for fast signals.
+
+**The pins work at 3.3 V: 5 V damage the board.** Each output gives 16 mA at most, so a LED needs
+a resistor, of 330 ohms for example, and a motor or a relay cannot be connected directly.
 
 All this is done with system calls, described in `programs/src/abi.rs`. The limits are:
 
-- 255 running programs, and 16 open files, directories, programs, connections or ports for each
-  of them. All of them together, 32 connections.
+- 255 running programs, and 16 open files, directories, programs, connections, ports or pins
+  for each of them. All of them together, 32 connections.
 - 64 KB of stack per program.
 - All the free memory except 32 MB, which are reserved for the kernel. Each region is at most
   128 MB, and takes up a power of two.

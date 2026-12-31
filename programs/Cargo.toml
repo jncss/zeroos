@@ -39,3 +39,8 @@ bench = false
 name = "serve"
 test = false
 bench = false
+
+[[bin]]
+name = "switch"
+test = false
+bench = false

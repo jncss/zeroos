@@ -103,6 +103,7 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/mailbox.rs`   | Peticions al firmware de la GPU                               |
 | `src/uart.rs`      | Port sèrie PL011                                              |
 | `src/gpio.rs`      | Pins i LED                                                    |
+| `src/pins.rs`      | Pins del connector per als programes                          |
 | `src/mmu.rs`       | Taules de pàgines, permisos i caches                          |
 | `src/irq.rs`       | Controladors d'interrupcions i despatx                        |
 | `src/timer.rs`     | Interrupció periòdica, esperes i temps d'engegada             |
@@ -166,7 +167,7 @@ més. Si un programa falla (el kernel l'atura, o acaba amb un codi diferent de 0
 torna a engegar: al cap d'1 segon, després de 2, de 4, i així fins a 5 minuts, o d'1 segon un
 altre cop si havia funcionat un minut. Els que engega un altre programa són cosa seva.
 
-N'hi ha sis d'exemple:
+N'hi ha set d'exemple:
 
 - `hello` escriu i dorm.
 - `files` llista una carpeta de la microSD i en llegeix un fitxer.
@@ -175,6 +176,8 @@ N'hi ha sis d'exemple:
   kernel, que no l'ha de deixar.
 - `fetch` demana una pàgina web a un servidor d'internet, `example.com`, i en mostra el títol.
 - `serve` és un servidor web, al port 8080.
+- `switch` encén i apaga un LED, al GPIO 17, des d'una pàgina web al port 8081 o amb un botó, al
+  GPIO 27.
 
 Per fer-ne un de nou, crea `programs/src/bin/nom.rs`:
 
@@ -233,13 +236,44 @@ Els programes també poden ser servidors:
 El port continua obert quan la Wi-Fi es perd i torna, i queda lliure quan el programa acaba. Fins
 a 8 connexions poden esperar que les acceptin; les següents ho han de tornar a provar. Per
 atendre'n unes quantes alhora, `accept_within(10)` espera 10 ms com a màxim, i `receive` no
-espera si `timeout_ms` és 0: `programs/src/bin/serve.rs` és un servidor web que ho fa, a
-`http://ADREÇA:8080/`. Tingueu en compte que s'hi pot connectar qualsevol de la xarxa.
+espera si `timeout_ms` és 0. Per a pàgines web, la biblioteca ja ho fa:
+
+    use programs::web::{Answer, Server};
+
+    let mut server = Server::open(8080)?;
+    loop {
+        server.attend(1000, |request| match (request.method, request.path) {
+            ("GET", "/") => Answer::page("<h1>Hola</h1>".into()),
+            _ => Answer::not_found(),
+        })?;
+    }
+
+Tingues en compte que qualsevol de la xarxa es pot connectar a un servidor.
+
+Els programes també poden fer servir els pins del connector de 40:
+
+    use programs::pin::{Input, Output, Pull};
+
+    let mut led = Output::open(17, false)?;         // GPIO 17, apagat
+    led.set(true);
+    let button = Input::open(27, Pull::Up)?;        // el botó va entre el pin i GND
+    if !button.is_high() { /* està premut */ }
+
+Els pins són els GPIO del 2 al 13 i del 16 al 27; els altres són de la placa, del port sèrie o del
+que identifica les plaques que s'hi endollen a sobre. El 2 i el 3 tenen una resistència fixa cap
+amunt. Cada pin només és d'un programa alhora. Quan
+el programa acaba, encara que sigui per un error, o si el kernel s'atura, el pin torna a ser una
+entrada. La biblioteca mira el nivell quan se li demana, i `sleep_ms` triga com a mínim 10 ms: no
+serveix per a senyals ràpids.
+
+**Els pins van a 3,3 V: 5 V fan malbé la placa.** Cada sortida dona com a molt 16 mA: un LED
+necessita una resistència, per exemple de 330 ohms, i un motor o un relé no s'hi poden connectar
+directament.
 
 Tot això es fa amb crides al kernel, descrites a `programs/src/abi.rs`. Els límits són:
 
-- 255 programes en marxa, i 16 fitxers, carpetes, programes, connexions o ports
-  oberts per cadascun. Entre tots, 32 connexions.
+- 255 programes en marxa, i 16 fitxers, carpetes, programes, connexions, ports o
+  pins oberts per cadascun. Entre tots, 32 connexions.
 - 64 KB de pila per programa.
 - Tota la memòria lliure menys 32 MB, que queden reservats per al kernel. Cada zona fa
   com a molt 128 MB, i ocupa una potència de dos.

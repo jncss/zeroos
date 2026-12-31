@@ -8,8 +8,8 @@
 //! root of the microSD card and are separated by `/`. The ones that could give away the
 //! password of the Wi-Fi network cannot be used: see `Error::Forbidden`.
 //!
-//! Files, directories, started programs, connections and ports are identified by a number given
-//! by the kernel, which is valid until `CLOSE` is called or the program ends.
+//! Files, directories, started programs, connections, ports and pins are identified by a number
+//! given by the kernel, which is valid until `CLOSE` is called or the program ends.
 
 /// Ends the program. x0: exit code, 0 if everything went well.
 pub const EXIT: usize = 0;
@@ -51,7 +51,7 @@ pub const START: usize = 11;
 pub const WAIT: usize = 12;
 /// Forgets a number. x0: number. If it belongs to a program, it does not stop it. If it
 /// belongs to a connection, it ends once everything has been sent. If it belongs to a port, the
-/// connections that have not been accepted end too.
+/// connections that have not been accepted end too. If it belongs to a pin, it is an input again.
 pub const CLOSE: usize = 13;
 
 /// Waits until the board is connected to the network. x0: maximum wait, in milliseconds.
@@ -81,6 +81,22 @@ pub const ACCEPT: usize = 20;
 /// Returns who is at the other end of a connection. x0: number. The address is as in `ADDRESS`,
 /// and the port is in the 16 bits above it.
 pub const REMOTE: usize = 21;
+
+/// Reserves a pin of the 40-pin connector. x0: GPIO number, from 2 to 13 or from 16 to 27; x1: one
+/// of the following modes. Returns the number.
+pub const OPEN_PIN: usize = 22;
+/// Returns the level of a pin: 1 if it is high or 0 if it is low. x0: number.
+pub const READ_PIN: usize = 23;
+/// Changes the level of an output. x0: number; x1: 1 for high or 0 for low.
+pub const WRITE_PIN: usize = 24;
+
+/// Input, without any resistor or with one inside the chip.
+pub const PIN_INPUT: usize = 0;
+pub const PIN_PULL_UP: usize = 1;
+pub const PIN_PULL_DOWN: usize = 2;
+/// Output, with its first level.
+pub const PIN_LOW: usize = 3;
+pub const PIN_HIGH: usize = 4;
 
 /// What is written in a single call comes out together, not mixed with anything else.
 pub const MAX_WRITE: usize = 256;
@@ -114,9 +130,10 @@ pub enum Error {
     Refused,
     /// The connection has been lost.
     Lost,
-    /// Programs cannot open `system`, anything whose name starts with a dot, nor the settings.
+    /// Programs cannot open `system`, anything whose name starts with a dot, the settings, nor the
+    /// pins that the board needs.
     Forbidden,
-    /// Another program, or the kernel, already uses the port.
+    /// Another program, or the kernel, already uses the port or the pin.
     InUse,
 }
 
