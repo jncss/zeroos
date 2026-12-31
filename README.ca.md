@@ -38,9 +38,8 @@ Tot queda ordenat així:
 Per actualitzar ZeroOS, substitueix la carpeta `system`. De tant en tant també poden canviar
 el `config.txt` o els programes d'exemple.
 
-Ha de sortir el text a la pantalla, amb la llista de fitxers de la microSD, i el LED
-verd ha de fer un cicle per segon. Si el LED parpelleja però no surt res, el problema és a
-la pantalla; si no parpelleja, el kernel no ha arrencat.
+Ha de sortir el text a la pantalla, i el LED verd ha de quedar encès. Si no surt res, la consola
+sèrie diu si el kernel ha arrencat.
 
 ### Consola sèrie (opcional)
 

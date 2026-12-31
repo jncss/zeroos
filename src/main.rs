@@ -89,7 +89,7 @@ extern "C" fn kernel_main() -> ! {
     }
 
     uart::init();
-    gpio::led_init();
+    gpio::turn_on_led();
     let framebuffer = screen::init();
     // Never beyond what the MMU maps, even if the firmware offers more.
     let ram_end = mailbox::arm_memory_end().map_or(mmu::RAM_END, |end| end.min(mmu::RAM_END));
@@ -128,7 +128,6 @@ extern "C" fn kernel_main() -> ! {
         assert!(sched::spawn("trial", trial::watch));
     }
     assert!(sched::spawn("beat", hang::beat));
-    assert!(sched::spawn("led", blink));
     assert!(sched::spawn("init", move || {
         let card = sd::Card::new(sd_clock).map_err(fat::Error::from);
         let card = card.and_then(fat::mount);
@@ -145,16 +144,6 @@ extern "C" fn kernel_main() -> ! {
         }
     }));
     sched::run()
-}
-
-/// Task: blinks the LED.
-fn blink() {
-    loop {
-        gpio::led_set(true);
-        sched::sleep_ms(500);
-        gpio::led_set(false);
-        sched::sleep_ms(500);
-    }
 }
 
 /// Task: starts the Wi-Fi and keeps the connection to the network in `settings.txt`.

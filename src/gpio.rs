@@ -70,11 +70,8 @@ pub fn level(pin: u32) -> bool {
     mmio::read(GPLEV0 + (pin / 32) as usize * 4) >> (pin % 32) & 1 != 0
 }
 
-pub fn led_init() {
-    led_set(false);
+/// It is the only light of the board: it tells that the kernel has started.
+pub fn turn_on_led() {
+    set_level(LED, false);
     set_function(LED, Function::Output);
-}
-
-pub fn led_set(on: bool) {
-    set_level(LED, !on);
 }

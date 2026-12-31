@@ -39,9 +39,8 @@ Todo queda ordenado así:
 Para actualizar ZeroOS, sustituye la carpeta `system`. De vez en cuando también pueden
 cambiar el `config.txt` o los programas de ejemplo.
 
-Debe salir el texto en la pantalla, con la lista de archivos de la microSD, y el LED verde
-debe hacer un ciclo por segundo. Si el LED parpadea pero no sale nada, el problema está en la
-pantalla; si no parpadea, el kernel no ha arrancado.
+Debe salir el texto en la pantalla, y el LED verde debe quedarse encendido. Si no sale nada, la
+consola serie dice si el kernel ha arrancado.
 
 ### Consola serie (opcional)
 

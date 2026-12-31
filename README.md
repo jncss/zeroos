@@ -36,9 +36,8 @@ Everything is laid out like this:
 To update ZeroOS, replace the `system` directory. Now and then, `config.txt` or the example
 programs may also change.
 
-The text should show up on the screen, with the list of files on the microSD card, and the
-green LED should blink once per second. If the LED blinks but nothing shows up, the problem
-is the screen; if it does not blink, the kernel has not booted.
+The text should show up on the screen, and the green LED should stay lit. If nothing shows up, the
+serial console tells whether the kernel has booted.
 
 ### Serial console (optional)
 
