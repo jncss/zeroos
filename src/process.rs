@@ -99,7 +99,10 @@ impl From<fat::Error> for abi::Error {
             | fat::Error::Corrupt
             // Programs cannot write.
             | fat::Error::DifferentSize
-            | fat::Error::NotWritten => Self::Card,
+            | fat::Error::NotWritten
+            | fat::Error::NotWritable
+            | fat::Error::BadName
+            | fat::Error::Full => Self::Card,
         }
     }
 }

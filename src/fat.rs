@@ -1,8 +1,9 @@
 //! FAT32 file system.
 //!
-//! The only way to write is to replace the content of a file with another one of the same
-//! size. The structure of the file system is never touched, so it cannot be damaged, not even
-//! if the power is cut.
+//! There are two ways to write: `replace`, which keeps the size of the file and never touches
+//! the structure of the file system, and `write`, which can also create files.
+
+mod write;
 
 use crate::{
     lock::Mutex,
@@ -33,6 +34,9 @@ pub enum Error {
     NoMemory,
     DifferentSize,
     NotWritten,
+    NotWritable,
+    BadName,
+    Full,
 }
 
 impl From<sd::Error> for Error {
@@ -54,6 +58,9 @@ impl fmt::Display for Error {
             Error::NoMemory => "not enough memory",
             Error::DifferentSize => "the new content does not have the same size",
             Error::NotWritten => "the card does not keep what is written",
+            Error::NotWritable => "this file system cannot be written",
+            Error::BadName => "the name is not valid",
+            Error::Full => "there is no space left",
         })
     }
 }
@@ -63,12 +70,21 @@ pub struct Entry {
     pub is_directory: bool,
     pub size: usize,
     first_cluster: u32,
+    /// Where it is in its directory, in bytes.
+    position: usize,
 }
 
 struct Volume {
     card: sd::Card,
     /// First block of the allocation table.
     table_start: u32,
+    /// How many copies of the table there are, one after another, and their size in blocks.
+    tables: u32,
+    table_size: u32,
+    /// Whether all the copies must be the same.
+    is_mirrored: bool,
+    /// Block with the number of free clusters, if there is one.
+    summary: Option<u32>,
     /// Block where cluster 2, the first one, starts.
     data_start: u32,
     blocks_per_cluster: u32,
@@ -128,6 +144,15 @@ pub fn replace(path: &str, content: &[u8]) -> Result<(), Error> {
     })
 }
 
+/// Creates a file, or replaces it with another one of any size. If the power is cut, there
+/// will be either the old file or the new one, whole. `time` is the date it will have, in
+/// seconds since 1970 and local time. Returns `false` if it already had that content.
+///
+/// If somebody has the old file open, what they read from then on may be anything.
+pub fn write(path: &str, content: &[u8], time: Option<u64>) -> Result<bool, Error> {
+    with_volume(|volume| volume.write_file(path, content, time))
+}
+
 /// Opens a file to read it in chunks.
 pub fn open(path: &str) -> Result<File, Error> {
     with_volume(|volume| volume.open_file(path))
@@ -173,7 +198,9 @@ impl Volume {
         let table_size_fat16 = u16_at(&block, 22);
         let blocks = u32_at(&block, 32);
         let table_size = u32_at(&block, 36);
+        let flags = u16_at(&block, 40);
         let root = u32_at(&block, 44) & 0x0FFF_FFFF;
+        let summary = u16_at(&block, 48) as u32;
         if block[510..] != [0x55, 0xAA]
             || bytes_per_block != BLOCK
             || !blocks_per_cluster.is_power_of_two()
@@ -198,6 +225,10 @@ impl Volume {
         Ok(Self {
             card,
             table_start: start + reserved,
+            tables,
+            table_size,
+            is_mirrored: flags & 0x80 == 0,
+            summary: (1..reserved).contains(&summary).then(|| start + summary),
             data_start: start + before_data,
             blocks_per_cluster,
             cluster_limit: clusters + 2,
@@ -213,6 +244,7 @@ impl Volume {
             is_directory: true,
             size: 0,
             first_cluster: self.root,
+            position: 0,
         };
         for name in path.split('/').filter(|name| !name.is_empty()) {
             if !current.is_directory {
@@ -231,35 +263,15 @@ impl Volume {
         let cluster_size = self.cluster_size();
         let runs = self.runs(first_cluster, MAX_DIRECTORY_SIZE.div_ceil(cluster_size))?;
         let data = self.read_runs(&runs, 0, self.blocks(&runs))?;
-
-        let mut entries = Vec::new();
-        let mut long_name = LongName::new();
-        for raw in data.as_chunks::<ENTRY_SIZE>().0 {
-            match (raw[0], raw[11]) {
-                (0, _) => break,                          // no more entries
-                (0xE5, _) => long_name = LongName::new(), // deleted
-                (_, ATTRIBUTE_LONG_NAME) => long_name.add(raw),
-                (_, attributes) => {
-                    let name = long_name.finish(raw).unwrap_or_else(|| short_name(raw));
-                    long_name = LongName::new();
-                    if attributes & ATTRIBUTE_VOLUME_LABEL != 0 || name == "." || name == ".." {
-                        continue;
-                    }
-                    entries.try_reserve(1).map_err(|_| Error::NoMemory)?;
-                    entries.push(Entry {
-                        name,
-                        is_directory: attributes & ATTRIBUTE_DIRECTORY != 0,
-                        size: u32_at(raw, 28) as usize,
-                        first_cluster: (u16_at(raw, 20) as u32) << 16 | u16_at(raw, 26) as u32,
-                    });
-                }
-            }
-        }
-        Ok(entries)
+        parse_entries(&data)
     }
 
     fn open_file(&mut self, path: &str) -> Result<File, Error> {
         let entry = self.find(path)?;
+        self.open_entry(&entry)
+    }
+
+    fn open_entry(&mut self, entry: &Entry) -> Result<File, Error> {
         if entry.is_directory {
             return Err(Error::NotAFile);
         }
@@ -419,6 +431,34 @@ impl Volume {
     }
 }
 
+fn parse_entries(data: &[u8]) -> Result<Vec<Entry>, Error> {
+    let mut entries = Vec::new();
+    let mut long_name = LongName::new();
+    for (index, raw) in data.as_chunks::<ENTRY_SIZE>().0.iter().enumerate() {
+        match (raw[0], raw[11]) {
+            (0, _) => break,                          // no more entries
+            (0xE5, _) => long_name = LongName::new(), // deleted
+            (_, ATTRIBUTE_LONG_NAME) => long_name.add(raw),
+            (_, attributes) => {
+                let name = long_name.finish(raw).unwrap_or_else(|| short_name(raw));
+                long_name = LongName::new();
+                if attributes & ATTRIBUTE_VOLUME_LABEL != 0 || name == "." || name == ".." {
+                    continue;
+                }
+                entries.try_reserve(1).map_err(|_| Error::NoMemory)?;
+                entries.push(Entry {
+                    name,
+                    is_directory: attributes & ATTRIBUTE_DIRECTORY != 0,
+                    size: u32_at(raw, 28) as usize,
+                    first_cluster: (u16_at(raw, 20) as u32) << 16 | u16_at(raw, 26) as u32,
+                    position: index * ENTRY_SIZE,
+                });
+            }
+        }
+    }
+    Ok(entries)
+}
+
 /// Long name, split into pieces of 13 UTF-16 characters placed before the file entry, from
 /// last to first.
 struct LongName {
@@ -456,10 +496,7 @@ impl LongName {
 
     /// The name, if it is complete and matches the entry `raw`.
     fn finish(&self, raw: &[u8]) -> Option<String> {
-        let checksum = raw[..11]
-            .iter()
-            .fold(0u8, |sum, &byte| sum.rotate_right(1).wrapping_add(byte));
-        if self.piece != 1 || self.checksum != checksum {
+        if self.piece != 1 || self.checksum != checksum(raw) {
             return None;
         }
         let length = self.units.iter().position(|&unit| unit == 0);
@@ -467,6 +504,12 @@ impl LongName {
             &self.units[..length.unwrap_or(self.units.len())],
         ))
     }
+}
+
+/// Number that links the pieces of a long name with the entry of its file.
+fn checksum(raw: &[u8]) -> u8 {
+    let name = raw[..11].iter();
+    name.fold(0, |sum: u8, &byte| sum.rotate_right(1).wrapping_add(byte))
 }
 
 /// Short name, of 8 characters plus a 3-character extension.

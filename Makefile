@@ -95,11 +95,11 @@ build/wifi/%:
 	curl -fL --no-progress-meter -o $@.tmp $(WIFI_URL)/$*
 	mv $@.tmp $@
 
-# Sends the kernel to a board through the network: make update BOARD=192.168.1.50
-update: $(IMG) build/update
+# Sends the kernel and the programs to a board through the network: make update BOARD=192.168.1.50
+update: $(IMG) $(PROGRAMS) build/update
 	@test -n "$(BOARD)" || { echo "which board? make update BOARD=192.168.1.50"; exit 1; }
 	@test -f $(KEY) || { echo "there is no key: create it with \"make key\""; exit 1; }
-	@build/update $(BOARD) $(IMG) $(KEY)
+	@build/update $(BOARD) $(KEY) $(IMG) $(PROGRAMS)
 
 build/update: tools/update.rs src/update.rs src/crypto.rs
 	@mkdir -p $(@D)

@@ -9,7 +9,7 @@
 use crate::crypto;
 use alloc::{format, string::String};
 
-/// Largest kernel: what is set aside for it on the card.
+/// Largest file. For the kernel, it is what is set aside for it on the card.
 pub const MAX_SIZE: usize = 1 << 20;
 
 pub type Number = [u8; 16];
@@ -17,17 +17,30 @@ pub type Signature = [u8; 32];
 
 /// What is asked for. It is part of the signature, so that one cannot be used as another.
 #[derive(Clone, Copy, PartialEq)]
-pub enum Action {
+pub enum Action<'a> {
     Install,
     Confirm,
+    /// Write a program, whose file has this name.
+    Program(&'a str),
+    Restart,
 }
 
 pub fn sign(key: &str, action: Action, number: &Number, content: &[u8]) -> Signature {
-    let action: &[u8] = match action {
-        Action::Install => b"zeroos install\n",
-        Action::Confirm => b"zeroos confirm\n",
+    let (action, name) = match action {
+        Action::Install => ("install", ""),
+        Action::Confirm => ("confirm", ""),
+        Action::Program(name) => ("program ", name),
+        Action::Restart => ("restart", ""),
     };
-    crypto::hmac_sha256(key.as_bytes(), &[action, number, content])
+    let action = format!("zeroos {action}{name}\n");
+    crypto::hmac_sha256(key.as_bytes(), &[action.as_bytes(), number, content])
+}
+
+/// Tells whether a file can be a program. In particular, it cannot be in another directory.
+pub fn is_program(name: &str) -> bool {
+    let is_valid = |byte: u8| byte.is_ascii_alphanumeric() || b"-_".contains(&byte);
+    let name = name.strip_suffix(".elf").unwrap_or_default();
+    (1..=32).contains(&name.len()) && name.bytes().all(is_valid)
 }
 
 pub struct Guard {

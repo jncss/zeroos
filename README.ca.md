@@ -57,52 +57,53 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 
 ## Estructura
 
-| Fitxer            | Què fa                                                   |
-| ----------------- | -------------------------------------------------------- |
-| `src/boot.s`      | Entrada de tots els nuclis, EL2→EL1, pila, .bss, vectors |
-| `src/main.rs`     | `kernel_main`, les tasques, excepcions i panics          |
-| `src/smp.rs`      | Arrencada i aturada dels nuclis 1-3                      |
-| `src/heap.rs`     | Memòria dinàmica                                         |
-| `src/sched.rs`    | Planificador de tasques                                  |
-| `src/lock.rs`     | Exclusió mútua entre nuclis i entre tasques              |
-| `src/sd.rs`       | Lectura i escriptura de blocs de la microSD              |
-| `src/sdhost.rs`   | Controlador de la microSD                                |
-| `src/wifi.rs`     | Ordres al firmware del xip Wi-Fi                         |
-| `src/net.rs`      | Xarxa: ARP, IPv4 i resposta als pings                    |
-| `src/tcp.rs`      | Connexions TCP                                           |
-| `src/web.rs`      | Servidor web: estat de la placa i actualitzacions        |
-| `src/dns.rs`      | Cerca de l'adreça d'un nom d'internet                    |
-| `src/ntp.rs`      | Petició de l'hora a un servidor d'internet               |
-| `src/clock.rs`    | Data i hora                                              |
-| `src/zone.rs`     | Zones horàries i horari d'estiu                          |
-| `src/dhcp.rs`     | Petició i renovació de l'adreça IP                       |
-| `src/wpa.rs`      | Negociació de claus amb la xarxa Wi-Fi (WPA2)            |
-| `src/crypto.rs`   | SHA-1, SHA-256, HMAC, PBKDF2 i AES                       |
-| `src/random.rs`   | Generador de números a l'atzar del xip                   |
-| `src/settings.rs` | Lectura de `settings.txt`                                |
-| `src/scan.rs`     | Lectura de les xarxes Wi-Fi trobades                     |
-| `src/chip.rs`     | Identificació i arrencada del xip Wi-Fi                  |
-| `src/sdio.rs`     | Comunicació amb dispositius SDIO                         |
-| `src/emmc.rs`     | Controlador del xip Wi-Fi                                |
-| `src/fat.rs`      | Lectura i substitució de fitxers en FAT32                |
-| `src/process.rs`  | Execució de programes i crides al kernel                 |
-| `src/space.rs`    | Memòria que veu cada programa                            |
-| `src/elf.rs`      | Lectura d'executables ELF                                |
-| `programs/`       | Els programes i la seva biblioteca                       |
-| `src/console.rs`  | `println!`, cap a la pantalla i la UART                  |
-| `src/screen.rs`   | Pantalla de text per HDMI                                |
-| `src/restart.rs`  | Reinici de la placa i el seu watchdog                    |
-| `src/trial.rs`    | Instal·lació i prova d'un altre kernel                   |
-| `src/update.rs`   | Signatura de les actualitzacions                         |
-| `tools/update.rs` | Programa de l'ordinador que envia les actualitzacions    |
-| `src/mailbox.rs`  | Peticions al firmware de la GPU                          |
-| `src/uart.rs`     | Port sèrie PL011                                         |
-| `src/gpio.rs`     | Pins i LED                                               |
-| `src/mmu.rs`      | Taules de pàgines, permisos i caches                     |
-| `src/irq.rs`      | Controladors d'interrupcions i despatx                   |
-| `src/timer.rs`    | Interrupció periòdica, esperes i temps d'engegada        |
-| `linker.ld`       | Mapa de memòria (kernel a 0x80000)                       |
-| `sd/config.txt`   | Configuració del firmware                                |
+| Fitxer             | Què fa                                                   |
+| ------------------ | -------------------------------------------------------- |
+| `src/boot.s`       | Entrada de tots els nuclis, EL2→EL1, pila, .bss, vectors |
+| `src/main.rs`      | `kernel_main`, les tasques, excepcions i panics          |
+| `src/smp.rs`       | Arrencada i aturada dels nuclis 1-3                      |
+| `src/heap.rs`      | Memòria dinàmica                                         |
+| `src/sched.rs`     | Planificador de tasques                                  |
+| `src/lock.rs`      | Exclusió mútua entre nuclis i entre tasques              |
+| `src/sd.rs`        | Lectura i escriptura de blocs de la microSD              |
+| `src/sdhost.rs`    | Controlador de la microSD                                |
+| `src/wifi.rs`      | Ordres al firmware del xip Wi-Fi                         |
+| `src/net.rs`       | Xarxa: ARP, IPv4 i resposta als pings                    |
+| `src/tcp.rs`       | Connexions TCP                                           |
+| `src/web.rs`       | Servidor web: estat de la placa i actualitzacions        |
+| `src/dns.rs`       | Cerca de l'adreça d'un nom d'internet                    |
+| `src/ntp.rs`       | Petició de l'hora a un servidor d'internet               |
+| `src/clock.rs`     | Data i hora                                              |
+| `src/zone.rs`      | Zones horàries i horari d'estiu                          |
+| `src/dhcp.rs`      | Petició i renovació de l'adreça IP                       |
+| `src/wpa.rs`       | Negociació de claus amb la xarxa Wi-Fi (WPA2)            |
+| `src/crypto.rs`    | SHA-1, SHA-256, HMAC, PBKDF2 i AES                       |
+| `src/random.rs`    | Generador de números a l'atzar del xip                   |
+| `src/settings.rs`  | Lectura de `settings.txt`                                |
+| `src/scan.rs`      | Lectura de les xarxes Wi-Fi trobades                     |
+| `src/chip.rs`      | Identificació i arrencada del xip Wi-Fi                  |
+| `src/sdio.rs`      | Comunicació amb dispositius SDIO                         |
+| `src/emmc.rs`      | Controlador del xip Wi-Fi                                |
+| `src/fat.rs`       | Lectura i substitució de fitxers en FAT32                |
+| `src/fat/write.rs` | Creació i substitució de fitxers FAT32 de qualsevol mida |
+| `src/process.rs`   | Execució de programes i crides al kernel                 |
+| `src/space.rs`     | Memòria que veu cada programa                            |
+| `src/elf.rs`       | Lectura d'executables ELF                                |
+| `programs/`        | Els programes i la seva biblioteca                       |
+| `src/console.rs`   | `println!`, cap a la pantalla i la UART                  |
+| `src/screen.rs`    | Pantalla de text per HDMI                                |
+| `src/restart.rs`   | Reinici de la placa i el seu watchdog                    |
+| `src/trial.rs`     | Instal·lació i prova d'un altre kernel                   |
+| `src/update.rs`    | Signatura de les actualitzacions                         |
+| `tools/update.rs`  | Programa de l'ordinador que envia les actualitzacions    |
+| `src/mailbox.rs`   | Peticions al firmware de la GPU                          |
+| `src/uart.rs`      | Port sèrie PL011                                         |
+| `src/gpio.rs`      | Pins i LED                                               |
+| `src/mmu.rs`       | Taules de pàgines, permisos i caches                     |
+| `src/irq.rs`       | Controladors d'interrupcions i despatx                   |
+| `src/timer.rs`     | Interrupció periòdica, esperes i temps d'engegada        |
+| `linker.ld`        | Mapa de memòria (kernel a 0x80000)                       |
+| `sd/config.txt`    | Configuració del firmware                                |
 
 La MMU fa un mapa d'identitat: codi només executable, constants només de lectura i
 dades no executables. L'adreça 0 i la pàgina de sota la pila no estan mapejades,
@@ -214,15 +215,17 @@ Fa servir la primera partició FAT32, admet noms llargs i no distingeix majúscu
 minúscules. Cal cridar abans `fat::mount`, i tot plegat només funciona des de tasques.
 `read` carrega el fitxer sencer a la memòria; per llegir-lo a trossos hi ha `fat::open`.
 
-`fat::replace` escriu: substitueix el contingut d'un fitxer per un altre d'exactament la
-mateixa mida, i ho comprova. No pot crear, esborrar ni canviar de mida els fitxers, de
-manera que l'estructura del sistema de fitxers no es toca mai, ni tan sols si es talla el
-corrent. Els programes només poden llegir.
+Hi ha dues maneres d'escriure. `fat::replace` substitueix el contingut d'un fitxer per un
+altre d'exactament la mateixa mida, sense tocar l'estructura del sistema de fitxers.
+`fat::write` crea un fitxer, o el substitueix per un altre de qualsevol mida: el contingut
+nou s'escriu en espai lliure i només després ocupa el lloc de l'antic, de manera que, si es
+talla el corrent, sempre hi ha un fitxer sencer, l'antic o el nou. Totes dues comproven el
+que escriuen. Els programes només poden llegir.
 
 ## Actualitzar per xarxa
 
-Quan la placa està connectada al Wi-Fi, el kernel es pot actualitzar sense treure la
-microSD. Primer crea una clau, una sola vegada:
+Quan la placa està connectada al Wi-Fi, el kernel i els programes es poden actualitzar sense
+treure la microSD. Primer crea una clau, una sola vegada:
 
     make key
 
@@ -232,8 +235,10 @@ d'aquí:
 
     make update BOARD=192.168.1.42
 
-Compila el kernel i l'envia. La placa el comprova, l'escriu a la targeta, es reinicia per
-provar-lo i, si l'ordinador s'hi pot tornar a connectar, se'l queda. Tarda menys d'un minut.
+Compila el kernel i els programes i els envia. Si el kernel ha canviat, la placa el
+comprova, l'escriu a la targeta, es reinicia per provar-lo i, si l'ordinador s'hi pot tornar
+a connectar, se'l queda. Després escriu els programes que hagin canviat i es reinicia un
+altre cop per executar-los. En total tarda menys d'un minut.
 
 La targeta té dos kernels, `system/kernel-a.img` i `system/kernel-b.img`, d'1 MB cadascun.
 El nou s'escriu sempre al lloc del que no es fa servir, de manera que la placa pot arrencar
@@ -243,12 +248,12 @@ placa abans de 15 segons amb l'anterior; si no es confirma, la placa hi torna so
 endollar.
 
 Només pot actualitzar la placa qui tingui la clau: cada actualització va signada i no es pot
-repetir. No va xifrada, però el kernel no té res de secret. Com la contrasenya, la clau la
-poden llegir qui tingui la targeta i els programes. Sense `update.key` al `settings.txt`, la
-placa no accepta actualitzacions.
+repetir. No va xifrada, però ni el kernel ni els programes tenen res de secret. Com la
+contrasenya, la clau la poden llegir qui tingui la targeta i els programes. Sense
+`update.key` al `settings.txt`, la placa no accepta actualitzacions.
 
-Només s'actualitza el kernel: els programes, la configuració i el firmware s'han de
-continuar copiant a la targeta.
+Els programes que ja no són al projecte no s'esborren de la targeta. La configuració i el
+firmware s'han de continuar copiant a mà.
 
 ## Wi-Fi
 

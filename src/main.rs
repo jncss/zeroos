@@ -49,7 +49,6 @@ use alloc::{format, string::String, sync::Arc, vec::Vec};
 use clock::Moment;
 use core::{
     arch::{asm, global_asm},
-    convert::Infallible,
     hint::black_box,
     panic::PanicInfo,
     sync::atomic::{
@@ -247,23 +246,39 @@ fn show_card(clock: Option<u32>, is_trial: bool) -> Result<(), fat::Error> {
 
 /// Task: starts the Wi-Fi and keeps the connection to the network in `settings.txt`.
 fn start_wifi(clock: Option<u32>) {
-    let chip = match wifi::identify(clock) {
-        Ok(chip) => chip,
-        Err(error) => return println!("wifi: {error}\nwifi: {}", wifi::Pins),
-    };
+    /// Time that the chip is off before each attempt to start it. If the board is unplugged
+    /// for just a moment, the chip keeps some charge and may start badly.
+    const OFF_MS: [u64; 4] = [200, 1_000, 3_000, 10_000];
+    let settings = read_settings();
+    for (attempt, off_ms) in (1..).zip(OFF_MS) {
+        let error = match start_chip(clock, off_ms, settings.as_ref()) {
+            Ok(wifi) => {
+                if let Some(settings) = settings {
+                    stay_connected(wifi, &settings);
+                }
+                return;
+            }
+            Err(error) => error,
+        };
+        if !error.is_temporary() || attempt == OFF_MS.len() {
+            return println!("wifi: {error}\nwifi: {}", wifi::Pins);
+        }
+        println!("wifi: {error}; restarting the chip");
+    }
+}
+
+/// Turns on the chip, identifies it, and starts its firmware.
+fn start_chip(
+    clock: Option<u32>,
+    off_ms: u64,
+    settings: Option<&Settings>,
+) -> Result<Wifi, wifi::Error> {
+    let chip = wifi::identify(clock, off_ms)?;
     println!(
         "wifi: chip {}, revision {} (SDIO {:04x}:{:04x})",
         chip.id, chip.revision, chip.vendor, chip.model
     );
-    let settings = read_settings();
-    match show_wifi(chip, settings.as_ref()) {
-        Ok(wifi) => {
-            if let Some(settings) = settings {
-                stay_connected(wifi, &settings);
-            }
-        }
-        Err(error) => println!("wifi: {error}"),
-    }
+    show_wifi(chip, settings)
 }
 
 fn read_settings() -> Option<Settings> {
@@ -342,8 +357,10 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
                     network.name, network.channel, network.signal
                 );
                 (wait, rejections) = (MIN_WAIT_MS, 0);
-                let Err(error) = serve_network(&mut wifi, settings, &mut server);
-                error
+                match serve_network(&mut wifi, settings, &mut server) {
+                    Ok(()) => return,
+                    Err(error) => error,
+                }
             }
             Err(error) => error,
         };
@@ -360,12 +377,14 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
 }
 
 /// Takes an IP address, or asks for one, answers pings, sets the clock, shows a web page and
-/// receives updates. It only ends if the connection is lost.
+/// receives updates. It only ends if the connection is lost or the board is about to restart.
 fn serve_network(
     wifi: &mut Wifi,
     settings: &Settings,
     server: &mut web::Server,
-) -> Result<Infallible, wifi::Error> {
+) -> Result<(), wifi::Error> {
+    /// How often it checks whether the board is about to restart.
+    const CHECK_MS: u64 = 100;
     let mut host = net::Host::new(
         wifi.mac_address(),
         settings.address,
@@ -376,7 +395,7 @@ fn serve_network(
     let zone = settings.zone;
     let mut board = Board { zone };
     let mut has_visitors = false;
-    loop {
+    while !restart::is_coming() {
         let now = timer::uptime_ms();
         let visitor = server.serve(host.connections(), now, &mut board);
         if let Some(visitor) = visitor
@@ -399,10 +418,13 @@ fn serve_network(
             }
         }
         let deadline = host.deadline().min(server.deadline(host.connections()));
+        let deadline = deadline.min(now + CHECK_MS);
         if let Some(frame) = wifi.receive_frame(deadline)? {
             host.receive(&frame, timer::uptime_ms());
         }
     }
+    wifi.leave();
+    Ok(())
 }
 
 /// What the web server shows and does.
@@ -440,12 +462,34 @@ impl Site for Board {
         trial::status()
     }
 
-    fn install(&mut self, kernel: Vec<u8>) -> bool {
-        trial::install(kernel)
+    fn install(&mut self, kernel: Vec<u8>) -> Result<bool, String> {
+        trial::install(kernel).map_err(|error| format!("{error}"))
     }
 
     fn confirm(&mut self) -> Result<(), String> {
         trial::confirm().map_err(|error| format!("{error}"))
+    }
+
+    fn write_program(&mut self, name: &str, content: &[u8]) -> Result<bool, String> {
+        if !trial::is_idle() {
+            return Err(format!("{}", trial::Error::Busy));
+        }
+        let time = clock::at(timer::uptime_ms()).map(|time| {
+            let (_, offset) = self.zone.at(time);
+            time.saturating_add_signed(offset)
+        });
+        let path = format!("{PROGRAMS}/{name}");
+        let result = fat::write(&path, content, time);
+        match &result {
+            Ok(true) => println!("update: {path} written, {} KB", content.len() >> 10),
+            Ok(false) => {}
+            Err(error) => println!("update: {path}: {error}"),
+        }
+        result.map_err(|error| format!("{path}: {error}"))
+    }
+
+    fn restart(&mut self) -> Result<(), String> {
+        trial::restart().map_err(|error| format!("{error}"))
     }
 }
 

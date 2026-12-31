@@ -2,7 +2,10 @@
 //! if the kernel stops attending to it.
 
 use crate::{irq, mmio};
-use core::hint::spin_loop;
+use core::{
+    hint::spin_loop,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
 
 const CONTROL: usize = mmio::POWER + 0x1C;
 const STATUS: usize = mmio::POWER + 0x20;
@@ -26,6 +29,17 @@ const STATUS_PARTITION: u32 = 0x555;
 const TICKS_PER_SECOND: u32 = 1 << 16;
 const WATCHDOG_TICKS: u32 = 15 * TICKS_PER_SECOND;
 const NOW_TICKS: u32 = 10;
+
+static IS_COMING: AtomicBool = AtomicBool::new(false);
+
+/// Tells the other tasks that the board is about to restart.
+pub fn announce() {
+    IS_COMING.store(true, Relaxed);
+}
+
+pub fn is_coming() -> bool {
+    IS_COMING.load(Relaxed)
+}
 
 /// From here on, if `feed_watchdog` is not called at least every 15 seconds, the board
 /// restarts.

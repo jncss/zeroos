@@ -14,6 +14,8 @@ pub struct Network {
     /// Address of the access point.
     pub address: [u8; 6],
     pub channel: u8,
+    /// The same channel, with the band and the width, in the format of the firmware.
+    pub radio_channel: Option<u16>,
     /// Strength, in dBm: the closer to zero, the stronger.
     pub signal: i16,
     pub security: Security,
@@ -131,9 +133,10 @@ fn parse_network(record: &[u8]) -> Option<Network> {
 
     let name_size = (*record.get(NAME_SIZE)? as usize).min(MAX_NAME);
     let name = record.get(NAME..)?.get(..name_size)?;
+    let radio_channel = u16::from_le_bytes(bytes(record, RADIO_CHANNEL)?);
     // 802.11n networks tell the channel separately.
     let channel = match *record.get(CONTROL_CHANNEL)? {
-        0 => *record.get(RADIO_CHANNEL)?,
+        0 => radio_channel as u8,
         channel => channel,
     };
     let has_key = u16::from_le_bytes(bytes(record, CAPABILITIES)?) & HAS_KEY != 0;
@@ -146,10 +149,31 @@ fn parse_network(record: &[u8]) -> Option<Network> {
         name: readable(name),
         address: bytes(record, ADDRESS)?,
         channel,
+        radio_channel: narrow_channel(radio_channel, channel),
         signal: i16::from_le_bytes(bytes(record, SIGNAL)?),
         security,
         rsn,
     })
+}
+
+/// Channel in the 2.4 GHz band, 20 MHz wide: enough for joining a wider network. Firmwares use
+/// one of two formats, and `example` tells which.
+fn narrow_channel(example: u16, channel: u8) -> Option<u16> {
+    const OLD_BAND: u16 = 0xF000;
+    const OLD_BAND_2_4: u16 = 0x2000;
+    const OLD_NARROW: u16 = 0x2B00;
+    const NEW_BAND_AND_WIDTH: u16 = 0xF000;
+    const NEW_NARROW: u16 = 0x1000; // also with 40 MHz
+    let format = if example & OLD_BAND == OLD_BAND_2_4 {
+        OLD_NARROW
+    } else if example & NEW_BAND_AND_WIDTH == NEW_NARROW {
+        NEW_NARROW
+    } else {
+        return None;
+    };
+    (1..=14)
+        .contains(&channel)
+        .then_some(format | channel as u16)
 }
 
 /// The name can be anything: whatever cannot be shown on the screen is removed.

@@ -30,11 +30,14 @@ const MARK: &str = "zeroos.trial";
 const TRIAL_MS: u64 = 180_000;
 /// Time to read the messages before they disappear from the screen.
 const READING_MS: u64 = 5_000;
+/// Time to leave the Wi-Fi network.
+const LEAVING_MS: u64 = 500;
 
 // Values of `STATE`.
 /// This is the usual kernel, and there is nothing going on.
 const USUAL: u32 = 0;
-/// The usual kernel is writing another one, or about to restart with it.
+/// This is the usual kernel, but the board is about to restart, perhaps with another one that
+/// is being written.
 const INSTALLING: u32 = 1;
 const ON_TRIAL: u32 = 2;
 const CONFIRMING: u32 = 3;
@@ -55,6 +58,7 @@ pub enum Error {
     TooLarge(usize),
     NotOnTrial,
     NoMemory,
+    Busy,
 }
 
 impl fmt::Display for Error {
@@ -68,6 +72,7 @@ impl fmt::Display for Error {
             Error::TooLarge(size) => write!(f, "the kernel does not fit in {} KB", size >> 10),
             Error::NotOnTrial => f.write_str("this kernel is not on trial"),
             Error::NoMemory => f.write_str("not enough memory"),
+            Error::Busy => f.write_str("not now: another update is not over yet"),
         }
     }
 }
@@ -122,12 +127,15 @@ fn other_kernel(path: &str) -> Result<&'static str, Error> {
 }
 
 /// Writes a kernel and restarts the board with it, in another task. Returns `false` if it is
-/// not possible now: a kernel on trial would overwrite itself.
-pub fn install(image: Vec<u8>) -> bool {
-    if !change_state(USUAL, INSTALLING) {
-        return false;
+/// already the usual one. A kernel on trial cannot do it: it would overwrite itself.
+pub fn install(image: Vec<u8>) -> Result<bool, Error> {
+    if !is_idle() {
+        return Err(Error::Busy);
     }
-    let is_started = sched::spawn("update", move || {
+    if is_usual(&image) {
+        return Ok(false);
+    }
+    start_task(move || {
         LAST_ERROR.with(|error| *error = None);
         let error = match write(&image) {
             Ok(()) => start(),
@@ -135,12 +143,55 @@ pub fn install(image: Vec<u8>) -> bool {
         };
         println!("update: {error}");
         LAST_ERROR.with(|last| *last = Some(format!("{error}")));
+    })?;
+    Ok(true)
+}
+
+/// Restarts the board, in another task.
+pub fn restart() -> Result<(), Error> {
+    start_task(|| {
+        println!("update: restarting");
+        restart_board()
+    })
+}
+
+/// Restarts the board, leaving time to read the screen and to say goodbye to the network.
+fn restart_board() -> ! {
+    sched::sleep_ms(READING_MS);
+    restart::announce();
+    sched::sleep_ms(LEAVING_MS);
+    restart::restart()
+}
+
+/// Starts a task that ends up restarting the board, unless there is an error.
+fn start_task(task: impl FnOnce() + Send + 'static) -> Result<(), Error> {
+    if !change_state(USUAL, INSTALLING) {
+        return Err(Error::Busy);
+    }
+    let is_started = sched::spawn("update", move || {
+        task();
         STATE.store(USUAL, Release);
     });
     if !is_started {
         STATE.store(USUAL, Release);
+        return Err(Error::NoMemory);
     }
-    is_started
+    Ok(())
+}
+
+/// Tells whether this is the usual kernel and there is nothing going on.
+pub fn is_idle() -> bool {
+    STATE.load(Acquire) == USUAL
+}
+
+/// Tells whether a kernel is the same as the usual one, whose file is filled up with zeros.
+fn is_usual(image: &[u8]) -> bool {
+    let file = kernel_path(false)
+        .and_then(|path| fat::read(&path).map_err(|error| Error::Kernel(path, error)));
+    file.is_ok_and(|file| {
+        let rest = file.strip_prefix(image);
+        rest.is_some_and(|rest| rest.iter().all(|&byte| byte == 0))
+    })
 }
 
 /// Writes a kernel in the place of the one that is not used, ready for `start`. The usual one
@@ -200,8 +251,7 @@ fn start() -> Error {
         return Error::Firmware;
     }
     println!("trial: restarting with {path}");
-    sched::sleep_ms(READING_MS);
-    restart::restart()
+    restart_board()
 }
 
 /// Lines that tell how the update is going.
@@ -251,6 +301,5 @@ pub fn watch() {
         sched::sleep_ms(1000);
     }
     println!("trial: time is over; restarting with the usual kernel");
-    sched::sleep_ms(READING_MS);
-    restart::restart()
+    restart_board()
 }

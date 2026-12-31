@@ -88,6 +88,12 @@ impl Device {
         self.wait_for(CONTROL, FUNCTIONS_READY, 1 << function, timeout_ms)
     }
 
+    /// Stops a function, in case it was running.
+    pub fn disable(&mut self, function: u32) -> Result<(), Cause> {
+        let enabled = self.read_byte(CONTROL, FUNCTIONS_ENABLED)?;
+        self.write_byte(CONTROL, FUNCTIONS_ENABLED, enabled & !(1 << function))
+    }
+
     /// Manufacturer and model. They are in a list of elements with type, size and content.
     pub fn description(&mut self) -> Result<(u16, u16), Cause> {
         const MANUFACTURER: u8 = 0x20;

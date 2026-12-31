@@ -8,7 +8,7 @@ use crate::{
     chip::Chip,
     emmc, fat,
     net::{self, ETHERNET_HEADER},
-    random,
+    println, random,
     scan::{self, Event, Network},
     sched,
     settings::Settings,
@@ -52,14 +52,18 @@ const SCAN_PARTIAL: u32 = 8;
 
 // Events about the connection.
 const EVENT_JOINED: u32 = 0;
+const EVENT_AUTHENTICATED: u32 = 3;
 const EVENT_DEAUTHENTICATED: u32 = 5;
 const EVENT_DEAUTHENTICATED_BY_NETWORK: u32 = 6;
+const EVENT_ASSOCIATED: u32 = 7;
 const EVENT_DISASSOCIATED: u32 = 11;
 const EVENT_DISASSOCIATED_BY_NETWORK: u32 = 12;
 const EVENT_LINK: u32 = 16;
 const LINK_UP: u16 = 1 << 0;
-const EVENTS: [u32; 7] = [
+const EVENTS: [u32; 9] = [
     EVENT_JOINED,
+    EVENT_AUTHENTICATED,
+    EVENT_ASSOCIATED,
     EVENT_DEAUTHENTICATED,
     EVENT_DEAUTHENTICATED_BY_NETWORK,
     EVENT_DISASSOCIATED,
@@ -68,6 +72,8 @@ const EVENTS: [u32; 7] = [
     EVENT_SCAN_RESULT,
 ];
 
+/// Time for the access point to start agreeing on the keys, and to finish.
+const ADMISSION_TIMEOUT_MS: u64 = 5_000;
 const JOIN_TIMEOUT_MS: u64 = 15_000;
 const SEND_TIMEOUT_MS: u64 = 1000;
 const COMMAND_TIMEOUT_MS: u64 = 2000;
@@ -98,6 +104,10 @@ pub enum Cause {
     /// The firmware has rejected a command.
     Refused(i32),
     NoRandom,
+    /// The access point has not let it in, in this step, with this status and reason.
+    NotAdmitted(&'static str, u32, u32),
+    /// The access point has let it in, but it does not start agreeing on the keys.
+    NoKeys,
     /// The network does not show up in the scan.
     NotFound,
     /// The network does not accept WPA2 with a password.
@@ -114,6 +124,14 @@ impl Error {
     /// Whether `settings.txt` most likely needs to be changed.
     pub fn is_settings(&self) -> bool {
         matches!(self.cause, Cause::NoWpa2 | Cause::WrongPassword(_))
+    }
+
+    /// Whether the chip may start if it is turned off and on again.
+    pub fn is_temporary(&self) -> bool {
+        !matches!(
+            self.cause,
+            Cause::NoClock | Cause::Unsupported | Cause::File(_)
+        )
     }
 }
 
@@ -138,6 +156,10 @@ impl fmt::Display for Error {
             Cause::Damaged => write!(f, "it is not identical to the original"),
             Cause::Halted => write!(f, "the firmware has halted"),
             Cause::Refused(status) => write!(f, "the firmware rejects it ({status})"),
+            Cause::NotAdmitted(step, status, reason) => {
+                write!(f, "{step} failed (status {status}, reason {reason})")
+            }
+            Cause::NoKeys => write!(f, "the access point does not start the key handshake"),
             Cause::NoRandom => write!(f, "there are no random numbers"),
             Cause::NotFound => write!(f, "the network was not found"),
             Cause::NoWpa2 => write!(f, "the network does not accept WPA2 with a password"),
@@ -156,6 +178,11 @@ impl fmt::Display for Error {
     }
 }
 
+/// What went wrong in a step of joining, if anything did.
+fn failed_step(step: &'static str, event: &Event) -> Option<Cause> {
+    (event.status != 0).then_some(Cause::NotAdmitted(step, event.status, event.reason))
+}
+
 /// Adds to an error the step in which it happened.
 pub trait Step<T> {
     fn step(self, step: &'static str) -> Result<T, Error>;
@@ -167,10 +194,10 @@ impl<T> Step<T> for Result<T, Cause> {
     }
 }
 
-/// Starts the chip, if needed, and identifies it. `base_hz` is the result of
-/// `mailbox::wifi_clock`. Must be called from a task.
-pub fn identify(base_hz: Option<u32>) -> Result<Chip, Error> {
-    Chip::identify(base_hz.ok_or(Cause::NoClock).step("controller")?)
+/// Starts the chip, after having it turned off for `off_ms`, and identifies it. `base_hz` is
+/// the result of `mailbox::wifi_clock`. Must be called from a task.
+pub fn identify(base_hz: Option<u32>, off_ms: u64) -> Result<Chip, Error> {
+    Chip::identify(base_hz.ok_or(Cause::NoClock).step("controller")?, off_ms)
 }
 
 /// Chip with the firmware running.
@@ -181,6 +208,8 @@ pub struct Wifi {
     request: u16,
     /// Up to which packet number the firmware allows sending, not included.
     window: u8,
+    /// Packets that could not be understood.
+    damaged: usize,
     /// What has arrived while waiting for something else.
     pending: VecDeque<Incoming>,
     own_address: [u8; 6],
@@ -217,18 +246,33 @@ impl Wifi {
             sequence: 0,
             request: 0,
             window: 1,
+            damaged: 0,
             pending: VecDeque::new(),
             own_address: [0; 6],
             connection: None,
         };
-        wifi.load_regulations(&regulations).step(".clm_blob load")?;
-        let address = wifi.variable("cur_etheraddr", 6).step("MAC address")?;
-        wifi.own_address = core::array::from_fn(|i| address[i]);
-        if let Some(country) = country {
-            wifi.set_country(country).step("country")?;
+        let result = wifi.prepare(&regulations, country);
+        if result.is_err() {
+            let (sent, window, damaged) = (wifi.sequence, wifi.window, wifi.damaged);
+            match wifi.chip.state() {
+                Ok(state) => {
+                    println!("wifi: state: {state}; sent {sent}, up to {window}, {damaged} damaged")
+                }
+                Err(_) => println!("wifi: state: the chip does not answer"),
+            }
         }
-        wifi.start_radio().step("radio start")?;
-        Ok(wifi)
+        result.map(|()| wifi)
+    }
+
+    /// First commands to the firmware.
+    fn prepare(&mut self, regulations: &[u8], country: Option<[u8; 2]>) -> Result<(), Error> {
+        self.load_regulations(regulations).step(".clm_blob load")?;
+        let address = self.variable("cur_etheraddr", 6).step("MAC address")?;
+        self.own_address = core::array::from_fn(|i| address[i]);
+        if let Some(country) = country {
+            self.set_country(country).step("country")?;
+        }
+        self.start_radio().step("radio start")
     }
 
     fn start_radio(&mut self) -> Result<(), Cause> {
@@ -313,6 +357,10 @@ impl Wifi {
     /// Finds the network in `settings` and joins it. Returns where it has connected.
     pub fn connect(&mut self, settings: &Settings) -> Result<Network, Error> {
         const SCANS: usize = 3; // some may be missed in a single pass
+        // The access point may not answer the first time: if the board was unplugged, it
+        // still takes it as connected.
+        const JOINS: usize = 3;
+        const RETRY_MS: u64 = 500;
         const STEP: &str = "network connection";
         let mut found = None;
         for _ in 0..SCANS {
@@ -325,12 +373,24 @@ impl Wifi {
             }
         }
         let network = found.ok_or(Cause::NotFound).step(STEP)?;
-        let result = self.join(&network, &settings.password);
-        if result.is_err() {
-            self.connection = None;
-            let _ = self.command(DISCONNECT, true, &[]);
+        for attempt in 1.. {
+            let Err(cause) = self.join(&network, &settings.password) else {
+                break;
+            };
+            self.disconnect();
+            let is_temporary = matches!(
+                cause,
+                Cause::Refused(_) | Cause::NotAdmitted(..) | Cause::NotReady | Cause::NoKeys
+            );
+            let error = Err(cause).step(STEP);
+            if !is_temporary || attempt == JOINS {
+                return error;
+            }
+            if let Err(error) = error {
+                println!("wifi: {error}; trying again");
+            }
+            sched::sleep_ms(RETRY_MS);
         }
-        result.step(STEP)?;
         Ok(network)
     }
 
@@ -350,20 +410,37 @@ impl Wifi {
         self.pending.clear();
         self.start_join(network)?;
 
-        let deadline = timer::uptime_ms() + JOIN_TIMEOUT_MS;
+        let start = timer::uptime_ms();
         let mut is_joined = false;
+        let mut failure = None;
         loop {
-            let result = self.wait(deadline, 2).and_then(|incoming| match incoming {
-                Incoming::Event(event) if event.kind == EVENT_JOINED => match event.status {
-                    0 => {
-                        is_joined = true;
+            let handshake = self.connection.as_ref().map(|c| &c.handshake);
+            let timeout = match handshake.is_some_and(Handshake::has_started) {
+                true => JOIN_TIMEOUT_MS,
+                false => ADMISSION_TIMEOUT_MS,
+            };
+            let result = self
+                .wait(start + timeout, 2)
+                .and_then(|incoming| match incoming {
+                    Incoming::Event(event) if event.kind == EVENT_JOINED => match event.status {
+                        0 => {
+                            is_joined = true;
+                            Ok(())
+                        }
+                        3 => Err(Cause::NotFound),
+                        status => Err(failure.take().unwrap_or(Cause::Refused(status as i32))),
+                    },
+                    // Only the final result counts: the firmware may insist on its own.
+                    Incoming::Event(event) if event.kind == EVENT_AUTHENTICATED => {
+                        failure = failed_step("authentication", &event);
                         Ok(())
                     }
-                    3 => Err(Cause::NotFound),
-                    status => Err(Cause::Refused(status as i32)),
-                },
-                incoming => self.handle(incoming).map(|_| ()),
-            });
+                    Incoming::Event(event) if event.kind == EVENT_ASSOCIATED => {
+                        failure = failed_step("association", &event);
+                        Ok(())
+                    }
+                    incoming => self.handle(incoming).map(|_| ()),
+                });
             let handshake = self.connection.as_ref().map(|c| &c.handshake);
             match result {
                 Ok(()) if is_joined && handshake.is_some_and(Handshake::is_complete) => {
@@ -379,6 +456,8 @@ impl Wifi {
                         cause => cause,
                     });
                 }
+                Err(Cause::NotReady) if is_joined => return Err(Cause::NoKeys),
+                Err(Cause::NotReady) => return Err(failure.unwrap_or(Cause::NotReady)),
                 Err(cause) => return Err(cause),
             }
         }
@@ -412,18 +491,31 @@ impl Wifi {
 
     fn start_join(&mut self, network: &Network) -> Result<(), Cause> {
         const DEFAULT: u32 = u32::MAX;
+        // Like Linux: with the default times, the access point is often missed.
+        const PROBES: u32 = 16;
+        const PROBING_MS: u32 = 320;
+        const LISTENING_MS: u32 = 400;
+        // The country is already known: it can ask, besides listening.
+        self.command(SET_PASSIVE_SCAN, true, &0u32.to_le_bytes())?;
         let mut request = Vec::new();
         request.extend((network.name.len() as u32).to_le_bytes());
         request.extend(network.name.as_bytes());
         request.resize(4 + 32, 0);
         // How to look for it: type, probes and times.
         request.extend([0xFF, 0, 0, 0]);
-        for _ in 0..4 {
-            request.extend(DEFAULT.to_le_bytes());
+        for value in [PROBES, PROBING_MS, LISTENING_MS, DEFAULT] {
+            request.extend(value.to_le_bytes());
         }
         request.extend(network.address);
         request.extend([0; 2]);
-        request.extend([0; 4]); // on all channels
+        match network.radio_channel {
+            Some(channel) => {
+                request.extend(1u32.to_le_bytes());
+                request.extend(channel.to_le_bytes());
+                request.extend([0; 2]);
+            }
+            None => request.extend([0; 4]), // on all channels
+        }
         self.set_variable("join", &request)
     }
 
@@ -442,10 +534,25 @@ impl Wifi {
 
     fn close_on_error<T>(&mut self, result: Result<T, Cause>) -> Result<T, Error> {
         if result.is_err() {
-            self.connection = None;
-            let _ = self.command(DISCONNECT, true, &[]);
+            self.disconnect();
         }
         result.step("connection")
+    }
+
+    /// Says goodbye to the network. Otherwise, the access point would take the board as
+    /// connected for some time, and might not answer when it wants to join again.
+    pub fn leave(&mut self) {
+        self.disconnect();
+    }
+
+    fn disconnect(&mut self) {
+        const LEAVING: u32 = 3;
+        let address = self.connection.take().map(|c| c.access_address);
+        let mut request = Vec::from(LEAVING.to_le_bytes());
+        request.extend(address.unwrap_or_default());
+        request.extend([0; 2]);
+        // It fails if it was not connected.
+        let _ = self.command(DISCONNECT, true, &request);
     }
 
     fn poll_frame(&mut self, deadline: u64) -> Result<Option<Vec<u8>>, Cause> {
@@ -584,10 +691,7 @@ impl Wifi {
             }
             match self.receive()? {
                 Some((channel, packet)) => self.keep(channel, &packet),
-                None => {
-                    self.chip.check_firmware()?;
-                    sched::sleep_ms(interval_ms);
-                }
+                None => sched::sleep_ms(interval_ms),
             }
         }
     }
@@ -687,10 +791,7 @@ impl Wifi {
                 }
                 Some((channel, packet)) => self.keep(channel, &packet),
                 None if expired => return Err(Cause::NotReady),
-                None => {
-                    self.chip.check_firmware()?;
-                    sched::sleep_ms(1);
-                }
+                None => sched::sleep_ms(1),
             }
         }
     }
@@ -711,11 +812,15 @@ impl Wifi {
 
     /// Channel and content of the next packet, if there is one.
     fn receive(&mut self) -> Result<Option<(u8, Vec<u8>)>, Cause> {
+        if !self.chip.has_packets()? {
+            return Ok(None);
+        }
         let mut header = [0; PACKET_HEADER];
         self.chip.read_packet(&mut header)?;
         let size = u16::from_le_bytes([header[0], header[1]]);
         let inverted = u16::from_le_bytes([header[2], header[3]]);
         if size == 0 && inverted == 0 {
+            self.chip.set_empty();
             return Ok(None);
         }
         let channel = header[5] & 0xF;
@@ -724,6 +829,7 @@ impl Wifi {
         let size = size as usize;
         let is_valid = inverted == !(size as u16) && (PACKET_HEADER..=MAX_PACKET).contains(&size);
         if !is_valid {
+            self.damaged += 1;
             self.chip.discard_packet()?;
             return Ok(None);
         }

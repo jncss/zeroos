@@ -55,52 +55,53 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 
 ## Structure
 
-| File              | What it does                                      |
-| ----------------- | ------------------------------------------------- |
-| `src/boot.s`      | Entry of all cores, EL2→EL1, stack, .bss, vectors |
-| `src/main.rs`     | `kernel_main`, the tasks, exceptions and panics   |
-| `src/smp.rs`      | Starting and stopping cores 1-3                   |
-| `src/heap.rs`     | Dynamic memory                                    |
-| `src/sched.rs`    | Task scheduler                                    |
-| `src/lock.rs`     | Mutual exclusion between cores and between tasks  |
-| `src/sd.rs`       | Reading and writing blocks of the microSD card    |
-| `src/sdhost.rs`   | microSD card controller                           |
-| `src/wifi.rs`     | Commands to the firmware of the Wi-Fi chip        |
-| `src/net.rs`      | Network: ARP, IPv4 and ping replies               |
-| `src/tcp.rs`      | TCP connections                                   |
-| `src/web.rs`      | Web server: state of the board and updates        |
-| `src/dns.rs`      | Looking up the address of an internet name        |
-| `src/ntp.rs`      | Asking an internet server for the time            |
-| `src/clock.rs`    | Date and time                                     |
-| `src/zone.rs`     | Time zones and daylight saving                    |
-| `src/dhcp.rs`     | Requesting and renewing the IP address            |
-| `src/wpa.rs`      | Key negotiation with the Wi-Fi network (WPA2)     |
-| `src/crypto.rs`   | SHA-1, SHA-256, HMAC, PBKDF2 and AES              |
-| `src/random.rs`   | Random number generator of the chip               |
-| `src/settings.rs` | Reading `settings.txt`                            |
-| `src/scan.rs`     | Parsing the Wi-Fi networks found                  |
-| `src/chip.rs`     | Identifying and booting the Wi-Fi chip            |
-| `src/sdio.rs`     | Communication with SDIO devices                   |
-| `src/emmc.rs`     | Wi-Fi chip controller                             |
-| `src/fat.rs`      | Reading and replacing FAT32 files                 |
-| `src/process.rs`  | Running programs and system calls                 |
-| `src/space.rs`    | Memory seen by each program                       |
-| `src/elf.rs`      | Reading ELF executables                           |
-| `programs/`       | The programs and their library                    |
-| `src/console.rs`  | `println!`, to the screen and the UART            |
-| `src/screen.rs`   | Text screen over HDMI                             |
-| `src/restart.rs`  | Restarting the board, and its watchdog            |
-| `src/trial.rs`    | Installing another kernel and trying it out       |
-| `src/update.rs`   | Signature of the updates                          |
-| `tools/update.rs` | Program for the computer that sends the updates   |
-| `src/mailbox.rs`  | Requests to the GPU firmware                      |
-| `src/uart.rs`     | PL011 serial port                                 |
-| `src/gpio.rs`     | Pins and LED                                      |
-| `src/mmu.rs`      | Page tables, permissions and caches               |
-| `src/irq.rs`      | Interrupt controllers and dispatching             |
-| `src/timer.rs`    | Periodic interrupt, waits and uptime              |
-| `linker.ld`       | Memory map (kernel at 0x80000)                    |
-| `sd/config.txt`   | Firmware configuration                            |
+| File               | What it does                                      |
+| ------------------ | ------------------------------------------------- |
+| `src/boot.s`       | Entry of all cores, EL2→EL1, stack, .bss, vectors |
+| `src/main.rs`      | `kernel_main`, the tasks, exceptions and panics   |
+| `src/smp.rs`       | Starting and stopping cores 1-3                   |
+| `src/heap.rs`      | Dynamic memory                                    |
+| `src/sched.rs`     | Task scheduler                                    |
+| `src/lock.rs`      | Mutual exclusion between cores and between tasks  |
+| `src/sd.rs`        | Reading and writing blocks of the microSD card    |
+| `src/sdhost.rs`    | microSD card controller                           |
+| `src/wifi.rs`      | Commands to the firmware of the Wi-Fi chip        |
+| `src/net.rs`       | Network: ARP, IPv4 and ping replies               |
+| `src/tcp.rs`       | TCP connections                                   |
+| `src/web.rs`       | Web server: state of the board and updates        |
+| `src/dns.rs`       | Looking up the address of an internet name        |
+| `src/ntp.rs`       | Asking an internet server for the time            |
+| `src/clock.rs`     | Date and time                                     |
+| `src/zone.rs`      | Time zones and daylight saving                    |
+| `src/dhcp.rs`      | Requesting and renewing the IP address            |
+| `src/wpa.rs`       | Key negotiation with the Wi-Fi network (WPA2)     |
+| `src/crypto.rs`    | SHA-1, SHA-256, HMAC, PBKDF2 and AES              |
+| `src/random.rs`    | Random number generator of the chip               |
+| `src/settings.rs`  | Reading `settings.txt`                            |
+| `src/scan.rs`      | Parsing the Wi-Fi networks found                  |
+| `src/chip.rs`      | Identifying and booting the Wi-Fi chip            |
+| `src/sdio.rs`      | Communication with SDIO devices                   |
+| `src/emmc.rs`      | Wi-Fi chip controller                             |
+| `src/fat.rs`       | Reading and replacing FAT32 files                 |
+| `src/fat/write.rs` | Creating and replacing FAT32 files of any size    |
+| `src/process.rs`   | Running programs and system calls                 |
+| `src/space.rs`     | Memory seen by each program                       |
+| `src/elf.rs`       | Reading ELF executables                           |
+| `programs/`        | The programs and their library                    |
+| `src/console.rs`   | `println!`, to the screen and the UART            |
+| `src/screen.rs`    | Text screen over HDMI                             |
+| `src/restart.rs`   | Restarting the board, and its watchdog            |
+| `src/trial.rs`     | Installing another kernel and trying it out       |
+| `src/update.rs`    | Signature of the updates                          |
+| `tools/update.rs`  | Program for the computer that sends the updates   |
+| `src/mailbox.rs`   | Requests to the GPU firmware                      |
+| `src/uart.rs`      | PL011 serial port                                 |
+| `src/gpio.rs`      | Pins and LED                                      |
+| `src/mmu.rs`       | Page tables, permissions and caches               |
+| `src/irq.rs`       | Interrupt controllers and dispatching             |
+| `src/timer.rs`     | Periodic interrupt, waits and uptime              |
+| `linker.ld`        | Memory map (kernel at 0x80000)                    |
+| `sd/config.txt`    | Firmware configuration                            |
 
 The MMU uses an identity map: code is execute-only, constants are read-only and data is not
 executable. Address 0 and the page below the stack are not mapped, so null pointers and
@@ -212,14 +213,17 @@ It uses the first FAT32 partition, supports long names and is not case-sensitive
 `fat::mount` must be called first, and all of it only works from tasks. `read` loads the
 whole file into memory; to read it in chunks there is `fat::open`.
 
-`fat::replace` writes: it replaces the content of a file with another one of exactly the
-same size, and checks it. It cannot create, delete or resize files, so the structure of the
-file system is never touched, not even if the power is cut. Programs can only read.
+There are two ways to write. `fat::replace` replaces the content of a file with another one
+of exactly the same size, without touching the structure of the file system. `fat::write`
+creates a file, or replaces it with another one of any size: the new content is written in
+free space and only then takes the place of the old one, so if the power is cut there is
+always a whole file, either the old one or the new one. Both check what they write. Programs
+can only read.
 
 ## Updating over the network
 
-Once the board is connected to the Wi-Fi, the kernel can be updated without taking out the
-microSD card. First, create a key, only once:
+Once the board is connected to the Wi-Fi, the kernel and the programs can be updated without
+taking out the microSD card. First, create a key, only once:
 
     make key
 
@@ -229,9 +233,10 @@ then on:
 
     make update BOARD=192.168.1.42
 
-It builds the kernel and sends it. The board checks it, writes it to the card, restarts to
-try it out and, if the computer can connect to it again, keeps it. This takes less than a
-minute.
+It builds the kernel and the programs and sends them. If the kernel has changed, the board
+checks it, writes it to the card, restarts to try it out and, if the computer can connect to
+it again, keeps it. Then it writes the programs that have changed and restarts once more to
+run them. All of it takes less than a minute.
 
 The card has two kernels, `system/kernel-a.img` and `system/kernel-b.img`, of 1 MB each. The
 new one is always written in the place of the one that is not used, so the board can still
@@ -241,12 +246,12 @@ by itself after 3 minutes. If it stops before starting the watchdog, unplug the 
 plug it in again.
 
 Only whoever has the key can update the board: each update is signed, and cannot be
-repeated. It is not encrypted, but the kernel has nothing secret. Like the password, the key
-can be read by anyone who has the card and by the programs. Without `update.key` in
-`settings.txt`, the board does not accept updates.
+repeated. It is not encrypted, but neither the kernel nor the programs have anything secret.
+Like the password, the key can be read by anyone who has the card and by the programs.
+Without `update.key` in `settings.txt`, the board does not accept updates.
 
-Only the kernel is updated: the programs, the settings and the firmware still have to be
-copied to the card.
+Programs that are no longer in the project are not deleted from the card. The settings and
+the firmware still have to be copied to the card by hand.
 
 ## Wi-Fi
 

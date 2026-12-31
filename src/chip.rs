@@ -12,11 +12,13 @@ use crate::{
     timer,
     wifi::{Cause, Error, Step},
 };
-use alloc::vec;
+use alloc::{format, string::String, vec};
 use core::fmt;
 
 /// Pins of the chip: power and slow clock, which the GPU firmware sets up.
 const POWER_PIN: u32 = 41;
+/// Power of the Bluetooth half, which is not used.
+const BLUETOOTH_POWER_PIN: u32 = 42;
 const SLOW_CLOCK_PIN: u32 = 43;
 
 /// SDIO functions: access to the internal bus and packet queue.
@@ -88,12 +90,19 @@ const TIMEOUT_MS: u64 = 500;
 /// The firmware starts the fast clock once it has booted.
 const START_TIMEOUT_MS: u64 = 5000;
 const ATTEMPTS: usize = 3;
+/// How often to look at the packet queue without having been told, just in case.
+const LOOK_MS: u64 = 100;
 
 pub struct Chip {
     device: Device,
     /// Part of the internal bus currently seen through the window.
     window: Option<u32>,
     cores: Cores,
+    /// There may be packets in the queue, or it is worth looking from this time on.
+    has_packets: bool,
+    next_look: u64,
+    /// Last message from the firmware.
+    message: u32,
     pub id: u16,
     pub revision: u8,
     /// Manufacturer and model, according to SDIO.
@@ -131,29 +140,31 @@ impl fmt::Display for Pins {
     }
 }
 
-fn power_cycle() {
-    gpio::set_level(POWER_PIN, false);
-    gpio::set_function(POWER_PIN, Function::Output);
-    sched::sleep_ms(20);
+/// Turns the chip off for `off_ms` and on again. Must be called from a task.
+fn power_cycle(off_ms: u64) {
+    // Its regulators stay on as long as one of its two halves is.
+    for pin in [POWER_PIN, BLUETOOTH_POWER_PIN] {
+        gpio::set_level(pin, false);
+        gpio::set_function(pin, Function::Output);
+    }
+    sched::sleep_ms(off_ms);
     gpio::set_level(POWER_PIN, true);
     sched::sleep_ms(150);
 }
 
 impl Chip {
-    /// Starts the chip, if needed, and identifies it. `base_hz` is the result of
-    /// `mailbox::wifi_clock`. Must be called from a task.
-    pub fn identify(base_hz: u32) -> Result<Self, Error> {
+    /// Starts the chip, after having it turned off for `off_ms`, and identifies it. `base_hz`
+    /// is the result of `mailbox::wifi_clock`. Must be called from a task.
+    pub fn identify(base_hz: u32, off_ms: u64) -> Result<Self, Error> {
         for pin in 34..=39 {
             let pull = if pin == 34 { Pull::None } else { Pull::Up }; // 34: clock
             gpio::set_pull(pin, pull);
             gpio::set_function(pin, Function::Alt3);
         }
-        // Normally the GPU firmware has already started it. If that fails, it is started
-        // again.
-        Self::try_identify(base_hz).or_else(|_| {
-            power_cycle();
-            Self::try_identify(base_hz)
-        })
+        // It does not lose power when the board restarts, nor all of it when the board is
+        // unplugged for a moment: without this, it would not start from scratch.
+        power_cycle(off_ms);
+        Self::try_identify(base_hz)
     }
 
     fn try_identify(base_hz: u32) -> Result<Self, Error> {
@@ -163,6 +174,9 @@ impl Chip {
             device,
             window: None,
             cores: Cores::default(),
+            has_packets: true,
+            next_look: 0,
+            message: 0,
             id: 0,
             revision: 0,
             vendor,
@@ -196,6 +210,9 @@ impl Chip {
     /// Copies the firmware to the memory of the chip and starts it. `settings` is the
     /// file with the configuration of the board.
     pub fn start(&mut self, firmware: &[u8], settings: &[u8]) -> Result<(), Error> {
+        // If the queue were already open, it would seem ready before the firmware attends to
+        // it, and the first command would be lost.
+        self.device.disable(PACKETS).step("packet queue")?;
         self.find_cores().step("parts of the chip")?;
         let ram_size = self.prepare_memory().step("memory of the chip")?;
         self.load(firmware, settings, ram_size)
@@ -374,21 +391,60 @@ impl Chip {
     }
 
     /// Handles the notifications from the firmware. Fails if it says it halted on an error.
-    pub fn check_firmware(&mut self) -> Result<(), Cause> {
+    fn check_firmware(&mut self) -> Result<(), Cause> {
         let sdio = self.cores.sdio;
         let events = self.read_register(sdio + EVENTS)?;
         if events == 0 {
             return Ok(());
         }
-        self.write_register(sdio + EVENTS, events)?; // clears them
+        // It clears them. Those of the packets, before reading the queue until it is empty:
+        // this way, none can be missed.
+        self.write_register(sdio + EVENTS, events)?;
+        self.has_packets |= events & EVENT_PACKET != 0;
         if events & EVENT_MESSAGE != 0 {
             let message = self.read_register(sdio + FROM_CHIP_DATA)?;
             self.write_register(sdio + TO_CHIP, MESSAGE_ACKNOWLEDGE)?;
+            self.message = message;
             if message & MESSAGE_HALTED != 0 {
                 return Err(Cause::Halted);
             }
         }
         Ok(())
+    }
+
+    /// Tells whether to read the packet queue. It must not be read all the time while it is
+    /// empty, because the firmware may be writing to it.
+    pub fn has_packets(&mut self) -> Result<bool, Cause> {
+        if !self.has_packets {
+            self.check_firmware()?;
+        }
+        Ok(self.has_packets || timer::uptime_ms() >= self.next_look)
+    }
+
+    /// The packet queue has turned out to be empty.
+    pub fn set_empty(&mut self) {
+        self.has_packets = false;
+        self.next_look = timer::uptime_ms() + LOOK_MS;
+    }
+
+    /// Registers that tell how the firmware is, to find out what is wrong if it does not
+    /// answer.
+    pub fn state(&mut self) -> Result<String, Cause> {
+        const FUNCTION_REGISTERS: core::ops::RangeInclusive<u32> = 2..=5;
+        let events = self.read_register(self.cores.sdio + EVENTS)?;
+        let clock = self.device.read_byte(BUS, CLOCK_CONTROL)?;
+        let rest =
+            [PACKET_REST, PACKET_REST + 1].map(|address| self.device.read_byte(BUS, address));
+        let [low, high] = rest;
+        let rest = u16::from_le_bytes([low?, high?]);
+        let mut text = format!(
+            "events {events:#x}, message {:#x}, clock {clock:#x}, rest {rest}, functions",
+            self.message
+        );
+        for address in FUNCTION_REGISTERS {
+            text += &format!(" {:x}", self.device.read_byte(0, address)?);
+        }
+        Ok(text)
     }
 
     /// Reads from the packet queue. The size must be a multiple of 4.

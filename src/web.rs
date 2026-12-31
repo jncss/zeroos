@@ -12,7 +12,7 @@ pub const PORT: u16 = 80;
 /// How long a visit can take, from the moment it connects. Browsers sometimes connect in
 /// advance and do not ask for anything.
 const MAX_VISIT_MS: u64 = 30_000;
-/// The same, if it sends a kernel.
+/// The same, if it sends a file.
 const MAX_UPLOAD_MS: u64 = 120_000;
 
 /// What the server shows and does.
@@ -20,10 +20,14 @@ pub trait Site {
     fn page(&self) -> String;
     /// Lines that tell how the update is going.
     fn update_status(&self) -> String;
-    /// Starts installing a kernel. Returns `false` if it is not possible now.
-    fn install(&mut self, kernel: Vec<u8>) -> bool;
+    /// Starts installing a kernel. Returns `false` if it is already the usual one.
+    fn install(&mut self, kernel: Vec<u8>) -> Result<bool, String>;
     /// Makes the kernel on trial the usual one.
     fn confirm(&mut self) -> Result<(), String>;
+    /// Writes a program. Returns `false` if it was already there.
+    fn write_program(&mut self, name: &str, content: &[u8]) -> Result<bool, String>;
+    /// Restarts the board, after some time to send the answer.
+    fn restart(&mut self) -> Result<(), String>;
 }
 
 pub struct Server {
@@ -32,9 +36,11 @@ pub struct Server {
     uploads: Vec<Upload>,
 }
 
-/// Kernel that is arriving through a connection.
+/// File that is arriving through a connection.
 struct Upload {
     remote: (Ipv4Addr, u16),
+    /// Name of the program. If there is none, it is a kernel.
+    program: Option<String>,
     signature: Signature,
     size: usize,
     content: Vec<u8>,
@@ -132,19 +138,32 @@ impl Server {
         if upload.content.len() < upload.size {
             return None;
         }
-        let upload = self.uploads.swap_remove(index);
-        Some(
-            if !self.is_signed(Action::Install, &upload.content, &upload.signature) {
-                Answer::forbidden()
-            } else if site.install(upload.content) {
-                Answer::text("202 Accepted", "installing\n")
-            } else {
-                Answer::conflict("not now\n")
-            },
-        )
+        let Upload {
+            program,
+            signature,
+            content,
+            ..
+        } = self.uploads.swap_remove(index);
+        let action = match &program {
+            Some(name) => Action::Program(name),
+            None => Action::Install,
+        };
+        if !self.is_signed(action, &content, &signature) {
+            return Some(Answer::forbidden());
+        }
+        let (result, done) = match &program {
+            Some(name) => (
+                site.write_program(name, &content),
+                ("201 Created", "written\n"),
+            ),
+            None => (site.install(content), ("202 Accepted", "installing\n")),
+        };
+        let unchanged = ("200 OK", "unchanged\n");
+        let result = result.map(|is_new| if is_new { done } else { unchanged });
+        Some(Answer::result(result))
     }
 
-    /// Checks a request without its content. Returns the answer or, if a kernel comes next,
+    /// Checks a request without its content. Returns the answer or, if a file comes next,
     /// what is needed to receive it.
     fn check(
         &mut self,
@@ -172,7 +191,15 @@ impl Server {
                 let status = guard.status() + &site.update_status();
                 Answer::new("200 OK", "plain", status)
             }
-            (b"PUT", b"/update", Some(_)) => {
+            (b"PUT", _, Some(_)) => {
+                let program = match path.strip_prefix(b"/update/programs/") {
+                    Some(name) => match str::from_utf8(name) {
+                        Ok(name) if update::is_program(name) => Some(name.into()),
+                        _ => return Err(bad_request()),
+                    },
+                    None if path == b"/update" => None,
+                    None => return Err(Answer::not_found()),
+                };
                 let size = header(request, "Content-Length")
                     .and_then(|size| str::from_utf8(size).ok()?.parse().ok())
                     .ok_or_else(bad_request)?;
@@ -186,24 +213,31 @@ impl Server {
                     .map_err(|_| Answer::text("503 Service Unavailable", "not enough memory\n"))?;
                 return Ok(Upload {
                     remote,
+                    program,
                     signature,
                     size,
                     content,
                 });
             }
             (_, b"/update", Some(_)) => Answer::bad_method("GET, HEAD, PUT"),
-            (b"POST", b"/update/confirm", Some(_)) => {
+            (b"POST", b"/update/confirm" | b"/update/restart", Some(_)) => {
+                let is_restart = path.ends_with(b"restart");
+                let action = match is_restart {
+                    true => Action::Restart,
+                    false => Action::Confirm,
+                };
                 let signature = signature.ok_or_else(Answer::forbidden)?;
-                if !self.is_signed(Action::Confirm, &[], &signature) {
+                if !self.is_signed(action, &[], &signature) {
                     return Err(Answer::forbidden());
                 }
-                match site.confirm() {
-                    Ok(()) => Answer::text("200 OK", "confirmed\n"),
-                    Err(error) => Answer::conflict(&(error + "\n")),
-                }
+                let result = match is_restart {
+                    true => site.restart().map(|()| ("202 Accepted", "restarting\n")),
+                    false => site.confirm().map(|()| ("200 OK", "confirmed\n")),
+                };
+                Answer::result(result)
             }
-            (_, b"/update/confirm", Some(_)) => Answer::bad_method("POST"),
-            _ => Answer::text("404 Not Found", "not found\n"),
+            (_, b"/update/confirm" | b"/update/restart", Some(_)) => Answer::bad_method("POST"),
+            _ => Answer::not_found(),
         })
     }
 
@@ -252,8 +286,16 @@ impl Answer {
         Self::text("403 Forbidden", "wrong signature\n")
     }
 
-    fn conflict(content: &str) -> Self {
-        Self::text("409 Conflict", content)
+    fn not_found() -> Self {
+        Self::text("404 Not Found", "not found\n")
+    }
+
+    /// Status and content or, if it could not be done, the reason.
+    fn result(result: Result<(&str, &str), String>) -> Self {
+        match result {
+            Ok((status, content)) => Self::text(status, content),
+            Err(error) => Self::text("409 Conflict", &(error + "\n")),
+        }
     }
 
     fn too_large() -> Self {
