@@ -8,7 +8,7 @@ use super::json::{self, Object};
 use crate::{
     clock,
     fat::{self, Error},
-    println,
+    println, programs,
 };
 use alloc::{format, string::String, vec::Vec};
 
@@ -26,6 +26,8 @@ const NEEDED: [&str; 9] = [
     "programs",
     "data",
 ];
+/// How much of a file is copied at once.
+const COPY_SIZE: usize = 1 << 20;
 /// Directories inside others that are removed at once.
 const MAX_DEPTH: usize = 16;
 
@@ -97,11 +99,41 @@ pub fn append(path: &str, size: usize, content: &[u8]) -> Result<(), String> {
     fat::append(path, content, clock::local_time()).map_err(failed)
 }
 
+/// Copies the next piece of a file to another one, which must have `position` bytes by now: a long
+/// file would keep the page waiting. Returns the next position, and whether it was the last piece.
+pub fn copy(
+    from: &str,
+    to: &str,
+    position: usize,
+    can_replace: bool,
+) -> Result<(usize, bool), String> {
+    check(to)?;
+    if fat::names(from).eq(fat::names(to)) {
+        return Err(format!("{to}: it is the same file"));
+    }
+    let failed = |error| format!("{from}: {error}");
+    let file = fat::open(from).map_err(failed)?;
+    let piece = file.read(position, COPY_SIZE).map_err(failed)?;
+    if position > 0 {
+        append(to, position, &piece)?;
+    } else if !can_replace && fat::open(to).is_ok() {
+        return Err(format!("{to}: {}", Error::Exists));
+    } else {
+        change(to, &format!("copied from {from}"), || {
+            fat::write(to, &piece, clock::local_time())
+        })?;
+    }
+    let next = position + piece.len();
+    Ok((next, next >= file.size))
+}
+
 pub fn rename(from: &str, to: &str, can_replace: bool) -> Result<(), String> {
     check(to)?;
     change(from, &format!("is now {to}"), || {
         fat::rename(from, to, can_replace)
-    })
+    })?;
+    programs::follow(from, Some(to));
+    Ok(())
 }
 
 pub fn create_directory(path: &str) -> Result<(), String> {
@@ -116,7 +148,9 @@ pub fn remove(path: &str) -> Result<(), String> {
         Err(Error::NotADirectory) => fat::remove(path),
         Err(error) => Err(error),
         Ok(entries) => remove_directory(path, &entries, MAX_DEPTH),
-    })
+    })?;
+    programs::follow(path, None);
+    Ok(())
 }
 
 fn remove_directory(path: &str, entries: &[fat::Entry], depth: usize) -> Result<(), Error> {

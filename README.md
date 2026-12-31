@@ -322,7 +322,7 @@ port, from 1 to 49151, there is `admin.port`. Without a user and a password ther
 | Overview | State of the board: load, memory, temperature, card, network                |
 | Programs | Starting, stopping, adding and removing them, and which start by themselves |
 | Schedule | What the board does by itself at certain times: see [Schedule](#schedule)   |
-| Files    | Uploading, downloading, editing, renaming, moving and removing files        |
+| Files    | Uploading, downloading, editing, renaming, copying, moving, removing files  |
 | Wi-Fi    | The current connection, and the networks nearby                             |
 | Settings | `settings.txt`, as a form or as text                                        |
 | Update   | Installing a kernel and programs                                            |
@@ -342,14 +342,22 @@ To move something to another folder, press "Move" next to it, or mark several th
 screen and press "Move" above. This way, a program of `examples`, or of any other folder, is
 moved to `programs` when it is needed.
 
+"Copy" works the same way, only with files, and leaves the original where it was. A single file can be
+given another name: in the same folder, `hello-copy.elf` is suggested. The board copies it by itself, so
+it does not go through the network. The files that the board needs to start can be copied too.
+
+If a program is removed or moved out of `programs`, it is also taken out of the settings, so that the
+board does not try to start it; if its name changes, it changes there too. The jobs of "Schedule" stay,
+marked as "not on the card".
+
 If the power goes out just while something is being renamed or moved, it may be left with both names.
 Nothing is lost, but check the card on a computer (`fsck.fat` or `chkdsk`) before removing either
 of them.
 
-Files over 1 MiB are sent in pieces, under a name that ends in `.part` until they are complete. The
-log then says how long it took, and what took the time: receiving the pieces, checking them, writing
+Files over 1 MiB are sent and copied in pieces, under a name that ends in `.part` until they are complete. When
+they are sent, the log says how long it took, and what took the time: receiving the pieces, checking them, writing
 them on the card, or waiting for the next one. "Cancel" stops the transfer and removes what had
-arrived; if there was already a file with that name, it stays as it was. Smaller files are sent in
+arrived or been copied; if there was already a file with that name, it stays as it was. Smaller files are sent in
 one go: the one on its way arrives, and those after it are not sent.
 
 Sizes count by 1024, in KiB and MiB. A file manager that counts by 1000 shows a larger number for
@@ -485,8 +493,8 @@ To remove programs from the card, when they are not running:
 
     make programs REMOVE="led web"
 
-What they have saved stays: see [Files of the programs](#files-of-the-programs). If they are in
-`programs.startup`, take them out of there too.
+They are also taken out of `programs.startup` and the other settings. What they have saved stays: see
+[Files of the programs](#files-of-the-programs).
 
 To restart the whole board, use `make restart`.
 

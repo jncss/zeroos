@@ -229,6 +229,62 @@ fn delays(file: &[u8]) -> impl Iterator<Item = Option<(&str, u32)>> {
         })
 }
 
+/// The file when a program has another name or, without `new_name`, when it is not there any more.
+/// Returns `None` if the file does not name it.
+pub fn rename_program(file: &[u8], name: &str, new_name: Option<&str>) -> Option<String> {
+    const WITH_PROGRAMS: [&str; 4] = [
+        "programs.startup",
+        "programs.network",
+        "programs.time",
+        "programs.delay",
+    ];
+    // Some of them have something else after the name: see `delays`.
+    let split = |item: &str| {
+        let item = item.trim();
+        let end = item.find(':').unwrap_or(item.len());
+        (String::from(item[..end].trim()), String::from(&item[end..]))
+    };
+    let mut has_changed = false;
+    let mut new_file = String::new();
+    for line in str::from_utf8(file).ok()?.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\r', '\n']);
+        let setting = content.split_once('=').filter(|(key, _)| {
+            let key = key.trim_start_matches('\u{FEFF}').trim();
+            WITH_PROGRAMS.contains(&key)
+        });
+        let Some((key, value)) = setting else {
+            new_file += line;
+            continue;
+        };
+        let mut items: Vec<_> = value.split(',').map(split).collect();
+        let is_in = |name: &str| {
+            items
+                .iter()
+                .any(|(other, _)| other.eq_ignore_ascii_case(name))
+        };
+        if !is_in(name) {
+            new_file += line;
+            continue;
+        }
+        // It may have taken the place of another one.
+        let new_name = new_name.filter(|new_name| !is_in(new_name));
+        match new_name {
+            Some(new_name) => {
+                for (other, _) in &mut items {
+                    if other.eq_ignore_ascii_case(name) {
+                        *other = new_name.into();
+                    }
+                }
+            }
+            None => items.retain(|(other, _)| !other.eq_ignore_ascii_case(name)),
+        }
+        let items: Vec<_> = items.into_iter().map(|(name, rest)| name + &rest).collect();
+        new_file += &format!("{key}={}{}", items.join(","), &line[content.len()..]);
+        has_changed = true;
+    }
+    has_changed.then_some(new_file)
+}
+
 fn names<'a>(file: &'a [u8], key: &str) -> Option<impl Iterator<Item = &'a str> + use<'a>> {
     let names = find(str::from_utf8(file).ok()?, key)?.split(',');
     Some(names.map(str::trim).filter(|name| !name.is_empty()))

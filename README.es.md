@@ -328,7 +328,7 @@ otro puerto, del 1 al 49151, está `admin.port`. Sin usuario y contraseña no ha
 | Overview | Estado de la placa: carga, memoria, temperatura, tarjeta, red                             |
 | Programs | Ponerlos en marcha, pararlos, añadir, quitar y elegir cuáles arrancan solos               |
 | Schedule | Lo que la placa hace sola a ciertas horas: mira [Tareas programadas](#tareas-programadas) |
-| Files    | Subir, bajar, editar, cambiar de nombre, mover y borrar archivos                          |
+| Files    | Subir, bajar, editar, cambiar de nombre, copiar, mover y borrar archivos                  |
 | Wi-Fi    | La conexión actual y las redes cercanas                                                   |
 | Settings | `settings.txt`, como formulario o como texto                                              |
 | Update   | Instalar un kernel y programas                                                            |
@@ -348,14 +348,22 @@ Para mover algo a otra carpeta, pulsa "Move" a su lado, o marca varias cosas en 
 pulsa "Move" arriba. Así, un programa de `examples`, o de cualquier otra carpeta, se pasa a
 `programs` cuando hace falta.
 
+"Copy" funciona igual, solo con archivos, y deja el original donde estaba. Si es uno solo, se le puede poner
+otro nombre: en la misma carpeta, propone `hello-copy.elf`. La placa hace la copia sola, sin pasar por la
+red. Los archivos que la placa necesita para arrancar también se pueden copiar.
+
+Si un programa se borra o se mueve fuera de `programs`, también se quita de la configuración, para que la
+placa no intente arrancarlo; si cambia de nombre, también cambia allí. Las tareas de "Schedule" se quedan,
+marcadas con "not on the card".
+
 Si se va la corriente justo mientras se cambia un nombre o se mueve algo, puede quedar con los dos
 nombres. No se pierde nada, pero revisa la tarjeta en un ordenador (`fsck.fat` o `chkdsk`) antes de
 borrar ninguno.
 
-Los archivos de más de 1 MiB se envían a trozos, con un nombre acabado en `.part` hasta que están
-completos. El registro dice entonces cuánto ha tardado, y en qué se ha gastado el tiempo: recibir
+Los archivos de más de 1 MiB se envían y se copian a trozos, con un nombre acabado en `.part` hasta que están
+completos. Cuando se envían, el registro dice cuánto ha tardado, y en qué se ha gastado el tiempo: recibir
 los trozos, comprobarlos, escribirlos en la tarjeta o esperar el siguiente. "Cancel" detiene la
-transferencia y borra lo que había llegado; si ya había un archivo con ese nombre, se queda como
+transferencia y borra lo que había llegado o se había copiado; si ya había un archivo con ese nombre, se queda como
 estaba. Los más pequeños se envían de una vez: el que se está enviando llega, y los siguientes ya no
 se envían.
 
@@ -494,8 +502,8 @@ Para borrar programas de la tarjeta, cuando están detenidos:
 
     make programs REMOVE="led web"
 
-Lo que han guardado se queda: mira [Archivos de los programas](#archivos-de-los-programas). Si están
-en `programs.startup`, quítalos también de allí.
+También se quitan de `programs.startup` y de los demás parámetros. Lo que han guardado se queda: mira
+[Archivos de los programas](#archivos-de-los-programas).
 
 Para reiniciar toda la placa, usa `make restart`.
 

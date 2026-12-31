@@ -134,10 +134,10 @@ impl Computer {
                 programs::stop(name)?;
                 Reply::text("202 Accepted", "stopping\n")
             }
-            Action::RemoveProgram(name) => match programs::remove(name)? {
-                true => done("removed, but it is still in programs.startup\n"),
-                false => done("removed\n"),
-            },
+            Action::RemoveProgram(name) => {
+                programs::remove(name)?;
+                done("removed\n")
+            }
             Action::Files => done(&data::list().map_err(text)?),
             Action::ReadFile(path, position) => {
                 let (program, name) = split(path)?;

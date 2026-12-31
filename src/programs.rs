@@ -167,25 +167,62 @@ pub fn stop(name: &str) -> Result<(), String> {
     })
 }
 
-/// Removes a program that is not running from the card. What it has saved stays. Tells whether the
-/// settings still have it among those that start with the board.
-pub fn remove(name: &str) -> Result<bool, String> {
+/// Removes a program that is not running from the card and from the settings. What it has saved
+/// stays.
+pub fn remove(name: &str) -> Result<(), String> {
     if !trial::is_idle() {
         return Err(format!("{}", trial::Error::Busy));
     }
     let names = on_card().map_err(|error| format!("{DIRECTORY}: {error}"))?;
     let name = names.iter().find(|other| is_same(other, name));
     let name = name.ok_or("there is no such program on the card")?;
-    let is_other = |program: &Program| !is_same(&program.name, name);
     if is_active(name) {
         return Err("it is running: stop it first".into());
     }
     let path = format!("{DIRECTORY}/{name}.elf");
     fat::remove(&path).map_err(|error| format!("{path}: {error}"))?;
-    STARTED.with(|programs| programs.retain(|program| is_other(program) || program.is_active()));
     println!("program {name}: removed from the card");
+    forget(name, None);
+    Ok(())
+}
+
+/// To be called when something of the card has been moved or, without `to`, removed: if it was a
+/// program, the settings must not name it any more.
+pub fn follow(from: &str, to: Option<&str>) {
+    let Some(name) = name_of(from) else {
+        return;
+    };
+    let new_name = to.and_then(name_of);
+    if new_name != Some(name) {
+        forget(name, new_name);
+    }
+}
+
+/// Name of a program from the path of its file, if it is one.
+fn name_of(path: &str) -> Option<&str> {
+    let mut names = path.split('/').filter(|name| !name.is_empty());
+    let (directory, file) = (names.next()?, names.next()?);
+    let (name, extension) = file.rsplit_once('.')?;
+    let is_program = is_same(directory, DIRECTORY) && is_same(extension, "elf");
+    (is_program && names.next().is_none()).then_some(name)
+}
+
+/// Takes a program that is not on the card out of the list and the settings, where it may have
+/// another name now.
+fn forget(name: &str, new_name: Option<&str>) {
+    let is_other = |program: &Program| !is_same(&program.name, name);
+    STARTED.with(|programs| programs.retain(|program| is_other(program) || program.is_active()));
     let file = trial::settings().unwrap_or_default();
-    Ok(settings::startup(&file).is_some_and(|mut names| names.any(|other| is_same(other, name))))
+    let Some(file) = settings::rename_program(&file, name, new_name) else {
+        return;
+    };
+    match trial::write_settings(file.as_bytes(), clock::local_time()) {
+        Ok(()) => match new_name {
+            Some(new_name) => println!("program {name}: it is {new_name} in the settings too"),
+            None => println!("program {name}: removed from the settings"),
+        },
+        Err(error) => println!("program {name}: it is still in the settings: {error}"),
+    }
 }
 
 /// What is known about a program.

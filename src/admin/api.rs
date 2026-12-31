@@ -40,10 +40,18 @@ pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
         "read" => return files::read(next(), number(next())?, PIECE_SIZE),
         "write" => files::write(next(), content).map(done)?,
         "append" => files::append(next(), number(next())?, content).map(done)?,
+        "copy" => {
+            let (from, to, position) = (next(), next(), number(next())?);
+            let (position, is_last) = files::copy(from, to, position, next() == "replace")?;
+            Object::new()
+                .number("position", position)
+                .number("done", is_last)
+                .end()
+        }
         "rename" => files::rename(next(), next(), next() == "replace").map(done)?,
         "mkdir" => files::create_directory(next()).map(done)?,
         "remove" => files::remove(next()).map(done)?,
-        "remove-program" => programs::remove(next()).map(|_| ()).map(done)?,
+        "remove-program" => programs::remove(next()).map(done)?,
 
         "cron" => list_jobs(),
         "cron-times" => next_times(next())?,

@@ -325,7 +325,7 @@ altre port, de l'1 al 49151, hi ha `admin.port`. Sense usuari i contrasenya no h
 | Overview | Estat de la placa: càrrega, memòria, temperatura, targeta, xarxa                         |
 | Programs | Engegar-los, aturar-los, afegir-ne, treure'n i triar quins arrenquen sols                |
 | Schedule | El que la placa fa sola a certes hores: mira [Tasques programades](#tasques-programades) |
-| Files    | Pujar, baixar, editar, canviar de nom, moure i esborrar fitxers                          |
+| Files    | Pujar, baixar, editar, canviar de nom, copiar, moure i esborrar fitxers                  |
 | Wi-Fi    | La connexió actual i les xarxes properes                                                 |
 | Settings | `settings.txt`, com a formulari o com a text                                             |
 | Update   | Instal·lar un kernel i programes                                                         |
@@ -345,14 +345,22 @@ Per moure una cosa a una altra carpeta, prem "Move" al costat, o marca'n unes qu
 ampla i prem "Move" a dalt. Així, un programa de `examples`, o de qualsevol altra carpeta, es
 passa a `programs` quan cal.
 
+"Copy" va igual, només amb fitxers, i deixa l'original on era. Si és un de sol, se li pot posar un altre
+nom: a la mateixa carpeta, proposa `hello-copy.elf`. La placa fa la còpia sola, sense passar per la
+xarxa. Els fitxers que la placa necessita per arrencar també es poden copiar.
+
+Si un programa s'esborra o es mou fora de `programs`, també es treu de la configuració, perquè la placa no
+provi d'engegar-lo; si canvia de nom, també hi canvia. Les tasques de "Schedule" s'hi queden, marcades
+amb "not on the card".
+
 Si se'n va el corrent just mentre es canvia un nom o es mou una cosa, pot quedar amb tots dos noms.
 No es perd res, però revisa la targeta en un ordinador (`fsck.fat` o `chkdsk`) abans d'esborrar-ne
 cap.
 
-Els fitxers de més d'1 MiB s'envien a trossos, amb un nom acabat en `.part` fins que són complets.
-El registre diu llavors quant ha trigat, i en què s'ha gastat el temps: rebre els trossos,
+Els fitxers de més d'1 MiB s'envien i es copien a trossos, amb un nom acabat en `.part` fins que són complets.
+Quan s'envien, el registre diu quant ha trigat, i en què s'ha gastat el temps: rebre els trossos,
 comprovar-los, escriure'ls a la targeta o esperar el següent. "Cancel" atura la transferència i
-esborra el que havia arribat; si ja hi havia un fitxer amb aquest nom, es queda com estava. Els més
+esborra el que havia arribat o s'havia copiat; si ja hi havia un fitxer amb aquest nom, es queda com estava. Els més
 petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja no s'envien.
 
 Les mides compten de 1024 en 1024, en KiB i MiB. Un gestor de fitxers que compti de 1000 en 1000
@@ -489,8 +497,8 @@ Per esborrar programes de la targeta, quan són aturats:
 
     make programs REMOVE="led web"
 
-El que han desat s'hi queda: mira [Fitxers dels programes](#fitxers-dels-programes). Si són a
-`programs.startup`, treu-los també d'allà.
+També es treuen de `programs.startup` i dels altres paràmetres. El que han desat s'hi queda: mira
+[Fitxers dels programes](#fitxers-dels-programes).
 
 Per reiniciar tota la placa, fes `make restart`.
 
