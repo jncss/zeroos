@@ -63,7 +63,7 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/heap.rs`     | Dynamic memory                                    |
 | `src/sched.rs`    | Task scheduler                                    |
 | `src/lock.rs`     | Mutual exclusion between cores and between tasks  |
-| `src/sd.rs`       | Reading blocks from the microSD card              |
+| `src/sd.rs`       | Reading and writing blocks of the microSD card    |
 | `src/sdhost.rs`   | microSD card controller                           |
 | `src/wifi.rs`     | Commands to the firmware of the Wi-Fi chip        |
 | `src/net.rs`      | Network: ARP, IPv4 and ping replies               |
@@ -82,7 +82,7 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/chip.rs`     | Identifying and booting the Wi-Fi chip            |
 | `src/sdio.rs`     | Communication with SDIO devices                   |
 | `src/emmc.rs`     | Wi-Fi chip controller                             |
-| `src/fat.rs`      | Reading FAT32 files and directories               |
+| `src/fat.rs`      | Reading and replacing FAT32 files                 |
 | `src/process.rs`  | Running programs and system calls                 |
 | `src/space.rs`    | Memory seen by each program                       |
 | `src/elf.rs`      | Reading ELF executables                           |
@@ -206,10 +206,13 @@ All this is done with system calls, described in `programs/src/abi.rs`. The limi
     }
     let data: Vec<u8> = fat::read("/directory/file.txt")?;
 
-It is read-only: the kernel has no write command, so it cannot damage the content of the
-card. It uses the first FAT32 partition, supports long names and is not case-sensitive.
+It uses the first FAT32 partition, supports long names and is not case-sensitive.
 `fat::mount` must be called first, and all of it only works from tasks. `read` loads the
 whole file into memory; to read it in chunks there is `fat::open`.
+
+`fat::replace` writes: it replaces the content of a file with another one of exactly the
+same size, and checks it. It cannot create, delete or resize files, so the structure of the
+file system is never touched, not even if the power is cut. Programs can only read.
 
 ## Trying out another kernel
 
@@ -223,12 +226,19 @@ To check it, add one of these lines to `settings.txt`:
 
     update.test=wait
     update.test=hang
+    update.test=copy
 
 The board starts the trial 20 seconds after it is plugged in. With `wait`, the kernel on
-trial works normally until its time is over; with `hang`, it stops on purpose. The test is
-done only once each time the board is plugged in. Remove the line when you finish.
+trial works normally until its time is over; with `hang`, it stops on purpose. With `copy`,
+the board first writes a copy of the usual kernel in the place of the other one, tries it
+out and confirms it after 20 seconds. The test is done only once each time the board is
+plugged in. Remove the line when you finish.
 
-For now, the kernel on trial cannot become the usual one: this is the first step towards
+If the kernel on trial is confirmed, it becomes the usual one, and the next one will be
+written over the old one. The usual kernel is never overwritten: if the power is cut in the
+middle, the board starts with it. Each kernel takes up 1 MB on the card.
+
+For now, only the test can write and confirm a kernel: these are the first steps towards
 updating the board over the network.
 
 ## Wi-Fi

@@ -1,4 +1,8 @@
-//! FAT32 file system, read-only.
+//! FAT32 file system.
+//!
+//! The only way to write is to replace the content of a file with another one of the same
+//! size. The structure of the file system is never touched, so it cannot be damaged, not even
+//! if the power is cut.
 
 use crate::{
     lock::Mutex,
@@ -27,6 +31,8 @@ pub enum Error {
     NotAFile,
     NotADirectory,
     NoMemory,
+    DifferentSize,
+    NotWritten,
 }
 
 impl From<sd::Error> for Error {
@@ -46,6 +52,8 @@ impl fmt::Display for Error {
             Error::NotAFile => "it is not a file",
             Error::NotADirectory => "it is not a directory",
             Error::NoMemory => "not enough memory",
+            Error::DifferentSize => "the new content does not have the same size",
+            Error::NotWritten => "the card does not keep what is written",
         })
     }
 }
@@ -108,6 +116,15 @@ pub fn read(path: &str) -> Result<Vec<u8>, Error> {
     with_volume(|volume| {
         let file = volume.open_file(path)?;
         volume.read_file(&file, 0, file.size)
+    })
+}
+
+/// Replaces the content of a file with another one of the same size, and checks it. Only the
+/// blocks that change are written, in order.
+pub fn replace(path: &str, content: &[u8]) -> Result<(), Error> {
+    with_volume(|volume| {
+        let file = volume.open_file(path)?;
+        volume.replace_file(&file, content)
     })
 }
 
@@ -276,6 +293,42 @@ impl Volume {
         Ok(data)
     }
 
+    fn replace_file(&mut self, file: &File, content: &[u8]) -> Result<(), Error> {
+        if content.len() != file.size {
+            return Err(Error::DifferentSize);
+        }
+        let count = file.size.div_ceil(BLOCK);
+        let old = self.read_runs(&file.runs, 0, count)?;
+        // What comes after the end of the file, up to a whole block, is left as it was.
+        let mut new = Vec::new();
+        new.try_reserve_exact(old.len())
+            .map_err(|_| Error::NoMemory)?;
+        new.extend_from_slice(content);
+        new.extend_from_slice(&old[content.len()..]);
+
+        let changes = |number: usize| {
+            let start = number * BLOCK;
+            old[start..start + BLOCK] != new[start..start + BLOCK]
+        };
+        let mut start = 0;
+        while start < count {
+            let length = (start..count).take_while(|&number| changes(number)).count();
+            if length == 0 {
+                start += 1;
+                continue;
+            }
+            let mut rest = &new[start * BLOCK..][..length * BLOCK];
+            for (first, count) in self.extents(&file.runs, start, length) {
+                let (part, after) = rest.split_at(count * BLOCK);
+                self.card.write(first, part)?;
+                rest = after;
+            }
+            start += length;
+        }
+        let is_written = self.read_runs(&file.runs, 0, count)? == new;
+        is_written.then_some(()).ok_or(Error::NotWritten)
+    }
+
     /// Follows a cluster chain until it ends or there are `max` of them.
     fn runs(&mut self, first: u32, max: usize) -> Result<Vec<Run>, Error> {
         let mut runs: Vec<Run> = Vec::new();
@@ -327,23 +380,32 @@ impl Volume {
         data.resize(count * BLOCK, 0);
 
         let mut rest = data.as_mut_slice();
-        let mut skip = skip;
-        for run in runs {
-            let blocks = (run.count * self.blocks_per_cluster) as usize;
-            if skip >= blocks {
-                skip -= blocks;
-                continue;
-            }
-            if rest.is_empty() {
-                break;
-            }
-            let (part, after) = rest.split_at_mut(((blocks - skip) * BLOCK).min(rest.len()));
-            let first = self.data_start + (run.first - 2) * self.blocks_per_cluster;
-            self.card.read(first + skip as u32, part)?;
+        for (first, count) in self.extents(runs, skip, count) {
+            let (part, after) = rest.split_at_mut(count * BLOCK);
+            self.card.read(first, part)?;
             rest = after;
-            skip = 0;
         }
         Ok(data)
+    }
+
+    /// Where `count` blocks are on the card, skipping the first `skip`: number of the first
+    /// one and how many there are in a row.
+    fn extents<'a>(
+        &self,
+        runs: &'a [Run],
+        mut skip: usize,
+        mut count: usize,
+    ) -> impl Iterator<Item = (u32, usize)> + use<'a> {
+        let (data_start, blocks_per_cluster) = (self.data_start, self.blocks_per_cluster);
+        runs.iter().filter_map(move |run| {
+            let blocks = (run.count * blocks_per_cluster) as usize;
+            let skipped = skip.min(blocks);
+            let taken = count.min(blocks - skipped);
+            skip -= skipped;
+            count -= taken;
+            let first = data_start + (run.first - 2) * blocks_per_cluster + skipped as u32;
+            (taken != 0).then_some((first, taken))
+        })
     }
 
     /// Blocks taken up by a number of clusters.

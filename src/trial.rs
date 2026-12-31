@@ -4,14 +4,25 @@
 //! `tryboot.txt`. The firmware can be asked to use `tryboot.txt`, but only for the next
 //! start: after that one, whatever happens, it uses `config.txt` again.
 //!
-//! The kernel on trial has a limited time. If it stops, the watchdog restarts the board.
+//! The kernel on trial has a limited time. If it stops, the watchdog restarts the board. If
+//! it is confirmed, both files are swapped: it becomes the usual one, and the next one will
+//! be written over the old one.
 
 use crate::{fat, mailbox, println, restart, sched, timer};
-use alloc::string::String;
-use core::fmt;
+use alloc::{string::String, vec::Vec};
+use core::{
+    fmt,
+    sync::atomic::{
+        AtomicU32,
+        Ordering::{AcqRel, Acquire, Release},
+    },
+};
 
 const CONFIG: &str = "config.txt";
 const TRIAL_CONFIG: &str = "tryboot.txt";
+/// The two kernels. Their names have the same length, so that one can be replaced with the
+/// other in the configuration files.
+const KERNELS: [&str; 2] = ["system/kernel-a.img", "system/kernel-b.img"];
 /// Text of `system/trial.txt`. The firmware gives it to the kernel on trial, which is how
 /// it knows that it is.
 const MARK: &str = "zeroos.trial";
@@ -20,12 +31,23 @@ const TRIAL_MS: u64 = 180_000;
 /// Time to read the messages before they disappear from the screen.
 const READING_MS: u64 = 5_000;
 
+// Values of `STATE`.
+const PENDING: u32 = 0;
+const CONFIRMING: u32 = 1;
+const CONFIRMED: u32 = 2;
+const EXPIRED: u32 = 3;
+/// How the trial of this kernel is going.
+static STATE: AtomicU32 = AtomicU32::new(PENDING);
+
 #[derive(Debug)]
 pub enum Error {
     Card(&'static str, fat::Error),
     NoKernel(&'static str),
     Kernel(String, fat::Error),
     Firmware,
+    UnknownKernel(String),
+    TooLarge(usize),
+    NotOnTrial,
 }
 
 impl fmt::Display for Error {
@@ -35,6 +57,9 @@ impl fmt::Display for Error {
             Error::NoKernel(file) => write!(f, "{file}: the \"kernel\" line is missing"),
             Error::Kernel(path, error) => write!(f, "{path}: {error}"),
             Error::Firmware => f.write_str("the firmware does not accept the request"),
+            Error::UnknownKernel(path) => write!(f, "{path}: not one of the two kernels"),
+            Error::TooLarge(size) => write!(f, "the kernel does not fit in {} KB", size >> 10),
+            Error::NotOnTrial => f.write_str("this kernel is not on trial"),
         }
     }
 }
@@ -62,6 +87,71 @@ fn find_kernel(config: &[u8]) -> Option<&str> {
     values.next_back().filter(|path| !path.is_empty())
 }
 
+/// Changes the kernel in a configuration file. It is a single block of the card: either it
+/// is written or it is not.
+fn set_kernel(file: &'static str, path: &str) -> Result<(), Error> {
+    let card_error = |error| Error::Card(file, error);
+    let mut config = fat::read(file).map_err(card_error)?;
+    let old = find_kernel(&config).ok_or(Error::NoKernel(file))?;
+    if old.len() != path.len() {
+        return Err(Error::UnknownKernel(old.into()));
+    }
+    let start = old.as_ptr() as usize - config.as_ptr() as usize;
+    config[start..start + path.len()].copy_from_slice(path.as_bytes());
+    fat::replace(file, &config).map_err(card_error)
+}
+
+/// The kernel that is not the usual one.
+pub fn spare_kernel() -> Result<&'static str, Error> {
+    other_kernel(&kernel_path(false)?)
+}
+
+fn other_kernel(path: &str) -> Result<&'static str, Error> {
+    match KERNELS.iter().position(|&kernel| kernel == path) {
+        Some(position) => Ok(KERNELS[1 - position]),
+        None => Err(Error::UnknownKernel(path.into())),
+    }
+}
+
+/// Writes a kernel in the place of the one that is not used, ready for `start`. The usual one
+/// is not touched. It cannot be called from a kernel on trial, because it is the one that
+/// would be overwritten.
+pub fn install(image: &[u8]) -> Result<(), Error> {
+    let path = spare_kernel()?;
+    let card_error = |error| Error::Kernel(path.into(), error);
+    let size = fat::open(path).map_err(card_error)?.size;
+    if image.len() > size {
+        return Err(Error::TooLarge(size));
+    }
+    let mut content = Vec::new();
+    content
+        .try_reserve_exact(size)
+        .map_err(|_| card_error(fat::Error::NoMemory))?;
+    content.extend_from_slice(image);
+    content.resize(size, 0);
+    fat::replace(path, &content).map_err(card_error)?;
+    set_kernel(TRIAL_CONFIG, path)
+}
+
+/// Makes the kernel on trial the usual one.
+pub fn confirm() -> Result<(), Error> {
+    STATE
+        .compare_exchange(PENDING, CONFIRMING, AcqRel, Acquire)
+        .map_err(|_| Error::NotOnTrial)?;
+    let result = kernel_path(true).and_then(|path| {
+        let old = other_kernel(&path)?;
+        set_kernel(CONFIG, &path)?;
+        // From here on it is the usual one. If this fails, `install` will do it.
+        if let Err(error) = set_kernel(TRIAL_CONFIG, old) {
+            println!("trial: {error}");
+        }
+        Ok(())
+    });
+    let state = if result.is_ok() { CONFIRMED } else { PENDING };
+    STATE.store(state, Release);
+    result
+}
+
 /// Restarts the board with the kernel on trial. It only returns if that is not possible.
 pub fn start() -> Error {
     // Without these files the board would not start until it was unplugged.
@@ -81,15 +171,27 @@ pub fn start() -> Error {
 }
 
 /// Task of the kernel on trial: attends to the watchdog and, when the time is over, goes
-/// back to the usual kernel.
+/// back to the usual kernel, unless it has been confirmed.
 pub fn watch() {
     println!(
         "trial: this kernel is on trial; in {} s the board goes back to the usual one",
         TRIAL_MS / 1000
     );
     let end = timer::uptime_ms() + TRIAL_MS;
-    while timer::uptime_ms() < end {
+    loop {
         restart::feed_watchdog();
+        if STATE.load(Acquire) == CONFIRMED {
+            restart::stop_watchdog();
+            return println!("trial: confirmed; this is now the usual kernel");
+        }
+        // It does not leave it halfway through confirming.
+        if timer::uptime_ms() >= end
+            && STATE
+                .compare_exchange(PENDING, EXPIRED, AcqRel, Acquire)
+                .is_ok()
+        {
+            break;
+        }
         sched::sleep_ms(1000);
     }
     println!("trial: time is over; restarting with the usual kernel");

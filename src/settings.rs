@@ -36,6 +36,8 @@ pub enum TrialTest {
     Wait,
     /// Stop, so that the watchdog has to act.
     Hang,
+    /// Be a copy of the usual one, written by the board itself, and take its place.
+    Copy,
 }
 
 /// Settings of the network and the time.
@@ -149,6 +151,7 @@ pub fn trial_test(file: &[u8]) -> Result<Option<TrialTest>, ()> {
         None | Some("") => Ok(None),
         Some("wait") => Ok(Some(TrialTest::Wait)),
         Some("hang") => Ok(Some(TrialTest::Hang)),
+        Some("copy") => Ok(Some(TrialTest::Copy)),
         Some(_) => Err(()),
     }
 }

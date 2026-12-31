@@ -66,7 +66,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/heap.rs`     | Memoria dinámica                                            |
 | `src/sched.rs`    | Planificador de tareas                                      |
 | `src/lock.rs`     | Exclusión mutua entre núcleos y entre tareas                |
-| `src/sd.rs`       | Lectura de bloques de la microSD                            |
+| `src/sd.rs`       | Lectura y escritura de bloques de la microSD                |
 | `src/sdhost.rs`   | Controlador de la microSD                                   |
 | `src/wifi.rs`     | Órdenes al firmware del chip Wi-Fi                          |
 | `src/net.rs`      | Red: ARP, IPv4 y respuesta a los pings                      |
@@ -85,7 +85,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/chip.rs`     | Identificación y arranque del chip Wi-Fi                    |
 | `src/sdio.rs`     | Comunicación con dispositivos SDIO                          |
 | `src/emmc.rs`     | Controlador del chip Wi-Fi                                  |
-| `src/fat.rs`      | Lectura de archivos y carpetas en FAT32                     |
+| `src/fat.rs`      | Lectura y sustitución de archivos en FAT32                  |
 | `src/process.rs`  | Ejecución de programas y llamadas al kernel                 |
 | `src/space.rs`    | Memoria que ve cada programa                                |
 | `src/elf.rs`      | Lectura de ejecutables ELF                                  |
@@ -210,11 +210,14 @@ son:
     }
     let datos: Vec<u8> = fat::read("/carpeta/archivo.txt")?;
 
-Solo se puede leer: el kernel no tiene ninguna orden de escritura, de modo que no puede dañar
-el contenido de la tarjeta. Usa la primera partición FAT32, admite nombres largos y no
-distingue mayúsculas de minúsculas. Hay que llamar antes a `fat::mount`, y todo ello solo
-funciona desde tareas. `read` carga el archivo entero en memoria; para leerlo a trozos existe
-`fat::open`.
+Usa la primera partición FAT32, admite nombres largos y no distingue mayúsculas de
+minúsculas. Hay que llamar antes a `fat::mount`, y todo ello solo funciona desde tareas.
+`read` carga el archivo entero en memoria; para leerlo a trozos existe `fat::open`.
+
+`fat::replace` escribe: sustituye el contenido de un archivo por otro de exactamente el
+mismo tamaño, y lo comprueba. No puede crear, borrar ni cambiar de tamaño los archivos, de
+modo que la estructura del sistema de archivos no se toca nunca, ni siquiera si se corta la
+corriente. Los programas solo pueden leer.
 
 ## Probar otro kernel
 
@@ -228,13 +231,20 @@ Para comprobarlo, añade una de estas líneas a `settings.txt`:
 
     update.test=wait
     update.test=hang
+    update.test=copy
 
-La placa empieza la prueba 20 segundos después de enchufarla. Con `wait`, el kernel de prueba
-funciona con normalidad hasta que se acaba el tiempo; con `hang`, se cuelga a propósito. La
-prueba se hace una sola vez cada vez que se enchufa la placa. Quita la línea cuando acabes.
+La placa empieza la prueba 20 segundos después de enchufarla. Con `wait`, el kernel de
+prueba funciona con normalidad hasta que se acaba el tiempo; con `hang`, se cuelga a
+propósito. Con `copy`, la placa primero escribe una copia del habitual en el lugar del otro,
+la prueba y la confirma al cabo de 20 segundos. La prueba se hace una sola vez cada vez que
+se enchufa la placa. Quita la línea cuando acabes.
 
-Por ahora, el kernel de prueba no puede pasar a ser el habitual: es el primer paso para poder
-actualizar la placa por red.
+Si el kernel de prueba se confirma, pasa a ser el habitual, y el siguiente se escribirá
+encima del antiguo. El habitual no se sobrescribe nunca: si se corta la corriente a medias,
+la placa arranca con él. Cada kernel ocupa 1 MB en la tarjeta.
+
+Por ahora, solo la prueba puede escribir y confirmar un kernel: son los primeros pasos para
+poder actualizar la placa por red.
 
 ## Wi-Fi
 

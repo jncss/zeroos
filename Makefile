@@ -1,6 +1,9 @@
 TARGET  := target/aarch64-unknown-none-softfloat/release
 ELF     := $(TARGET)/zeroos
 IMG     := build/kernel8.img
+# The same kernel as it goes on the card: it takes up 1 MB, so that a larger one can be
+# written later in its place.
+SLOT    := build/kernel-slot.img
 NAMES   := $(basename $(notdir $(wildcard programs/src/bin/*.rs)))
 PROGRAMS := $(NAMES:%=build/programs/%.elf)
 SDCARD  := build/sdcard
@@ -31,6 +34,10 @@ $(IMG): $(ELF)
 	@mkdir -p $(@D)
 	$(LLVM)/llvm-objcopy --strip-all -O binary $< $@
 
+$(SLOT): $(IMG)
+	cp $< $@
+	truncate -s %1M $@
+
 # The programs that the kernel runs, without the debug information.
 build/programs/%.elf: $(TARGET)/%
 	@mkdir -p $(@D)
@@ -52,25 +59,25 @@ QEMU_DISPLAY ?= gtk
 qemu: $(IMG) $(SDIMG)
 	qemu-system-aarch64 -M raspi3ap -kernel $< -drive file=$(SDIMG),if=sd,format=raw -display $(QEMU_DISPLAY) -serial mon:stdio
 
-$(SDIMG): $(IMG) $(CONFIGS) sd/trial.txt $(PROGRAMS)
+$(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS)
 	rm -f $@
 	truncate -s 64M $@
 	echo 'start=2048, type=c' | sfdisk -q $@
 	mkfs.fat -F 32 --offset 2048 $@ 64512 > /dev/null
 	mmd -i $@@@1M ::/programs ::/system
 	mcopy -i $@@@1M $(CONFIGS) ::/
-	mcopy -i $@@@1M $(IMG) ::/system/kernel-a.img
-	mcopy -i $@@@1M $(IMG) ::/system/kernel-b.img
+	mcopy -i $@@@1M $(SLOT) ::/system/kernel-a.img
+	mcopy -i $@@@1M $(SLOT) ::/system/kernel-b.img
 	mcopy -i $@@@1M sd/trial.txt ::/system/
 	mcopy -i $@@@1M $(PROGRAMS) ::/programs/
 
 # Leaves in build/sdcard everything that has to be copied to the microSD card.
-sdcard: $(IMG) $(CONFIGS) $(PROGRAMS) $(FW) $(WIFI)
+sdcard: $(SLOT) $(CONFIGS) $(PROGRAMS) $(FW) $(WIFI)
 	@mkdir -p $(SDCARD)/programs $(SDCARD)/system/wifi
 	cp $(FW) $(CONFIGS) $(SDCARD)/
 	cp $(PROGRAMS) $(SDCARD)/programs/
-	cp $(IMG) $(SDCARD)/system/kernel-a.img
-	cp $(IMG) $(SDCARD)/system/kernel-b.img
+	cp $(SLOT) $(SDCARD)/system/kernel-a.img
+	cp $(SLOT) $(SDCARD)/system/kernel-b.img
 	cp sd/trial.txt sd/settings-example.txt $(SDCARD)/system/
 	cp $(WIFI) $(SDCARD)/system/wifi/
 	@ls -l $(SDCARD) $(SDCARD)/programs $(SDCARD)/system $(SDCARD)/system/wifi

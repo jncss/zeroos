@@ -250,20 +250,53 @@ fn test_trial(is_trial: bool) {
     let test = match settings::trial_test(&file) {
         Ok(Some(test)) => test,
         Ok(None) => return,
-        Err(()) => return println!("trial: \"update.test\" must be wait or hang"),
+        Err(()) => return println!("trial: \"update.test\" must be wait, hang or copy"),
     };
     if is_trial {
-        if test == TrialTest::Hang {
-            sched::sleep_ms(WAIT_MS);
-            panic!("stopped on purpose by update.test; the watchdog must restart the board");
+        sched::sleep_ms(WAIT_MS);
+        match test {
+            TrialTest::Wait => {}
+            TrialTest::Hang => {
+                panic!("stopped on purpose by update.test; the watchdog must restart the board")
+            }
+            TrialTest::Copy => {
+                if let Err(error) = trial::confirm() {
+                    println!("trial: {error}");
+                }
+            }
         }
     } else if restart::was_restarted() {
         println!("trial: test finished; this is the usual kernel");
     } else {
         println!("trial: the test starts in {} s", WAIT_MS / 1000);
         sched::sleep_ms(WAIT_MS);
+        if test == TrialTest::Copy
+            && let Err(error) = copy_kernel()
+        {
+            return println!("trial: {error}");
+        }
         println!("trial: {}", trial::start());
     }
+}
+
+/// Writes a copy of the usual kernel in the place of the other one.
+fn copy_kernel() -> Result<(), trial::Error> {
+    let (usual, spare) = (trial::kernel_path(false)?, trial::spare_kernel()?);
+    println!("trial: copying {usual} to {spare}; do not worry if the power is cut");
+    let image = fat::read(&usual).map_err(|error| trial::Error::Kernel(usual, error))?;
+    // Only what changes is written, and it may already be the same kernel: first, the
+    // opposite is written.
+    let opposite: Vec<u8> = image.iter().map(|byte| !byte).collect();
+    for content in [&opposite, &image] {
+        let start = timer::uptime_ms();
+        trial::install(content)?;
+        let elapsed = timer::uptime_ms() - start;
+        println!(
+            "trial: {} KB written and checked in {elapsed} ms",
+            content.len() >> 10
+        );
+    }
+    Ok(())
 }
 
 /// Task: starts the Wi-Fi and keeps the connection to the network in `settings.txt`.

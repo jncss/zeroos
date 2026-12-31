@@ -65,7 +65,7 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/heap.rs`     | Memòria dinàmica                                         |
 | `src/sched.rs`    | Planificador de tasques                                  |
 | `src/lock.rs`     | Exclusió mútua entre nuclis i entre tasques              |
-| `src/sd.rs`       | Lectura de blocs de la microSD                           |
+| `src/sd.rs`       | Lectura i escriptura de blocs de la microSD              |
 | `src/sdhost.rs`   | Controlador de la microSD                                |
 | `src/wifi.rs`     | Ordres al firmware del xip Wi-Fi                         |
 | `src/net.rs`      | Xarxa: ARP, IPv4 i resposta als pings                    |
@@ -84,7 +84,7 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/chip.rs`     | Identificació i arrencada del xip Wi-Fi                  |
 | `src/sdio.rs`     | Comunicació amb dispositius SDIO                         |
 | `src/emmc.rs`     | Controlador del xip Wi-Fi                                |
-| `src/fat.rs`      | Lectura de fitxers i carpetes en FAT32                   |
+| `src/fat.rs`      | Lectura i substitució de fitxers en FAT32                |
 | `src/process.rs`  | Execució de programes i crides al kernel                 |
 | `src/space.rs`    | Memòria que veu cada programa                            |
 | `src/elf.rs`      | Lectura d'executables ELF                                |
@@ -208,11 +208,14 @@ Tot això es fa amb crides al kernel, descrites a `programs/src/abi.rs`. Els lí
     }
     let dades: Vec<u8> = fat::read("/carpeta/fitxer.txt")?;
 
-Només es pot llegir: el kernel no té cap ordre d'escriptura, de manera que no pot
-fer malbé el contingut de la targeta. Fa servir la primera partició FAT32, admet noms
-llargs i no distingeix majúscules de minúscules. Cal cridar abans `fat::mount`, i
-tot plegat només funciona des de tasques. `read` carrega el fitxer sencer a la memòria;
-per llegir-lo a trossos hi ha `fat::open`.
+Fa servir la primera partició FAT32, admet noms llargs i no distingeix majúscules de
+minúscules. Cal cridar abans `fat::mount`, i tot plegat només funciona des de tasques.
+`read` carrega el fitxer sencer a la memòria; per llegir-lo a trossos hi ha `fat::open`.
+
+`fat::replace` escriu: substitueix el contingut d'un fitxer per un altre d'exactament la
+mateixa mida, i ho comprova. No pot crear, esborrar ni canviar de mida els fitxers, de
+manera que l'estructura del sistema de fitxers no es toca mai, ni tan sols si es talla el
+corrent. Els programes només poden llegir.
 
 ## Provar un altre kernel
 
@@ -226,13 +229,20 @@ Per comprovar-ho, afegeix una d'aquestes línies al `settings.txt`:
 
     update.test=wait
     update.test=hang
+    update.test=copy
 
 La placa comença la prova 20 segons després d'endollar-la. Amb `wait`, el kernel de prova
-funciona amb normalitat fins que s'acaba el temps; amb `hang`, es penja expressament. La
-prova es fa una sola vegada cada cop que s'endolla la placa. Treu la línia quan acabis.
+funciona amb normalitat fins que s'acaba el temps; amb `hang`, es penja expressament. Amb
+`copy`, la placa primer escriu una còpia de l'habitual al lloc de l'altre, la prova i la
+confirma al cap de 20 segons. La prova es fa una sola vegada cada cop que s'endolla la
+placa. Treu la línia quan acabis.
 
-De moment, el kernel de prova no pot passar a ser l'habitual: és el primer pas per poder
-actualitzar la placa per xarxa.
+Si el kernel de prova es confirma, passa a ser l'habitual, i el següent s'escriurà damunt de
+l'antic. L'habitual no se sobreescriu mai: si es talla el corrent a mig fer, la placa
+arrenca amb ell. Cada kernel ocupa 1 MB a la targeta.
+
+De moment, només la prova pot escriure i confirmar un kernel: són els primers passos per
+poder actualitzar la placa per xarxa.
 
 ## Wi-Fi
 

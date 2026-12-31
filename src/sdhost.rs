@@ -1,16 +1,15 @@
 //! SDHOST controller, connected to the microSD card.
 //!
 //! It is undocumented: this follows the drivers from Linux (`bcm2835.c`) and U-Boot
-//! (`bcm2835_sdhost.c`). It can only read: there is no way to send data to the
-//! card.
+//! (`bcm2835_sdhost.c`).
 
 use crate::{
     gpio::{self, Function, Pull},
-    mmio, sched, timer,
+    irq, mmio, sched, timer,
 };
 
 pub const BLOCK: usize = 512;
-/// Blocks that can be read at once. The counter has 9 bits.
+/// Blocks that can be read or written at once. The counter has 9 bits.
 pub const MAX_BLOCKS: usize = 256;
 
 const COMMAND: usize = mmio::SDHOST;
@@ -34,6 +33,7 @@ pub const BUSY: u32 = 1 << 11;
 pub const NO_RESPONSE: u32 = 1 << 10;
 pub const LONG_RESPONSE: u32 = 1 << 9;
 pub const READ: u32 = 1 << 6;
+const WRITE: u32 = 1 << 7;
 
 const STATUS_BUSY_END: u32 = 1 << 10;
 const STATUS_TIMEOUTS: u32 = 1 << 7 | 1 << 6; // data and command
@@ -50,18 +50,26 @@ const CONFIG_BASE: u32 = CONFIG_BUSY_END | CONFIG_SLOW_CARD | CONFIG_WIDE_INTERN
 const DEBUG_STATE: u32 = 0xF;
 const STATE_IDENTIFICATION: u32 = 0;
 const STATE_IDLE: u32 = 1;
+/// Waiting for the data of the next block that has to be written, even if there are no more.
+const STATE_WRITE_START: u32 = 10;
 const DEBUG_FORCE_IDLE: u32 = 1 << 19;
+/// Words that fit in the buffer.
+const BUFFER: u32 = 16;
 /// Buffer thresholds, at 4 words because of a bug in the chip.
 const DEBUG_THRESHOLDS: u32 = 0x1F << 14 | 0x1F << 9;
 const DEBUG_THRESHOLDS_4: u32 = 4 << 14 | 4 << 9;
 
 const TIMEOUT_MS: u64 = 500;
+/// The card may need to rearrange its content before writing.
+const WRITE_TIMEOUT_MS: u64 = 1000;
 const MAX_DIVIDER: u32 = 0x7FF + 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Error {
     Timeout,
     Transfer,
+    /// The controller does not finish a write. It has the DEBUG register.
+    Stuck(u32),
 }
 
 pub struct Host {
@@ -147,6 +155,30 @@ impl Host {
         Ok(reply)
     }
 
+    /// Sends a write command and the data, which must be between 1 and `MAX_BLOCKS` whole
+    /// blocks. Returns the response. If it fails, both the controller and the card must be
+    /// set up again.
+    pub fn write(&mut self, command: u32, argument: u32, data: &[u8]) -> Result<u32, Error> {
+        // Anything left in the buffer would end up in the card.
+        wait_written()?;
+        mmio::write(BLOCK_SIZE, BLOCK as u32);
+        mmio::write(BLOCK_COUNT, (data.len() / BLOCK) as u32);
+        let reply = self.command(command | WRITE, argument)?;
+        for block in data.as_chunks::<BLOCK>().0 {
+            wait_written()?;
+            // Without interrupts, because it is not known what the controller does if the
+            // data stops in the middle of a block. It takes about 50 microseconds.
+            irq::without(|| send_block(block))?;
+        }
+        wait_written()?;
+        let debug = mmio::read(DEBUG);
+        if debug & DEBUG_STATE == STATE_WRITE_START {
+            // It does not leave this state by itself.
+            mmio::write(DEBUG, debug | DEBUG_FORCE_IDLE);
+        }
+        Ok(reply)
+    }
+
     /// Waits for the data transfer to end, once all of it has been read.
     fn wait_idle(&mut self) -> Result<(), Error> {
         const READING: u32 = 2;
@@ -214,7 +246,45 @@ impl Host {
     }
 }
 
-/// Words read from the card that are waiting in the buffer.
+/// Waits until the card has accepted everything sent to it.
+fn wait_written() -> Result<(), Error> {
+    let is_done = timer::wait_until(WRITE_TIMEOUT_MS, || {
+        let state = mmio::read(DEBUG) & DEBUG_STATE;
+        let is_waiting = matches!(state, STATE_IDENTIFICATION | STATE_IDLE | STATE_WRITE_START);
+        is_waiting && words_available() == 0 || mmio::read(STATUS) & STATUS_ERRORS != 0
+    });
+    if mmio::read(STATUS) & STATUS_ERRORS != 0 {
+        return Err(take_error());
+    }
+    is_done
+        .then_some(())
+        .ok_or_else(|| Error::Stuck(mmio::read(DEBUG)))
+}
+
+/// Puts a block in the buffer as the card accepts it.
+fn send_block(block: &[u8; BLOCK]) -> Result<(), Error> {
+    const TIMEOUT_MS: u64 = 10;
+    let mut free = 0;
+    for word in block.as_chunks::<4>().0 {
+        if free == 0 {
+            let has_space = timer::wait_until(TIMEOUT_MS, || {
+                free = BUFFER.saturating_sub(words_available());
+                free != 0
+            });
+            if !has_space {
+                return Err(match mmio::read(STATUS) & STATUS_ERRORS {
+                    0 => Error::Stuck(mmio::read(DEBUG)),
+                    _ => take_error(),
+                });
+            }
+        }
+        mmio::write(DATA, u32::from_le_bytes(*word));
+        free -= 1;
+    }
+    Ok(())
+}
+
+/// Words waiting in the buffer, in either direction.
 fn words_available() -> u32 {
     mmio::read(DEBUG) >> 4 & 0x1F
 }
