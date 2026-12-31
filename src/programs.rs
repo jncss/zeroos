@@ -66,6 +66,12 @@ pub fn start_all() -> Result<(), fat::Error> {
     Ok(())
 }
 
+/// Whether a program is on the card.
+pub fn exists(name: &str) -> Result<bool, String> {
+    let names = on_card().map_err(|error| format!("{DIRECTORY}: {error}"))?;
+    Ok(names.iter().any(|other| is_same(other, name)))
+}
+
 /// Starts a program that is not running.
 pub fn start(name: &str) -> Result<(), String> {
     let names = on_card().map_err(|error| format!("{DIRECTORY}: {error}"))?;

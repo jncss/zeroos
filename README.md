@@ -70,7 +70,7 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/net.rs`       | Network: ARP, IPv4 and ping replies                          |
 | `src/tcp.rs`       | TCP connections                                              |
 | `src/socket.rs`    | Network connections of the programs                          |
-| `src/web.rs`       | Web server: state of the board, updates, programs and log    |
+| `src/web.rs`       | Web server: state, updates, programs, files and log          |
 | `src/dns.rs`       | Looking up the address of an internet name                   |
 | `src/ntp.rs`       | Asking an internet server for the time                       |
 | `src/clock.rs`     | Date and time                                                |
@@ -99,11 +99,12 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/restart.rs`   | Restarting the board, and its watchdog                       |
 | `src/trial.rs`     | Trying out another kernel or other settings                  |
 | `src/update.rs`    | Signature and encryption of the updates                      |
-| `tools/board.rs`   | For the computer: updates, settings, programs and log        |
+| `tools/board.rs`   | For the computer: updates, settings, programs, files and log |
 | `src/mailbox.rs`   | Requests to the GPU firmware                                 |
 | `src/uart.rs`      | PL011 serial port                                            |
 | `src/gpio.rs`      | Pins and LED                                                 |
 | `src/pins.rs`      | Pins of the connector for the programs                       |
+| `src/i2c.rs`       | I2C devices for the programs                                 |
 | `src/mmu.rs`       | Page tables, permissions and caches                          |
 | `src/irq.rs`       | Interrupt controllers and dispatching                        |
 | `src/timer.rs`     | Periodic interrupt, waits and uptime                         |
@@ -167,18 +168,20 @@ starts it again: after 1 second, then 2, then 4, and so on up to 5 minutes, or f
 again if it had been running for a minute. The programs that are started by another program are
 up to it.
 
-There are eight examples:
+There are nine examples:
 
 - `hello` prints and sleeps.
 - `files` lists a directory of the microSD card and reads a file from it.
 - `primes` splits a computation among four copies of itself, one per core.
 - `intruder` tries to read the settings, to write outside its directory and, with a copy of
   itself, to read the kernel's memory; the kernel must not let it.
-- `counter` counts how many times it has been started, even if the board is unplugged.
+- `counter` counts how many times it has been started, even if the board is unplugged, and
+  saves when.
 - `fetch` asks an internet server, `example.com`, for a web page and shows its title.
 - `serve` is a web server, on port 8080.
 - `switch` turns on and off a LED, on GPIO 17, from a web page on port 8081 or with a button, on
   GPIO 27.
+- `i2c` lists the devices connected through I2C.
 
 To make a new one, create `programs/src/bin/name.rs`:
 
@@ -227,6 +230,19 @@ Names can have letters without accents, digits, `-`, `_` and `.`, but not start 
 Each program can have 256 files and 64 MB. The dates of the files are those of 1980 until the
 board knows the time. Writing wears the card out: rather than saving each measure, put several
 together, and save them once a minute for example.
+
+To know the date and time:
+
+    use programs::time::Time;
+
+    let time = Time::wait(30_000)?;                 // until it is known, in ms
+    println!("{}", time.local());                   // 2026-05-04 17:30:00
+    let hour = time.local().hour;
+
+The board has no clock of its own: it asks an internet server for the time when it connects to
+the network, so it takes a few seconds, or never knows it without internet. `Time::now()` does
+not wait, and gives `None` until then. `local` uses the time zone in the settings. To measure how
+long something takes, use `uptime_ms`, which never jumps.
 
 And, to use the network:
 
@@ -287,10 +303,28 @@ for fast signals.
 **The pins work at 3.3 V: 5 V damage the board.** Each output gives 16 mA at most, so a LED needs
 a resistor, of 330 ohms for example, and a motor or a relay cannot be connected directly.
 
+Sensors, small screens and other devices can be connected through I2C, with two wires that all
+of them share:
+
+    use programs::i2c::Device;
+
+    let mut sensor = Device::open(0x48)?;           // the address of the device
+    let mut value = [0; 2];
+    sensor.write_read(&[0], &mut value)?;           // asks for register 0, and reads it
+    sensor.write(&[1, 0x60])?;                      // writes in register 1
+
+SDA goes to GPIO 2 and SCL to GPIO 3, and they need no resistors, as the board has them. The
+device has to work at 3.3 V too. Its address, from 0x08 to 0x77, is in its documentation, and the
+example `i2c` shows which ones answer. If there is nothing there, the transfer gives
+`Error::NotFound`. Each address is only for one program at a time, and while one is open those two
+pins cannot be used for anything else. Up to 4096 bytes can be sent or read at once, at 100 kHz,
+or at 400 kHz with `Device::open_fast`. Devices that hold the clock to ask for time may not work
+well, because of a fault in the chip of the board.
+
 All this is done with system calls, described in `programs/src/abi.rs`. The limits are:
 
-- 255 running programs, and 16 open files, directories, programs, connections, ports or pins
-  for each of them. All of them together, 32 connections.
+- 255 running programs, and 16 open files, directories, programs, connections, ports, pins
+  or I2C devices for each of them. All of them together, 32 connections.
 - 64 KB of stack per program.
 - All the free memory except 32 MB, which are reserved for the kernel. Each region is at most
   128 MB, and takes up a power of two.
@@ -379,9 +413,32 @@ To start one of them, stop it, or both, add its name:
 A program stops whatever it is doing, along with the ones it has started, and its memory,
 connections, ports and pins are free again. It stays stopped until it is started again or the
 board restarts: what starts with the board is chosen in `programs.startup`. What the programs
-write is in the [log](#log).
+write is in the [log](#log), and can also be seen as it comes out:
+
+    make watch BOARD=192.168.1.42
+
+It starts with the last messages, and goes on until Ctrl+C, even if the board restarts. They are
+those of the screen, so there are those of the kernel too.
 
 To restart the whole board, use `make restart BOARD=192.168.1.42`.
+
+### Files of the programs
+
+To see what the programs have saved, bring it to the computer, send it or remove it:
+
+    make files BOARD=192.168.1.42
+    make files BOARD=192.168.1.42 GET=counter
+    make files BOARD=192.168.1.42 GET=counter/history.txt
+    make files BOARD=192.168.1.42 SEND=counter/count.txt
+    make files BOARD=192.168.1.42 REMOVE=counter/count.txt
+
+They are brought to `build/files/counter/`, over those already there, and sent from there: a file
+can be brought, changed and sent back. They can be up to 1 MB to be sent. A program that is
+running does not notice until it reads the file again, and may write over it: it is better to
+stop it first.
+
+Only whoever has the key can do it, but the files and the messages are not encrypted: they can be
+seen on the way.
 
 ### Settings
 

@@ -73,7 +73,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/net.rs`       | Red: ARP, IPv4 y respuesta a los pings                       |
 | `src/tcp.rs`       | Conexiones TCP                                               |
 | `src/socket.rs`    | Conexiones de red de los programas                           |
-| `src/web.rs`       | Servidor web: estado, actualizaciones, programas y registro  |
+| `src/web.rs`       | Servidor web: estado, programas, archivos y registro         |
 | `src/dns.rs`       | Búsqueda de la dirección de un nombre de internet            |
 | `src/ntp.rs`       | Petición de la hora a un servidor de internet                |
 | `src/clock.rs`     | Fecha y hora                                                 |
@@ -107,6 +107,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/uart.rs`      | Puerto serie PL011                                           |
 | `src/gpio.rs`      | Pines y LED                                                  |
 | `src/pins.rs`      | Pines del conector para los programas                        |
+| `src/i2c.rs`       | Aparatos I2C para los programas                              |
 | `src/mmu.rs`       | Tablas de páginas, permisos y cachés                         |
 | `src/irq.rs`       | Controladores de interrupciones y despacho                   |
 | `src/timer.rs`     | Interrupción periódica, esperas y tiempo encendida           |
@@ -169,18 +170,19 @@ más. Si un programa falla (el kernel lo detiene, o acaba con un código distint
 lo vuelve a arrancar: al cabo de 1 segundo, luego de 2, de 4, y así hasta 5 minutos, o de 1
 segundo otra vez si había funcionado un minuto. Los que arranca otro programa son cosa suya.
 
-Hay ocho de ejemplo:
+Hay nueve de ejemplo:
 
 - `hello` escribe y duerme.
 - `files` lista una carpeta de la microSD y lee un archivo de ella.
 - `primes` reparte un cálculo entre cuatro copias de sí mismo, una por núcleo.
 - `intruder` intenta leer la configuración, escribir fuera de su carpeta y, con una copia de sí
   mismo, leer la memoria del kernel, que no se lo debe permitir.
-- `counter` cuenta cuántas veces se ha arrancado, aunque se desenchufe la placa.
+- `counter` cuenta cuántas veces se ha arrancado, aunque se desenchufe la placa, y guarda cuándo.
 - `fetch` pide una página web a un servidor de internet, `example.com`, y muestra su título.
 - `serve` es un servidor web, en el puerto 8080.
 - `switch` enciende y apaga un LED, en el GPIO 17, desde una página web en el puerto 8081 o con un
   botón, en el GPIO 27.
+- `i2c` muestra los aparatos conectados por I2C.
 
 Para hacer uno nuevo, crea `programs/src/bin/nombre.rs`:
 
@@ -230,6 +232,19 @@ empezar ni acabar por un punto.
 Cada programa puede tener 256 archivos y 64 MB. Las fechas de los archivos son de 1980 hasta que
 la placa sabe la hora. Escribir desgasta la tarjeta: en lugar de guardar cada medida, junta unas
 cuantas y guárdalas una vez por minuto, por ejemplo.
+
+Para saber la fecha y la hora:
+
+    use programs::time::Time;
+
+    let time = Time::wait(30_000)?;                 // hasta que se sepa, en ms
+    println!("{}", time.local());                   // 2026-05-04 17:30:00
+    let hour = time.local().hour;
+
+La placa no tiene reloj propio: pide la hora a un servidor de internet cuando se conecta a la red.
+Por eso tarda unos segundos en saberla, y sin internet no la sabe nunca. `Time::now()` no espera,
+y da `None` hasta entonces. `local` usa la zona horaria de la configuración. Para medir cuánto
+dura algo, usa `uptime_ms`, que nunca da saltos.
 
 Y, para usar la red:
 
@@ -291,11 +306,29 @@ no sirve para señales rápidas.
 necesita una resistencia, por ejemplo de 330 ohmios, y un motor o un relé no se pueden conectar
 directamente.
 
+Los sensores, las pantallas pequeñas y otros aparatos se pueden conectar por I2C, con dos hilos
+que comparten todos:
+
+    use programs::i2c::Device;
+
+    let mut sensor = Device::open(0x48)?;           // la dirección del aparato
+    let mut value = [0; 2];
+    sensor.write_read(&[0], &mut value)?;           // pide el registro 0, y lo lee
+    sensor.write(&[1, 0x60])?;                      // escribe en el registro 1
+
+SDA va al GPIO 2 y SCL al GPIO 3, y no hacen falta resistencias, porque la placa ya las tiene. El
+aparato también debe funcionar a 3,3 V. Su dirección, de 0x08 a 0x77, está en su documentación, y
+el ejemplo `i2c` muestra cuáles responden. Si no hay nada, la transferencia da `Error::NotFound`.
+Cada dirección solo es de un programa a la vez, y mientras hay una abierta esos dos pines no se
+pueden usar para nada más. Se pueden enviar o leer hasta 4096 bytes de una vez, a 100 kHz, o a
+400 kHz con `Device::open_fast`. Los aparatos que retienen el reloj para pedir tiempo quizá no
+funcionen bien, por un defecto del chip de la placa.
+
 Todo esto se hace con llamadas al kernel, descritas en `programs/src/abi.rs`. Los límites
 son:
 
-- 255 programas en marcha, y 16 archivos, carpetas, programas, conexiones, puertos
-  o pines abiertos por cada uno. Entre todos, 32 conexiones.
+- 255 programas en marcha, y 16 archivos, carpetas, programas, conexiones, puertos,
+  pines o aparatos I2C abiertos por cada uno. Entre todos, 32 conexiones.
 - 64 KB de pila por programa.
 - Toda la memoria libre menos 32 MB, que quedan reservados para el kernel. Cada zona mide como
   mucho 128 MB, y ocupa una potencia de dos.
@@ -384,9 +417,33 @@ cosas, añade el nombre:
 Un programa se detiene haga lo que haga, junto con los que haya arrancado, y su memoria,
 conexiones, puertos y pines vuelven a quedar libres. Sigue detenido hasta que se vuelve a
 arrancar o se reinicia la placa: lo que se arranca con la placa se elige en
-`programs.startup`. Lo que escriben los programas está en el [registro](#registro).
+`programs.startup`. Lo que escriben los programas está en el [registro](#registro), y también se
+puede ver a medida que sale:
+
+    make watch BOARD=192.168.1.42
+
+Empieza por los últimos mensajes y sigue hasta que se pulsa Ctrl+C, aunque la placa se reinicie.
+Son los de la pantalla: también están los del kernel.
 
 Para reiniciar toda la placa, usa `make restart BOARD=192.168.1.42`.
+
+### Archivos de los programas
+
+Para ver qué han guardado los programas, bajarlo al ordenador, enviarlo o borrarlo:
+
+    make files BOARD=192.168.1.42
+    make files BOARD=192.168.1.42 GET=counter
+    make files BOARD=192.168.1.42 GET=counter/history.txt
+    make files BOARD=192.168.1.42 SEND=counter/count.txt
+    make files BOARD=192.168.1.42 REMOVE=counter/count.txt
+
+Se bajan a `build/files/counter/`, encima de los que ya haya, y se envían desde allí: se puede
+bajar un archivo, cambiarlo y volver a enviarlo. Para enviarlos, pueden ocupar hasta 1 MB. Un
+programa en marcha no se da cuenta hasta que vuelve a leer el archivo, y puede escribir encima: es
+mejor detenerlo antes.
+
+Solo puede hacerlo quien tiene la clave, pero los archivos y los mensajes no van cifrados: se
+pueden ver por el camino.
 
 ### Configuración
 

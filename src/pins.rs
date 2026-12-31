@@ -32,6 +32,26 @@ impl Pin {
             abi::PIN_PULL_DOWN => Pull::Down,
             _ => return Err(Error::Invalid),
         };
+        let mut pin = Self::reserve(number)?;
+        gpio::set_pull(pin.number, pull);
+        if is_output {
+            pin.is_output = true;
+            // The level first: not even for a moment must it have the other one.
+            gpio::set_level(pin.number, mode == abi::PIN_HIGH);
+            gpio::set_function(pin.number, Function::Output);
+        }
+        Ok(pin)
+    }
+
+    /// For something of the chip that uses the pin, without the internal resistor.
+    pub fn open_function(number: usize, function: Function) -> Result<Self, Error> {
+        let pin = Self::reserve(number)?;
+        gpio::set_pull(pin.number, Pull::None);
+        gpio::set_function(pin.number, function);
+        Ok(pin)
+    }
+
+    fn reserve(number: usize) -> Result<Self, Error> {
         let number = u32::try_from(number).map_err(|_| Error::Invalid)?;
         let bit = 1u32.checked_shl(number).ok_or(Error::Invalid)?;
         if AVAILABLE & bit == 0 {
@@ -40,14 +60,10 @@ impl Pin {
         if USED.fetch_or(bit, AcqRel) & bit != 0 {
             return Err(Error::InUse);
         }
-        let pin = Self { number, is_output };
-        gpio::set_pull(number, pull);
-        if is_output {
-            // The level first: not even for a moment must it have the other one.
-            gpio::set_level(number, mode == abi::PIN_HIGH);
-            gpio::set_function(number, Function::Output);
-        }
-        Ok(pin)
+        Ok(Self {
+            number,
+            is_output: false,
+        })
     }
 
     pub fn level(&self) -> bool {

@@ -12,6 +12,7 @@ pub const UART0: usize = PERIPHERAL_BASE + 0x20_1000;
 pub const POWER: usize = PERIPHERAL_BASE + 0x10_0000;
 pub const RANDOM: usize = PERIPHERAL_BASE + 0x10_4000;
 pub const SDHOST: usize = PERIPHERAL_BASE + 0x20_2000;
+pub const I2C: usize = PERIPHERAL_BASE + 0x80_4000;
 pub const EMMC: usize = PERIPHERAL_BASE + 0x30_0000;
 
 /// Local controller of the ARM cores (outside the peripheral block).

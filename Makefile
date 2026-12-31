@@ -25,7 +25,7 @@ SDIMG   := build/sd.img
 # The key that signs the updates and the requests for the log. The board has the same one in settings.txt.
 KEY     := update.key
 
-.PHONY: all qemu sdcard update settings programs logs restart key objdump timezones clean FORCE
+.PHONY: all qemu sdcard update settings programs files watch logs restart key objdump timezones clean FORCE
 
 all: $(IMG) $(PROGRAMS)
 
@@ -100,6 +100,11 @@ build/wifi/%:
 update_FILES   = $(IMG) $(PROGRAMS)
 settings_FILES = $(SDCARD)/settings.txt
 logs_FILES     = build/logs
+# Make has a GET of its own, from another time.
+ifeq ($(origin GET),default)
+GET :=
+endif
+files_FILES    = build/files $(if $(GET),get $(GET))$(if $(SEND),send $(SEND))$(if $(REMOVE),remove $(REMOVE))
 programs_FILES = $(if $(START),start $(START))$(if $(STOP),stop $(STOP))$(if $(RESTART),restart $(RESTART))
 
 # Sends the kernel and the programs to a board through the network: make update BOARD=192.168.1.50
@@ -108,8 +113,12 @@ update: $(IMG) $(PROGRAMS)
 # Brings the log of a board to build/logs: make logs BOARD=192.168.1.50
 # Shows how the programs of a board are: make programs BOARD=192.168.1.50. It also starts them or
 # stops them, adding START=hello, STOP=hello or RESTART=hello.
+# Lists what the programs of a board have saved: make files BOARD=192.168.1.50. With GET=hello or
+# GET=hello/state.txt, it brings it to build/files/hello. SEND=hello/state.txt sends it from there,
+# and REMOVE=hello/state.txt removes it from the board.
+# Shows the messages of a board as they come out, until Ctrl+C: make watch BOARD=192.168.1.50
 # Restarts a board: make restart BOARD=192.168.1.50
-update settings logs programs restart: build/board
+update settings programs files watch logs restart: build/board
 	@test -n "$(BOARD)" || { echo "which board? make $@ BOARD=192.168.1.50"; exit 1; }
 	@test -f $(KEY) || { echo "there is no key: create it with \"make key\""; exit 1; }
 	@build/board $@ $(BOARD) $(KEY) $($@_FILES)

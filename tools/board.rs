@@ -5,6 +5,9 @@
 //! - `make settings BOARD=192.168.1.50` sends `build/sdcard/settings.txt`, and confirms it when
 //!   the board connects with it.
 //! - `make programs BOARD=192.168.1.50` shows how the programs are, and starts or stops them.
+//! - `make files BOARD=192.168.1.50` lists what the programs have saved, and brings, sends or
+//!   removes it.
+//! - `make watch BOARD=192.168.1.50` shows the messages of the board as they come out.
 //! - `make logs BOARD=192.168.1.50` brings the log.
 //! - `make restart BOARD=192.168.1.50` restarts the board.
 //!
@@ -23,6 +26,7 @@ mod lines;
 mod update;
 
 use std::{
+    borrow::Cow,
     env, fs,
     io::{self, Read, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
@@ -49,6 +53,9 @@ const USAGE: &str = "usage:
   board settings <board> <key file> <settings file>
   board programs <board> <key file> [start|stop|restart <program>]
   board restart <board> <key file>
+  board files <board> <key file> <directory> [get <program>[/<file>]]
+  board files <board> <key file> <directory> [send|remove <program>/<file>]
+  board watch <board> <key file>
   board logs <board> <key file> <directory>";
 
 type Result<T> = std::result::Result<T, String>;
@@ -57,6 +64,8 @@ struct Status {
     /// It changes when the board restarts.
     start: String,
     number: Option<Number>,
+    /// The one for the requests that only read. Older kernels do not have it.
+    read_number: Option<Number>,
     state: String,
     error: Option<String>,
 }
@@ -115,6 +124,20 @@ fn run() -> Result<()> {
             println!("the board has restarted");
             Ok(())
         }
+        ("files", [_]) => list_files(&board),
+        ("files", [directory, "get", path]) => get_files(&board, Path::new(directory), path),
+        ("files", [directory, "send", path]) => send_file(&board, Path::new(directory), path),
+        ("files", [_, "remove", path]) => {
+            check_file_path(path)?;
+            board.request(
+                &format!("DELETE /files/{path}"),
+                Action::RemoveFile(path),
+                &[],
+            )?;
+            println!("{path}: removed");
+            Ok(())
+        }
+        ("watch", []) => watch(&board),
         ("logs", [directory]) => bring_logs(&board, Path::new(directory)),
         _ => Err(USAGE.into()),
     }
@@ -192,7 +215,7 @@ fn send_settings(board: &Board, path: &str) -> Result<()> {
         println!("the board already had these settings");
         return Ok(());
     }
-    match answer.content.trim() {
+    match answer.text().trim() {
         "" => println!("no setting changes, only the comments"),
         changes => println!("{changes}"),
     }
@@ -294,6 +317,184 @@ fn show_programs(programs: &[Program]) -> Result<()> {
     Ok(())
 }
 
+/// File saved by a program. See `list` in `src/data.rs`.
+struct SavedFile {
+    /// With the program: `program/name`.
+    path: String,
+    size: u64,
+    date: String,
+}
+
+impl SavedFile {
+    fn parse(line: &str) -> Option<Self> {
+        let mut fields = line.split('\t');
+        Some(Self {
+            path: format!("{}/{}", fields.next()?, fields.next()?),
+            size: fields.next()?.parse().ok()?,
+            date: printable(fields.next()?),
+        })
+    }
+}
+
+fn list_files(board: &Board) -> Result<()> {
+    let files = board.files()?;
+    if files.is_empty() {
+        println!("the programs have not saved anything");
+    }
+    let paths = files.iter().map(|file| printable(&file.path));
+    let width = paths.map(|path| path.chars().count()).max().unwrap_or(0);
+    for SavedFile { path, size, date } in &files {
+        println!("{:<width$}  {size:>9}  {date}", printable(path));
+    }
+    Ok(())
+}
+
+/// Brings a file, or all those of a program, to the directory with the name of the program.
+fn get_files(board: &Board, directory: &Path, wanted: &str) -> Result<()> {
+    let is_wanted = |file: &SavedFile| {
+        let program = file.path.split('/').next().unwrap_or_default();
+        [program, &file.path]
+            .iter()
+            .any(|path| path.eq_ignore_ascii_case(wanted))
+    };
+    let mut files = board.files()?;
+    files.retain(is_wanted);
+    if files.is_empty() {
+        return Err(format!("{wanted}: the board has nothing with that name"));
+    }
+    for SavedFile { path, .. } in files {
+        // The name comes from the board: it must not lead anywhere else.
+        if let Err(error) = check_file_path(&path) {
+            println!("{}: skipped", printable(&error));
+            continue;
+        }
+        let mut content = Vec::new();
+        loop {
+            let position = content.len();
+            let target = format!("GET /files/{path}/{position}");
+            let action = Action::ReadFile(&path, position);
+            let (answer, _) = board.request(&target, action, &[])?;
+            content.extend_from_slice(&answer.content);
+            if answer.content.len() < update::PIECE_SIZE {
+                break;
+            }
+        }
+        let target = directory.join(&path);
+        let error = |error| format!("{}: {error}", target.display());
+        fs::create_dir_all(target.parent().unwrap_or(directory)).map_err(error)?;
+        fs::write(&target, &content).map_err(error)?;
+        println!("{}: {} bytes", target.display(), content.len());
+    }
+    Ok(())
+}
+
+/// Sends a file from the same place where `get_files` leaves it.
+fn send_file(board: &Board, directory: &Path, path: &str) -> Result<()> {
+    check_file_path(path)?;
+    let source = directory.join(path);
+    let content = fs::read(&source).map_err(|error| format!("{}: {error}", source.display()))?;
+    if content.len() > update::MAX_SIZE {
+        return Err(format!("{}: it is larger than 1 MB", source.display()));
+    }
+    board.request(
+        &format!("PUT /files/{path}"),
+        Action::WriteFile(path),
+        &content,
+    )?;
+    println!("{path}: {} bytes sent", content.len());
+    Ok(())
+}
+
+/// Checks something such as `program/name`, with the names that the board can write.
+fn check_file_path(path: &str) -> Result<()> {
+    let is_valid = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte);
+    let is_file_path = path.split_once('/').is_some_and(|(program, name)| {
+        update::is_program_name(program)
+            && (1..=255).contains(&name.len())
+            && name.bytes().all(is_valid)
+            && !name.starts_with('.')
+            && !name.ends_with('.')
+    });
+    match is_file_path {
+        true => Ok(()),
+        false => Err(format!(
+            "{path}: it must be a program and a file, such as hello/state.txt"
+        )),
+    }
+}
+
+/// Shows the messages of the board as they come out, until it is interrupted.
+fn watch(board: &Board) -> Result<()> {
+    const INTERVAL: Duration = Duration::from_millis(300);
+    /// How much of what there was before is shown.
+    const BEFORE: usize = 2000;
+    let ask = |position: usize| -> Result<(usize, usize, Vec<u8>, String)> {
+        let target = format!("GET /messages/{position}");
+        let (answer, status) = board.request(&target, Action::Messages(position), &[])?;
+        let mut parts = answer.content.splitn(2, |&byte| byte == b'\n');
+        let numbers = parts.next().and_then(|line| str::from_utf8(line).ok());
+        let numbers = numbers.and_then(|line| line.split_once(' '));
+        let numbers = numbers.and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
+        let (next, lost) = numbers.ok_or("unexpected answer from the board")?;
+        Ok((
+            next,
+            lost,
+            parts.next().unwrap_or_default().into(),
+            status.start,
+        ))
+    };
+    // There can be nothing there: this only tells where the messages end.
+    let (end, _, _, mut start) = ask(usize::MAX)?;
+    let mut position = end.saturating_sub(BEFORE);
+    let mut is_cut = position > 0;
+    let mut is_lost = false;
+    loop {
+        let (next, lost, mut text, now) = match ask(position) {
+            Ok(answer) => answer,
+            Err(error) => {
+                if !is_lost {
+                    println!("({error}; waiting for it)");
+                }
+                is_lost = true;
+                thread::sleep(Duration::from_secs(1));
+                continue;
+            }
+        };
+        if now != start {
+            println!("(the board has restarted)");
+            (start, position, is_lost) = (now, 0, false);
+            continue;
+        }
+        if is_lost {
+            println!("(the board answers again)");
+            is_lost = false;
+        }
+        if lost > 0 {
+            println!("({lost} bytes lost)");
+        }
+        if is_cut {
+            let line_end = text.iter().position(|&byte| byte == b'\n');
+            text.drain(..line_end.map_or(0, |end| end + 1));
+            is_cut = false;
+        }
+        let shown = printable(&String::from_utf8_lossy(&text));
+        let mut output = io::stdout();
+        // If nobody is reading it any more, such as after `| head`, it ends.
+        if output
+            .write_all(shown.as_bytes())
+            .and_then(|()| output.flush())
+            .is_err()
+        {
+            return Ok(());
+        }
+        // If there was a lot to say, there may be more.
+        if text.is_empty() {
+            thread::sleep(INTERVAL);
+        }
+        position = next;
+    }
+}
+
 /// The programs of the board can write anything, and it will be seen in a terminal.
 fn printable(text: &str) -> String {
     text.chars()
@@ -306,10 +507,11 @@ fn bring_logs(board: &Board, directory: &Path) -> Result<()> {
     let error = |error| format!("{}: {error}", directory.display());
     fs::create_dir_all(directory).map_err(error)?;
     let (list, _) = board.request("GET /logs", Action::Logs, &[])?;
-    if list.content.is_empty() {
+    let list = list.text();
+    if list.is_empty() {
         return Err("the board is not saving any log: look for \"log:\" on its screen".into());
     }
-    for line in list.content.lines() {
+    for line in list.lines() {
         let number = line
             .split(' ')
             .next()
@@ -317,7 +519,7 @@ fn bring_logs(board: &Board, directory: &Path) -> Result<()> {
         let number: u32 = number.ok_or("unexpected answer from the board")?;
         let target = format!("GET /logs/{number}");
         let (log, _) = board.request(&target, Action::Log(number), &[])?;
-        let text = printable(&log.content);
+        let text = printable(&log.text());
         let path = directory.join(format!("log-{number:04}.txt"));
         fs::write(&path, &text).map_err(|error| format!("{}: {error}", path.display()))?;
         println!("{}: {} lines", path.display(), text.lines().count());
@@ -362,9 +564,17 @@ impl Board<'_> {
         Ok(true)
     }
 
+    fn files(&self) -> Result<Vec<SavedFile>> {
+        let (list, _) = self.request("GET /files", Action::Files, &[])?;
+        let list = list.text();
+        let files: Option<Vec<_>> = list.lines().map(SavedFile::parse).collect();
+        files.ok_or_else(|| "unexpected answer from the board".into())
+    }
+
     fn programs(&self) -> Result<Vec<Program>> {
         let (list, _) = self.request("GET /programs", Action::Programs, &[])?;
-        let programs = list.content.lines().map(Program::parse);
+        let list = list.text();
+        let programs = list.lines().map(Program::parse);
         let programs: Option<Vec<_>> = programs.collect();
         programs.ok_or_else(|| "unexpected answer from the board".into())
     }
@@ -452,19 +662,19 @@ impl Board<'_> {
             }
             code => return Err(format!("unexpected answer from the board: {code}")),
         }
+        let content = answer.text();
         let find = |name: &str| {
-            let mut values = answer
-                .content
-                .lines()
-                .filter_map(|line| line.split_once('='));
+            let mut values = content.lines().filter_map(|line| line.split_once('='));
             values.find(|(key, _)| *key == name).map(|(_, value)| value)
         };
+        let number = |name| find(name).and_then(|number| update::from_hex(number.as_bytes()));
         let (Some(start), Some(state)) = (find("start"), find("state")) else {
             return Err("unexpected answer: is it a board with zeroos?".into());
         };
         Ok(Status {
             start: start.into(),
-            number: find("number").and_then(|number| update::from_hex(number.as_bytes())),
+            number: number("number"),
+            read_number: number("read_number"),
             state: state.into(),
             error: find("error").map(String::from),
         })
@@ -472,29 +682,58 @@ impl Board<'_> {
 
     /// Makes a signed request. Returns the answer, and how the board was before.
     fn request(&self, target: &str, action: Action, content: &[u8]) -> Result<(Answer, Status)> {
+        /// How many times another computer, or another window, can get ahead.
+        const ATTEMPTS: usize = 10;
         // Each request needs a new number.
-        let status = self.status()?;
-        let number = status
-            .number
-            .ok_or("the board does not accept updates now")?;
-        let signature = update::to_hex(&update::sign(self.key, action, &number, content));
-        let headers = format!("X-Signature: {signature}\r\n");
-        let answer = exchange(self.address, target, &headers, content)
-            .map_err(|error| format!("the connection was lost: {error}"))?;
+        let number = |status: &Status| match action.is_read() {
+            true => status.read_number.or(status.number),
+            false => status.number,
+        };
+        let mut status = self.status()?;
+        let mut attempt = 1;
+        let answer = loop {
+            let used = number(&status).ok_or("the board does not accept requests now")?;
+            let signature = update::to_hex(&update::sign(self.key, action, &used, content));
+            let headers = format!("X-Signature: {signature}\r\n");
+            let answer = exchange(self.address, target, &headers, content)
+                .map_err(|error| format!("the connection was lost: {error}"))?;
+            if answer.code != 403 {
+                break answer;
+            }
+            // With a wrong key the number stays the same. If it is another one, somebody else
+            // has used it in the meantime, and the board has done nothing with this request.
+            status = self.status()?;
+            if number(&status) == Some(used) {
+                break answer;
+            }
+            if attempt == ATTEMPTS {
+                return Err("the board is busy with other requests: try again".into());
+            }
+            attempt += 1;
+        };
         match answer.code {
             200..=202 => Ok((answer, status)),
-            404 if matches!(action, Action::Logs | Action::Settings | Action::Programs) => {
+            404 if !matches!(action, Action::Log(_)) => {
                 Err("the kernel of the board cannot do it yet: see \"make update\"".into())
             }
             403 => Err("the key is not the one in settings.txt on the board".into()),
-            _ => Err(format!("the board refuses: {}", answer.content.trim())),
+            _ => Err(format!(
+                "the board refuses: {}",
+                printable(answer.text().trim())
+            )),
         }
     }
 }
 
 struct Answer {
     code: u16,
-    content: String,
+    content: Vec<u8>,
+}
+
+impl Answer {
+    fn text(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(&self.content)
+    }
 }
 
 /// Sends an HTTP request.
@@ -510,9 +749,11 @@ fn exchange(board: SocketAddr, target: &str, headers: &str, content: &[u8]) -> i
     connection.write_all(head.as_bytes())?;
     connection.write_all(content)?;
 
-    let mut answer = String::new();
-    connection.take(MAX_ANSWER).read_to_string(&mut answer)?;
-    let (head, content) = answer.split_once("\r\n\r\n").unwrap_or_default();
+    let mut answer = Vec::new();
+    connection.take(MAX_ANSWER).read_to_end(&mut answer)?;
+    let head_end = answer.windows(4).position(|end| end == b"\r\n\r\n");
+    let content = answer.split_off(head_end.map_or(answer.len(), |end| end + 4));
+    let head = String::from_utf8_lossy(&answer);
     let code = head.split(' ').nth(1).and_then(|code| code.parse().ok());
     let code = code.ok_or_else(|| io::Error::other("it is not a web server"))?;
     // If the connection is closed halfway, it must not be taken as the whole content.
@@ -522,8 +763,5 @@ fn exchange(board: SocketAddr, target: &str, headers: &str, content: &[u8]) -> i
     if size.and_then(|size| size.parse().ok()) != Some(content.len()) {
         return Err(io::Error::other("the answer is not complete"));
     }
-    Ok(Answer {
-        code,
-        content: content.into(),
-    })
+    Ok(Answer { code, content })
 }

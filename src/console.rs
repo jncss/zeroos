@@ -2,6 +2,7 @@
 //! the log.
 
 use crate::{lock::Lock, screen, timer, uart};
+use alloc::{format, vec, vec::Vec};
 use core::{
     fmt,
     sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::Relaxed},
@@ -59,6 +60,7 @@ pub fn written() -> usize {
 pub fn history(position: usize, buffer: &mut [u8]) -> (usize, usize) {
     LOCK.with(|| {
         let end = WRITTEN.load(Relaxed);
+        let position = position.min(end);
         let start = position.max(end.saturating_sub(HISTORY_SIZE));
         let count = buffer.len().min(end - start);
         for (position, byte) in (start..).zip(&mut buffer[..count]) {
@@ -66,6 +68,21 @@ pub fn history(position: usize, buffer: &mut [u8]) -> (usize, usize) {
         }
         (start - position, count)
     })
+}
+
+/// Messages from `position` on, for the computer. Before them there is a line with the position to
+/// ask from the next time and, if any are lost, how many bytes.
+pub fn messages(position: usize) -> Vec<u8> {
+    const MAX_SIZE: usize = 16 << 10;
+    // It may be from before the board restarted.
+    let position = position.min(written());
+    let mut text = vec![0; MAX_SIZE];
+    let (lost, count) = history(position, &mut text);
+    // Whole lines, if possible.
+    let line_end = text[..count].iter().rposition(|&byte| byte == b'\n');
+    text.truncate(line_end.map_or(count, |end| end + 1));
+    let next = position + lost + text.len();
+    [format!("{next} {lost}\n").as_bytes(), &text].concat()
 }
 
 /// Writes a whole message, not mixed with any other: neither from an interrupt nor from

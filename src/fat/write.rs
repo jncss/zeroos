@@ -9,10 +9,13 @@
 //! When a file is made longer, its new size is what is written last.
 
 use super::{
-    ATTRIBUTE_DIRECTORY, ATTRIBUTE_LONG_NAME, ENTRY_SIZE, Entry, Error, MAX_DIRECTORY_SIZE,
-    Release, Run, Volume, lowercase, parse_entries, u32_at,
+    ATTRIBUTE_DIRECTORY, ATTRIBUTE_LONG_NAME, ENTRY_SIZE, Entry, Error, FIRST_YEAR,
+    MAX_DIRECTORY_SIZE, Release, Run, Volume, lowercase, parse_entries, u32_at,
 };
-use crate::{clock, sd::BLOCK};
+use crate::{
+    calendar::{DAY, Date, days_until},
+    sd::BLOCK,
+};
 use alloc::{format, string::String, vec, vec::Vec};
 
 const ATTRIBUTE_ARCHIVE: u8 = 0x20;
@@ -579,13 +582,10 @@ fn set_content(entry: &mut [u8], first_cluster: u32, size: usize) {
 
 /// Sets when it was modified, in seconds since 1970 and local time.
 fn set_time(entry: &mut [u8], time: Option<u64>) {
-    const FIRST_YEAR: u64 = 1980;
     let time = time.unwrap_or_default();
-    let time = time.max(clock::days_until(FIRST_YEAR, 1) * clock::DAY);
-    let (year, month, day) = clock::date(time / clock::DAY);
-    let second = time % clock::DAY;
-    let date = (year - FIRST_YEAR) << 9 | month << 5 | day;
-    let time = (second / 3600) << 11 | (second / 60 % 60) << 5 | (second % 60 / 2);
+    let time = Date::new(time.max(days_until(FIRST_YEAR, 1) * DAY));
+    let date = (time.year - FIRST_YEAR) << 9 | time.month << 5 | time.day;
+    let time = time.hour << 11 | time.minute << 5 | (time.second / 2);
     entry[22..24].copy_from_slice(&(time as u16).to_le_bytes());
     entry[24..26].copy_from_slice(&(date as u16).to_le_bytes());
 }

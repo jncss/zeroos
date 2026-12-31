@@ -5,9 +5,9 @@
 //! anything it is not allowed to, only that program stops and the kernel goes on.
 
 use crate::{
-    abi, console,
+    abi, clock, console,
     data::Folder,
-    elf, fat, heap, irq,
+    elf, fat, heap, i2c, irq,
     pins::Pin,
     println, sched,
     socket::{self, Listener, Socket},
@@ -278,6 +278,7 @@ enum Handle {
     Connection(Socket),
     Port(Listener),
     Pin(Pin),
+    I2c(i2c::Device),
 }
 
 const RUNNING: usize = usize::MAX;
@@ -520,6 +521,27 @@ impl Running<'_> {
             abi::REMOTE => {
                 let (address, port) = self.connection(a)?.remote()?;
                 Ok(usize::from(port) << 32 | address.to_bits() as usize)
+            }
+
+            abi::TIME => {
+                let limit_ms = a.min(MAX_WAIT_MS) as u64;
+                Ok(socket::wait(limit_ms, || clock::now_ms().map(Ok))? as usize)
+            }
+            abi::LOCAL_TIME => {
+                let time = u32::try_from(a).map_err(|_| abi::Error::Invalid)?;
+                Ok(clock::to_local(time.into()) as usize)
+            }
+
+            abi::OPEN_I2C => self.open(|_| Ok(Handle::I2c(i2c::Device::open(a, b)?))),
+            abi::TRANSFER_I2C => {
+                let Handle::I2c(device) = self.handle(a)? else {
+                    return Err(abi::Error::Invalid);
+                };
+                check(c.max(d) <= abi::MAX_TRANSFER)?;
+                let mut data = vec![0; c];
+                check(space.read(b, &mut data))?;
+                let answer = device.transfer(&data, d)?;
+                check(space.write(b, &answer))
             }
 
             abi::OPEN_PIN => self.open(|_| Ok(Handle::Pin(Pin::open(a, b)?))),

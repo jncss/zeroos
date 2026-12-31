@@ -72,7 +72,7 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/net.rs`       | Xarxa: ARP, IPv4 i resposta als pings                         |
 | `src/tcp.rs`       | Connexions TCP                                                |
 | `src/socket.rs`    | Connexions de xarxa dels programes                            |
-| `src/web.rs`       | Servidor web: estat, actualitzacions, programes i registre    |
+| `src/web.rs`       | Servidor web: estat, programes, fitxers i registre            |
 | `src/dns.rs`       | Cerca de l'adreça d'un nom d'internet                         |
 | `src/ntp.rs`       | Petició de l'hora a un servidor d'internet                    |
 | `src/clock.rs`     | Data i hora                                                   |
@@ -106,6 +106,7 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/uart.rs`      | Port sèrie PL011                                              |
 | `src/gpio.rs`      | Pins i LED                                                    |
 | `src/pins.rs`      | Pins del connector per als programes                          |
+| `src/i2c.rs`       | Aparells I2C per als programes                                |
 | `src/mmu.rs`       | Taules de pàgines, permisos i caches                          |
 | `src/irq.rs`       | Controladors d'interrupcions i despatx                        |
 | `src/timer.rs`     | Interrupció periòdica, esperes i temps d'engegada             |
@@ -169,18 +170,19 @@ més. Si un programa falla (el kernel l'atura, o acaba amb un codi diferent de 0
 torna a engegar: al cap d'1 segon, després de 2, de 4, i així fins a 5 minuts, o d'1 segon un
 altre cop si havia funcionat un minut. Els que engega un altre programa són cosa seva.
 
-N'hi ha vuit d'exemple:
+N'hi ha nou d'exemple:
 
 - `hello` escriu i dorm.
 - `files` llista una carpeta de la microSD i en llegeix un fitxer.
 - `primes` reparteix un càlcul entre quatre còpies d'ell mateix, una per nucli.
 - `intruder` prova de llegir la configuració, d'escriure fora de la seva carpeta i, amb una còpia
   d'ell mateix, de llegir la memòria del kernel, que no l'ha de deixar.
-- `counter` compta quantes vegades s'ha engegat, encara que es desendolli la placa.
+- `counter` compta quantes vegades s'ha engegat, encara que es desendolli la placa, i desa quan.
 - `fetch` demana una pàgina web a un servidor d'internet, `example.com`, i en mostra el títol.
 - `serve` és un servidor web, al port 8080.
 - `switch` encén i apaga un LED, al GPIO 17, des d'una pàgina web al port 8081 o amb un botó, al
   GPIO 27.
+- `i2c` mostra els aparells connectats per I2C.
 
 Per fer-ne un de nou, crea `programs/src/bin/nom.rs`:
 
@@ -230,6 +232,19 @@ ni acabar amb un punt.
 Cada programa pot tenir 256 fitxers i 64 MB. Les dates dels fitxers són de 1980 fins que la placa
 sap l'hora. Escriure desgasta la targeta: en lloc de desar cada mesura, ajunta'n unes quantes i
 desa-les un cop per minut, per exemple.
+
+Per saber la data i l'hora:
+
+    use programs::time::Time;
+
+    let time = Time::wait(30_000)?;                 // fins que se sàpiga, en ms
+    println!("{}", time.local());                   // 2026-05-04 17:30:00
+    let hour = time.local().hour;
+
+La placa no té rellotge propi: demana l'hora a un servidor d'internet quan es connecta a la
+xarxa. Per això triga uns segons a saber-la, i sense internet no la sap mai. `Time::now()` no
+espera, i dona `None` fins llavors. `local` fa servir la zona horària de la configuració. Per
+mesurar quant dura una cosa, fes servir `uptime_ms`, que no fa mai salts.
 
 I, per fer servir la xarxa:
 
@@ -291,10 +306,28 @@ serveix per a senyals ràpids.
 necessita una resistència, per exemple de 330 ohms, i un motor o un relé no s'hi poden connectar
 directament.
 
+Els sensors, les pantalles petites i altres aparells es poden connectar per I2C, amb dos fils que
+comparteixen tots:
+
+    use programs::i2c::Device;
+
+    let mut sensor = Device::open(0x48)?;           // l'adreça de l'aparell
+    let mut value = [0; 2];
+    sensor.write_read(&[0], &mut value)?;           // demana el registre 0, i el llegeix
+    sensor.write(&[1, 0x60])?;                      // escriu al registre 1
+
+SDA va al GPIO 2 i SCL al GPIO 3, i no calen resistències, perquè la placa ja les té. L'aparell
+també ha de funcionar a 3,3 V. La seva adreça, de 0x08 a 0x77, és a la documentació que porta, i
+l'exemple `i2c` mostra quines responen. Si no hi ha res, la transferència dona `Error::NotFound`.
+Cada adreça només és d'un programa alhora, i mentre n'hi ha una d'oberta aquests dos pins no es
+poden fer servir per a res més. Es poden enviar o llegir fins a 4096 bytes de cop, a 100 kHz, o a
+400 kHz amb `Device::open_fast`. Els aparells que aguanten el rellotge per demanar temps potser no
+funcionen bé, per un defecte del xip de la placa.
+
 Tot això es fa amb crides al kernel, descrites a `programs/src/abi.rs`. Els límits són:
 
-- 255 programes en marxa, i 16 fitxers, carpetes, programes, connexions, ports o
-  pins oberts per cadascun. Entre tots, 32 connexions.
+- 255 programes en marxa, i 16 fitxers, carpetes, programes, connexions, ports,
+  pins o aparells I2C oberts per cadascun. Entre tots, 32 connexions.
 - 64 KB de pila per programa.
 - Tota la memòria lliure menys 32 MB, que queden reservats per al kernel. Cada zona fa
   com a molt 128 MB, i ocupa una potència de dos.
@@ -383,9 +416,32 @@ coses, afegeix-hi el nom:
 Un programa s'atura faci el que faci, juntament amb els que hagi engegat, i la seva memòria,
 connexions, ports i pins tornen a quedar lliures. Continua aturat fins que es torna a engegar
 o es reinicia la placa: el que s'engega amb la placa es tria a `programs.startup`. El que
-escriuen els programes és al [registre](#registre).
+escriuen els programes és al [registre](#registre), i també es pot veure a mesura que surt:
+
+    make watch BOARD=192.168.1.42
+
+Comença pels últims missatges i continua fins que es prem Ctrl+C, encara que la placa es
+reiniciï. Són els de la pantalla: també hi ha els del kernel.
 
 Per reiniciar tota la placa, fes `make restart BOARD=192.168.1.42`.
+
+### Fitxers dels programes
+
+Per veure què han desat els programes, baixar-ho a l'ordinador, enviar-ho o esborrar-ho:
+
+    make files BOARD=192.168.1.42
+    make files BOARD=192.168.1.42 GET=counter
+    make files BOARD=192.168.1.42 GET=counter/history.txt
+    make files BOARD=192.168.1.42 SEND=counter/count.txt
+    make files BOARD=192.168.1.42 REMOVE=counter/count.txt
+
+Es baixen a `build/files/counter/`, a sobre dels que ja hi hagi, i s'envien des d'allà: es pot
+baixar un fitxer, canviar-lo i tornar-lo a enviar. Per enviar-los, poden fer fins a 1 MB. Un
+programa en marxa no se n'adona fins que torna a llegir el fitxer, i hi pot escriure a sobre:
+val més aturar-lo abans.
+
+Només ho pot fer qui té la clau, però els fitxers i els missatges no van xifrats: es poden veure
+pel camí.
 
 ### Configuració
 

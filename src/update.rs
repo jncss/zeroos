@@ -1,9 +1,10 @@
-//! Who can update the board over the network, control its programs and read its log: whoever
-//! knows the key in `settings.txt`.
+//! Who can update the board over the network, control its programs, see and change what they have
+//! saved, and read its messages: whoever knows the key in `settings.txt`.
 //!
 //! The key never travels. The board gives a number, and each request is signed with the key,
 //! that number and the content. A number is only valid for one request, so an old one cannot
-//! be repeated. The settings, which have the password of the Wi-Fi network, are also encrypted.
+//! be repeated. Requests that only read have a number of their own, so that looking at the
+//! messages does not spoil an update that is on its way. The settings, which have the password of the Wi-Fi network, are also encrypted.
 //!
 //! The program for the computer (`tools/board.rs`) also uses this file.
 
@@ -12,6 +13,9 @@ use alloc::{format, string::String, vec::Vec};
 
 /// Largest file. For the kernel, it is what is set aside for it on the card.
 pub const MAX_SIZE: usize = 1 << 20;
+
+/// How much of a file is read at once.
+pub const PIECE_SIZE: usize = 256 << 10;
 
 /// Size of what goes before something encrypted.
 const START_SIZE: usize = 16;
@@ -34,10 +38,33 @@ pub enum Action<'a> {
     Stop(&'a str),
     /// Try out other settings.
     Settings,
+    /// List what the programs have saved.
+    Files,
+    /// Read, write or remove one of those files: `program/name`. It is read from a position on.
+    ReadFile(&'a str, usize),
+    WriteFile(&'a str),
+    RemoveFile(&'a str),
+    /// Read the messages of the screen, from a position on.
+    Messages(usize),
     /// List the files of the log.
     Logs,
     /// Read the file of the log with this number.
     Log(u32),
+}
+
+impl Action<'_> {
+    /// Tells whether it changes nothing on the board.
+    pub fn is_read(self) -> bool {
+        matches!(
+            self,
+            Action::Programs
+                | Action::Files
+                | Action::ReadFile(..)
+                | Action::Messages(_)
+                | Action::Logs
+                | Action::Log(_)
+        )
+    }
 }
 
 pub fn sign(key: &str, action: Action, number: &Number, content: &[u8]) -> Signature {
@@ -50,6 +77,11 @@ pub fn sign(key: &str, action: Action, number: &Number, content: &[u8]) -> Signa
         Action::Start(name) => format!("start {name}"),
         Action::Stop(name) => format!("stop {name}"),
         Action::Settings => "settings".into(),
+        Action::Files => "files".into(),
+        Action::ReadFile(path, position) => format!("read {path} {position}"),
+        Action::WriteFile(path) => format!("write {path}"),
+        Action::RemoveFile(path) => format!("remove {path}"),
+        Action::Messages(position) => format!("messages {position}"),
         Action::Logs => "logs".into(),
         Action::Log(number) => format!("log {number}"),
     };
@@ -109,6 +141,8 @@ pub struct Guard {
     start: Number,
     /// The one that the next request must use. Without it, no request is accepted.
     number: Option<Number>,
+    /// The same, for the requests that only read.
+    read_number: Option<Number>,
 }
 
 impl Guard {
@@ -119,28 +153,34 @@ impl Guard {
             random,
             start: random()?,
             number: random(),
+            read_number: random(),
         })
     }
 
     /// Lines that tell how to make the next request.
     pub fn status(&self) -> String {
-        let number = self.number.map(|number| to_hex(&number));
+        let hex = |number: Option<Number>| number.map(|number| to_hex(&number));
         format!(
-            "start={}\nnumber={}\n",
+            "start={}\nnumber={}\nread_number={}\n",
             to_hex(&self.start),
-            number.unwrap_or_default()
+            hex(self.number).unwrap_or_default(),
+            hex(self.read_number).unwrap_or_default()
         )
     }
 
     /// Checks a request. If it is correct, the number cannot be used again.
     pub fn check(&mut self, action: Action, content: &[u8], signature: &Signature) -> bool {
-        let Some(number) = &self.number else {
+        let current = match action.is_read() {
+            true => &mut self.read_number,
+            false => &mut self.number,
+        };
+        let Some(number) = current else {
             return false;
         };
         let expected = sign(&self.key, action, number, content);
         let is_valid = crypto::is_equal(&expected, signature);
         if is_valid {
-            self.number = (self.random)();
+            *current = (self.random)();
         }
         is_valid
     }

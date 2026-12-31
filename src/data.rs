@@ -4,7 +4,7 @@
 //! `DIRECTORY`. As programs can use the network, what is private is whatever could give away the
 //! password of the Wi-Fi network or the key of the updates, and what other programs have saved.
 
-use crate::{abi, clock, fat, programs, settings};
+use crate::{abi, clock, fat, programs, settings, update::PIECE_SIZE};
 use alloc::{format, string::String, vec::Vec};
 
 /// Directory of the microSD card with those of the programs.
@@ -39,6 +39,13 @@ impl Folder {
             (_, None) => Self {
                 owner: String::new(), // nothing can be saved there
             },
+        }
+    }
+
+    /// The one of a program, by its name.
+    fn of(program: &str) -> Self {
+        Self {
+            owner: fat::names(program).collect(),
         }
     }
 
@@ -144,4 +151,43 @@ impl Folder {
             false => Ok(exists),
         }
     }
+}
+
+/// Files of all the programs, for the computer. There is one line for each one, with these fields
+/// separated by tabs: program, name, size and date, which is empty if it is not known.
+pub fn list() -> Result<String, fat::Error> {
+    let directories = match fat::list(DIRECTORY) {
+        Err(fat::Error::NotFound) => Vec::new(),
+        result => result?,
+    };
+    let mut lines = String::new();
+    for directory in directories.iter().filter(|entry| entry.is_directory) {
+        let program = &directory.name;
+        for file in fat::list(&format!("{DIRECTORY}/{program}"))? {
+            if !file.is_directory {
+                let date = file.date.map(|date| format!("{date}")).unwrap_or_default();
+                lines += &format!("{program}\t{}\t{}\t{date}\n", file.name, file.size);
+            }
+        }
+    }
+    Ok(lines)
+}
+
+/// Reads up to `PIECE_SIZE` bytes of a file, from a position on.
+pub fn read(program: &str, name: &str, position: usize) -> Result<Vec<u8>, abi::Error> {
+    let path = Folder::of(program).to_read(name)?;
+    Ok(fat::open(&path)?.read(position, PIECE_SIZE)?)
+}
+
+/// Writes a file in the directory of a program, which must be on the card.
+pub fn write(program: &str, name: &str, content: &[u8]) -> Result<(), String> {
+    if !programs::exists(program)? {
+        return Err("there is no such program on the card".into());
+    }
+    let result = Folder::of(program).write(name, content);
+    result.map_err(|error| format!("{error}"))
+}
+
+pub fn remove(program: &str, name: &str) -> Result<(), abi::Error> {
+    Folder::of(program).remove(name)
 }

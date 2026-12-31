@@ -6,6 +6,7 @@
 mod write;
 
 use crate::{
+    calendar::Date,
     lock::Mutex,
     sched,
     sd::{self, BLOCK},
@@ -26,6 +27,8 @@ use core::{
 /// Maximum size of a directory according to the specification: 65536 entries.
 const MAX_DIRECTORY_SIZE: usize = 65536 * ENTRY_SIZE;
 const ENTRY_SIZE: usize = 32;
+/// Dates start here.
+const FIRST_YEAR: u64 = 1980;
 
 const ATTRIBUTE_VOLUME_LABEL: u8 = 0x08;
 const ATTRIBUTE_DIRECTORY: u8 = 0x10;
@@ -82,6 +85,8 @@ pub struct Entry {
     pub name: String,
     pub is_directory: bool,
     pub size: usize,
+    /// When it was modified, in local time, if it is known.
+    pub date: Option<Date>,
     first_cluster: u32,
     /// Where it is in its directory, in bytes.
     position: usize,
@@ -316,6 +321,7 @@ impl Volume {
             name: String::new(),
             is_directory: true,
             size: 0,
+            date: None,
             first_cluster: self.root,
             position: 0,
         };
@@ -524,6 +530,7 @@ fn parse_entries(data: &[u8]) -> Result<Vec<Entry>, Error> {
                     name,
                     is_directory: attributes & ATTRIBUTE_DIRECTORY != 0,
                     size: u32_at(raw, 28) as usize,
+                    date: date(raw),
                     first_cluster: (u16_at(raw, 20) as u32) << 16 | u16_at(raw, 26) as u32,
                     position: index * ENTRY_SIZE,
                 });
@@ -531,6 +538,20 @@ fn parse_entries(data: &[u8]) -> Result<Vec<Entry>, Error> {
         }
     }
     Ok(entries)
+}
+
+/// `None` if it is the first possible date, which is what those who do not know it write.
+fn date(raw: &[u8]) -> Option<Date> {
+    let (time, date) = (u16_at(raw, 22) as u64, u16_at(raw, 24) as u64);
+    let date = Date {
+        year: FIRST_YEAR + (date >> 9),
+        month: date >> 5 & 0xF,
+        day: date & 0x1F,
+        hour: time >> 11,
+        minute: time >> 5 & 0x3F,
+        second: (time & 0x1F) * 2,
+    };
+    ((date.year, date.month, date.day) > (FIRST_YEAR, 1, 1)).then_some(date)
 }
 
 /// Long name, split into pieces of 13 UTF-16 characters placed before the file entry, from

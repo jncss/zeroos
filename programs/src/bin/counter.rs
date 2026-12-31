@@ -1,5 +1,5 @@
-//! Counts how many times it has been started, even if the board is unplugged in between. What
-//! it saves is in `/data/counter`.
+//! Counts how many times it has been started, even if the board is unplugged in between, and notes
+//! when. What it saves is in `/data/counter`.
 
 #![no_std]
 #![no_main]
@@ -7,7 +7,7 @@
 extern crate alloc;
 
 use alloc::{format, string::String};
-use programs::{Error, file, println, uptime_ms};
+use programs::{Error, file, println, time::Time};
 
 programs::program!(main);
 
@@ -15,6 +15,7 @@ const COUNT: &str = "count.txt";
 const HISTORY: &str = "history.txt";
 /// When the history is larger than this, it starts again.
 const MAX_HISTORY: usize = 10_000;
+const TIME_LIMIT_MS: u32 = 30_000;
 
 fn main() {
     match count() {
@@ -40,8 +41,11 @@ fn count() -> Result<u32, Error> {
     if files.any(|file| file.name == HISTORY && file.size > MAX_HISTORY) {
         file::remove(HISTORY)?;
     }
-    let seconds = uptime_ms() / 1000;
-    let line = format!("time {count}: {seconds} s after the start of the board\n");
-    file::append(HISTORY, line)?;
+    // Just after the start, the board does not know the time yet.
+    let date = match Time::wait(TIME_LIMIT_MS) {
+        Ok(time) => format!("{}", time.local()),
+        Err(_) => String::from("unknown date"),
+    };
+    file::append(HISTORY, format!("{count}: {date}\n"))?;
     Ok(count)
 }

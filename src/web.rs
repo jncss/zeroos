@@ -1,12 +1,12 @@
 //! Web server (HTTP/1.1, RFC 9112): a page with the state of the board, the updates, the
-//! programs and the log.
+//! programs, what they have saved, the messages and the log.
 
 use crate::{
     tcp::{self, Connection},
     update::{self, Action, Guard, Signature},
 };
 use alloc::{format, string::String, vec::Vec};
-use core::net::Ipv4Addr;
+use core::{net::Ipv4Addr, str::FromStr};
 
 pub const PORT: u16 = 80;
 
@@ -37,6 +37,14 @@ pub trait Site {
     fn start_program(&mut self, name: &str) -> Result<(), String>;
     /// Asks a program to stop, without waiting for it.
     fn stop_program(&mut self, name: &str) -> Result<(), String>;
+    /// Lines with the files that the programs have saved.
+    fn files(&self) -> Result<String, String>;
+    /// Reads a piece of one of them, from a position on.
+    fn read_file(&self, program: &str, name: &str, position: usize) -> Result<Vec<u8>, String>;
+    fn write_file(&mut self, program: &str, name: &str, content: &[u8]) -> Result<(), String>;
+    fn remove_file(&mut self, program: &str, name: &str) -> Result<(), String>;
+    /// Messages of the screen, from a position on.
+    fn messages(&self, position: usize) -> Vec<u8>;
     /// Number and size of each file of the log, from oldest to newest.
     fn logs(&self) -> Result<Vec<(u32, usize)>, String>;
     /// Content of a file of the log, if it still exists.
@@ -63,6 +71,8 @@ enum Kind {
     /// With its name.
     Program(String),
     Settings,
+    /// Of a program, with its path: `program/name`.
+    File(String),
 }
 
 impl Server {
@@ -95,7 +105,7 @@ impl Server {
             } else if connection.is_open() {
                 if let Some(answer) = self.answer(connection, site) {
                     let is_head = connection.received().starts_with(b"HEAD ");
-                    connection.write(answer.build(is_head).as_bytes());
+                    connection.write(&answer.build(is_head));
                     connection.close();
                     if answer.kind == "html" {
                         visitor = Some(connection.remote().0);
@@ -167,6 +177,7 @@ impl Server {
             Kind::Kernel => Action::Install,
             Kind::Program(name) => Action::Program(name),
             Kind::Settings => Action::Settings,
+            Kind::File(path) => Action::WriteFile(path),
         };
         let guard = self.guard.as_mut()?;
         if !guard.check(action, &content, &signature) {
@@ -178,6 +189,13 @@ impl Server {
                 site.write_program(&name, &content),
                 ("201 Created", "written\n"),
             ),
+            Kind::File(path) => {
+                let (program, name) = path.split_once('/')?;
+                let result = site.write_file(program, name, &content);
+                return Some(Answer::result(
+                    result.map(|()| ("201 Created", "written\n")),
+                ));
+            }
             Kind::Settings => {
                 return Some(match site.try_settings(&guard.decrypt(&content)) {
                     Ok(Some(changes)) => Answer::text("202 Accepted", &changes),
@@ -221,6 +239,10 @@ impl Server {
             }
             (b"PUT", _, Some(_)) => {
                 let kind = match path.strip_prefix(b"/update/programs/") {
+                    _ if path.starts_with(b"/files/") => {
+                        let path = file_path(path).ok_or_else(bad_request)?;
+                        Kind::File(path.into())
+                    }
                     Some(name) => match str::from_utf8(name) {
                         Ok(name) if update::is_program(name) => Kind::Program(name.into()),
                         _ => return Err(bad_request()),
@@ -232,7 +254,8 @@ impl Server {
                 let size = header(request, "Content-Length")
                     .and_then(|size| str::from_utf8(size).ok()?.parse().ok())
                     .ok_or_else(bad_request)?;
-                if !(1..=update::MAX_SIZE).contains(&size) {
+                let min_size = usize::from(!matches!(kind, Kind::File(_)));
+                if !(min_size..=update::MAX_SIZE).contains(&size) {
                     return Err(Answer::text("413 Content Too Large", "wrong size\n"));
                 }
                 let signature = signature.ok_or_else(Answer::forbidden)?;
@@ -289,6 +312,37 @@ impl Server {
                     _ => return Err(Answer::not_found()),
                 })
             }
+            (b"GET", b"/files", Some(_)) => {
+                self.check_signature(Action::Files, signature)?;
+                match site.files() {
+                    Ok(lines) => Answer::new("200 OK", "plain", lines),
+                    Err(error) => Answer::conflict(error),
+                }
+            }
+            (b"GET", _, Some(_)) if path.starts_with(b"/files/") => {
+                let end = path.iter().rposition(|&byte| byte == b'/').unwrap_or(0);
+                let position = number(&path[end + 1..]).ok_or_else(Answer::not_found)?;
+                let path = file_path(&path[..end]).ok_or_else(bad_request)?;
+                self.check_signature(Action::ReadFile(path, position), signature)?;
+                let (program, name) = path.split_once('/').ok_or_else(bad_request)?;
+                match site.read_file(program, name, position) {
+                    Ok(content) => Answer::new("200 OK", "plain", content),
+                    Err(error) => Answer::conflict(error),
+                }
+            }
+            (b"DELETE", _, Some(_)) if path.starts_with(b"/files/") => {
+                let path = file_path(path).ok_or_else(bad_request)?;
+                self.check_signature(Action::RemoveFile(path), signature)?;
+                let (program, name) = path.split_once('/').ok_or_else(bad_request)?;
+                let result = site.remove_file(program, name);
+                Answer::result(result.map(|()| ("200 OK", "removed\n")))
+            }
+            (b"GET", _, Some(_)) if path.starts_with(b"/messages/") => {
+                let position = number(&path[b"/messages/".len()..]);
+                let position = position.ok_or_else(Answer::not_found)?;
+                self.check_signature(Action::Messages(position), signature)?;
+                Answer::new("200 OK", "plain", site.messages(position))
+            }
             (b"GET", b"/logs", Some(_)) => {
                 self.check_signature(Action::Logs, signature)?;
                 match site.logs() {
@@ -296,15 +350,13 @@ impl Server {
                         let lines = files
                             .iter()
                             .map(|(number, size)| format!("{number} {size}\n"));
-                        Answer::new("200 OK", "plain", lines.collect())
+                        Answer::new("200 OK", "plain", lines.collect::<String>())
                     }
                     Err(error) => Answer::conflict(error),
                 }
             }
             (b"GET", _, Some(_)) if path.starts_with(b"/logs/") => {
-                let number = str::from_utf8(&path[b"/logs/".len()..]).ok();
-                let number = number.and_then(|number| number.parse().ok());
-                let number = number.ok_or_else(Answer::not_found)?;
+                let number = number(&path[b"/logs/".len()..]).ok_or_else(Answer::not_found)?;
                 self.check_signature(Action::Log(number), signature)?;
                 match site.log(number) {
                     Ok(Some(content)) => Answer::new("200 OK", "plain", content),
@@ -329,6 +381,18 @@ impl Server {
     }
 }
 
+fn number<T: FromStr>(text: &[u8]) -> Option<T> {
+    str::from_utf8(text).ok()?.parse().ok()
+}
+
+/// The program and the name in a path such as `/files/hello/state.txt`.
+fn file_path(path: &[u8]) -> Option<&str> {
+    let path = str::from_utf8(path.strip_prefix(b"/files/")?).ok()?;
+    let (program, name) = path.split_once('/')?;
+    let is_valid = update::is_program_name(program) && !name.is_empty() && !name.contains('/');
+    is_valid.then_some(path)
+}
+
 /// Value of a header, whose name is not case-sensitive.
 fn header<'a>(request: &'a [u8], name: &str) -> Option<&'a [u8]> {
     let mut lines = request.split(|&byte| byte == b'\n').skip(1);
@@ -343,20 +407,20 @@ struct Answer {
     /// Status code and, if needed, more headers.
     status: String,
     kind: &'static str,
-    content: String,
+    content: Vec<u8>,
 }
 
 impl Answer {
-    fn new(status: &str, kind: &'static str, content: String) -> Self {
+    fn new(status: &str, kind: &'static str, content: impl Into<Vec<u8>>) -> Self {
         Self {
             status: status.into(),
             kind,
-            content,
+            content: content.into(),
         }
     }
 
     fn text(status: &str, content: &str) -> Self {
-        Self::new(status, "plain", content.into())
+        Self::new(status, "plain", content)
     }
 
     fn bad_method(allowed: &str) -> Self {
@@ -388,23 +452,26 @@ impl Answer {
         Self::text("431 Request Header Fields Too Large", "request too large\n")
     }
 
-    fn build(&self, is_head: bool) -> String {
+    fn build(&self, is_head: bool) -> Vec<u8> {
         let Self {
             status,
             kind,
             content,
         } = self;
         let size = content.len();
-        let content = if is_head { "" } else { content };
-        format!(
+        let mut answer = format!(
             "HTTP/1.1 {status}\r\n\
              Content-Type: text/{kind}; charset=utf-8\r\n\
              Content-Length: {size}\r\n\
              Cache-Control: no-store\r\n\
              Connection: close\r\n\
-             \r\n\
-             {content}"
+             \r\n"
         )
+        .into_bytes();
+        if !is_head {
+            answer.extend_from_slice(content);
+        }
+        answer
     }
 }
 

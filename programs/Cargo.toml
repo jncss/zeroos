@@ -21,6 +21,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "i2c"
+test = false
+bench = false
+
+[[bin]]
 name = "primes"
 test = false
 bench = false

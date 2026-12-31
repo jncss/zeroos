@@ -5,6 +5,8 @@ extern crate alloc;
 
 #[path = "../programs/src/abi.rs"]
 mod abi;
+#[path = "../programs/src/calendar.rs"]
+mod calendar;
 mod chip;
 mod clock;
 mod console;
@@ -19,6 +21,7 @@ mod fatal;
 mod gpio;
 mod hang;
 mod heap;
+mod i2c;
 mod irq;
 mod lock;
 mod log;
@@ -90,6 +93,7 @@ extern "C" fn kernel_main() -> ! {
     let ram_end = mailbox::arm_memory_end().map_or(mmu::RAM_END, |end| end.min(mmu::RAM_END));
 
     let sd_clock = mailbox::sd_clock();
+    i2c::init(sd_clock);
     let wifi_clock = mailbox::wifi_clock();
 
     println!();
@@ -458,6 +462,26 @@ impl Site for Board {
 
     fn restart(&mut self) -> Result<(), String> {
         trial::restart().map_err(|error| format!("{error}"))
+    }
+
+    fn files(&self) -> Result<String, String> {
+        data::list().map_err(|error| format!("{error}"))
+    }
+
+    fn read_file(&self, program: &str, name: &str, position: usize) -> Result<Vec<u8>, String> {
+        data::read(program, name, position).map_err(|error| format!("{error}"))
+    }
+
+    fn write_file(&mut self, program: &str, name: &str, content: &[u8]) -> Result<(), String> {
+        data::write(program, name, content)
+    }
+
+    fn remove_file(&mut self, program: &str, name: &str) -> Result<(), String> {
+        data::remove(program, name).map_err(|error| format!("{error}"))
+    }
+
+    fn messages(&self, position: usize) -> Vec<u8> {
+        console::messages(position)
     }
 
     fn logs(&self) -> Result<Vec<(u32, usize)>, String> {

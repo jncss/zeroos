@@ -10,8 +10,10 @@
 //! write. A program that is not in `/programs` uses the one of the program that starts it. Some
 //! paths cannot be used: see `Error::Forbidden`.
 //!
-//! Files, directories, started programs, connections, ports and pins are identified by a number
-//! given by the kernel, which is valid until `CLOSE` is called or the program ends.
+//! Files, directories, started programs, connections, ports, pins and I2C devices are identified by
+//! a number given by the kernel, which is valid until `CLOSE` is called or the program ends.
+
+use core::fmt;
 
 /// Ends the program. x0: exit code, 0 if everything went well.
 pub const EXIT: usize = 0;
@@ -102,6 +104,29 @@ pub const APPEND_FILE: usize = 26;
 /// Removes a file. x0, x1: path.
 pub const REMOVE_FILE: usize = 27;
 
+/// Waits until the board knows the time. x0: maximum wait, in milliseconds. Returns the
+/// milliseconds since the start of 1970, in universal time.
+pub const TIME: usize = 28;
+/// Converts a time to the time zone of the board. x0: seconds since the start of 1970, in universal
+/// time. Returns the same moment in the local one.
+pub const LOCAL_TIME: usize = 29;
+
+/// Reserves a device connected through I2C. x0: address, from 0x08 to 0x77; x1: one of the following
+/// speeds. Returns the number. GPIO 2 and 3 cannot be used as pins meanwhile.
+pub const OPEN_I2C: usize = 30;
+/// Sends bytes to a device and then, without leaving the bus, receives others. x0: number; x1: where
+/// the ones to send are, and where to copy the others; x2: how many are sent; x3: how many are
+/// received. Either can be 0, but not both. They can be `MAX_TRANSFER` at most, and if there are
+/// both, only `MAX_REQUEST` can be sent. The error is `NotFound` if the device does not answer or
+/// rejects something, and `Timeout` if it holds the bus.
+pub const TRANSFER_I2C: usize = 31;
+
+/// 100 kHz, which all devices support, and 400 kHz.
+pub const I2C_STANDARD: usize = 0;
+pub const I2C_FAST: usize = 1;
+pub const MAX_TRANSFER: usize = 4096;
+pub const MAX_REQUEST: usize = 15;
+
 /// Input, without any resistor or with one inside the chip.
 pub const PIN_INPUT: usize = 0;
 pub const PIN_PULL_UP: usize = 1;
@@ -148,7 +173,7 @@ pub enum Error {
     /// name starts with a dot, the settings, nor the pins that the board needs. They can only write
     /// files in their own directory.
     Forbidden,
-    /// Another program, or the kernel, already uses the port or the pin.
+    /// Another program, or the kernel, already uses the port, the pin or the I2C device.
     InUse,
     /// There is no space left on the card, or the program has saved too much: 256 files or 64 MB.
     Full,
@@ -186,5 +211,27 @@ impl Error {
             Some(&error) => Err(error),
             None => Ok(value),
         }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Error::Invalid => "the call is not valid",
+            Error::NotFound => "not found",
+            Error::NotAFile => "it is not a file",
+            Error::NotADirectory => "it is not a directory",
+            Error::Card => "the microSD card cannot be read or written",
+            Error::NoMemory => "not enough memory",
+            Error::NotExecutable => "it is not a valid program",
+            Error::TooMany => "too many of them open or running",
+            Error::Unreachable => "there is no network, or no way to get there",
+            Error::Timeout => "there is no answer",
+            Error::Refused => "the other end refuses it",
+            Error::Lost => "the connection has been lost",
+            Error::Forbidden => "programs are not allowed to use it",
+            Error::InUse => "it is already in use",
+            Error::Full => "there is no space left for it",
+        })
     }
 }

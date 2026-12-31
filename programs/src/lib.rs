@@ -1,16 +1,19 @@
-//! Library for zeroos programs: `println!`, time, files, other programs, network, web pages,
-//! pins and dynamic memory.
+//! Library for zeroos programs: `println!`, date and time, files, other programs, network, web
+//! pages, pins, I2C devices and dynamic memory.
 
 #![no_std]
 
 extern crate alloc;
 
 pub mod abi;
+mod calendar;
 pub mod file;
+pub mod i2c;
 mod memory;
 pub mod net;
 pub mod pin;
 pub mod process;
+pub mod time;
 pub mod web;
 
 pub use abi::Error;
@@ -117,28 +120,6 @@ fn call(number: usize, arguments: [usize; 4]) -> Result<usize, Error> {
         )
     };
     Error::decode(result)
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(match self {
-            Error::Invalid => "the call is not valid",
-            Error::NotFound => "not found",
-            Error::NotAFile => "it is not a file",
-            Error::NotADirectory => "it is not a directory",
-            Error::Card => "the microSD card cannot be read or written",
-            Error::NoMemory => "not enough memory",
-            Error::NotExecutable => "it is not a valid program",
-            Error::TooMany => "too many of them open or running",
-            Error::Unreachable => "there is no network, or no way to get there",
-            Error::Timeout => "there is no answer",
-            Error::Refused => "the other end refuses it",
-            Error::Lost => "the connection has been lost",
-            Error::Forbidden => "programs are not allowed to use it",
-            Error::InUse => "it is already in use",
-            Error::Full => "there is no space left for it",
-        })
-    }
 }
 
 #[panic_handler]

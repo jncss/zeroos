@@ -1,6 +1,6 @@
 //! Time zones, with their daylight saving rules.
 
-use crate::clock::{self, DAY};
+use crate::calendar::{self, DAY, Date};
 
 /// One rule per line, followed by the names of the zones that use it. `make timezones`
 /// updates it.
@@ -93,7 +93,7 @@ impl Zone {
         let time = time as i64;
         let mut period = self.standard;
         if let Some((summer, start, end)) = self.summer {
-            let (year, ..) = clock::date((time + self.standard.offset) as u64 / DAY);
+            let year = Date::new((time + self.standard.offset) as u64).year;
             let start = start.moment(year) - self.standard.offset;
             let end = end.moment(year) - summer.offset;
             // In the southern hemisphere it lasts from one year to the next.
@@ -113,11 +113,11 @@ impl Zone {
 impl Change {
     /// Seconds since 1970, in local time.
     fn moment(&self, year: u64) -> i64 {
-        let first = clock::days_until(year, self.month);
+        let first = calendar::days_until(year, self.month);
         // Day 0 was a Thursday.
         let weekday = (first + 4) % 7;
         let mut day = (self.weekday + 7 - weekday) % 7 + (self.week - 1) * 7;
-        if day >= clock::month_days(year, self.month) {
+        if day >= calendar::month_days(year, self.month) {
             day -= 7;
         }
         ((first + day) * DAY) as i64 + self.second
