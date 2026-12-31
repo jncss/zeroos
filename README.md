@@ -519,9 +519,12 @@ for 30 seconds, and a session ends after 10 minutes without use. Even so:
 
 ## Log
 
-The messages of the screen are also saved on the microSD card, in `system/logs`, each one
-with the seconds since the board started. This way, what happened before unplugging the
-board is not lost. To bring them to the computer, with the same key as the updates:
+The messages of the screen are also saved on the microSD card, in `system/logs`, each one with
+the local date and time, and with the seconds since the board started. The board does not know
+the time until it arrives from the internet, a few seconds after the start: it is then added to
+the earlier messages too. Without internet, there are only the seconds. This way, what happened
+before unplugging the board is not lost. To bring them to the computer, with the same key as the
+updates:
 
     make logs BOARD=192.168.1.42
 

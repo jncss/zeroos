@@ -1037,7 +1037,7 @@ function logs(view) {
     const wanted = filter.value.toLowerCase();
     const lines = text.split('\n').filter((line) => !wanted || line.toLowerCase().includes(wanted));
     output.replaceChildren(...lines.map((line, i) => {
-      const [, time = '', rest = ''] = /^(\[ *[\d.]+\] )?(.*)$/s.exec(line) ?? [];
+      const [, time = '', rest = ''] = /^((?:[\d-]{10} [\d:]{8} )?\[ *[\d.]+\] )?(.*)$/s.exec(line) ?? [];
       const isAlert = /\*\*\*|\b(error|failed|panicked|lost)\b/i.test(rest);
       const at = wanted ? rest.toLowerCase().indexOf(wanted) : -1;
       const content = at < 0 ? [rest] : [rest.slice(0, at), h('mark', {}, rest.slice(at, at + wanted.length)), rest.slice(at + wanted.length)];

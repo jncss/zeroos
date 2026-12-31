@@ -1,7 +1,7 @@
 //! `println!`: writes to both the HDMI screen and the UART, and keeps the latest messages for
 //! the log.
 
-use crate::{lock::Lock, screen, timer, uart};
+use crate::{clock, lock::Lock, screen, timer, uart};
 use alloc::{format, vec, vec::Vec};
 use core::{
     fmt,
@@ -10,7 +10,7 @@ use core::{
 
 const HISTORY_SIZE: usize = 64 * 1024;
 
-/// Latest messages, each line with its time. The byte in position `n` goes in `n` modulo the
+/// Latest messages, each line with the date, if it is known, and the time since the start. The byte in position `n` goes in `n` modulo the
 /// size. They are only accessed with the lock.
 static HISTORY: [AtomicU8; HISTORY_SIZE] = [const { AtomicU8::new(0) }; HISTORY_SIZE];
 /// How many bytes there have been in total.
@@ -28,6 +28,9 @@ impl fmt::Write for Console {
         for line in s.split_inclusive('\n') {
             if !IS_LINE_STARTED.load(Relaxed) {
                 let time = timer::uptime_ms();
+                if let Some(date) = clock::local_date(time) {
+                    let _ = write!(History, "{date} ");
+                }
                 let _ = write!(History, "[{:>5}.{:03}] ", time / 1000, time % 1000);
             }
             History.write_str(line)?;
@@ -70,6 +73,28 @@ pub fn history(position: usize, buffer: &mut [u8]) -> (usize, usize) {
     })
 }
 
+/// Adds the date to the lines without it: those from before it was known, if it is now.
+pub fn with_dates(text: &[u8]) -> Vec<u8> {
+    let mut dated = Vec::with_capacity(text.len());
+    for line in text.split_inclusive(|&byte| byte == b'\n') {
+        if let Some(date) = line_time(line).and_then(clock::local_date) {
+            dated.extend(format!("{date} ").bytes());
+        }
+        dated.extend(line);
+    }
+    dated
+}
+
+/// Milliseconds since the start of a line that begins with them, like `[   12.345] `.
+fn line_time(line: &[u8]) -> Option<u64> {
+    let end = line.iter().position(|&byte| byte == b']')?;
+    let time = str::from_utf8(line[..end].strip_prefix(b"[")?).ok()?;
+    let (seconds, thousandths) = time.trim_start().split_once('.')?;
+    let is_time = thousandths.len() == 3 && line[end..].starts_with(b"] ");
+    let (seconds, thousandths) = (seconds.parse::<u64>(), thousandths.parse::<u64>());
+    is_time.then_some(seconds.ok()?.checked_mul(1000)? + thousandths.ok()?)
+}
+
 /// Messages from `position` on, for the computer. Before them there is a line with the position to
 /// ask from the next time and, if any are lost, how many bytes.
 pub fn messages(position: usize) -> Vec<u8> {
@@ -82,7 +107,7 @@ pub fn messages(position: usize) -> Vec<u8> {
     let line_end = text[..count].iter().rposition(|&byte| byte == b'\n');
     text.truncate(line_end.map_or(count, |end| end + 1));
     let next = position + lost + text.len();
-    [format!("{next} {lost}\n").as_bytes(), &text].concat()
+    [format!("{next} {lost}\n").as_bytes(), &with_dates(&text)].concat()
 }
 
 /// Writes a whole message, not mixed with any other: neither from an interrupt nor from

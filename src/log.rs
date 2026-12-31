@@ -5,7 +5,7 @@
 //! of each file has its number, which never goes back.
 
 use crate::{
-    console, fat,
+    clock, console, fat,
     fatal::{self, Record},
     lock::Mutex,
     println, restart, sched, timer, trial,
@@ -35,8 +35,13 @@ struct Log {
     number: u32,
     file: usize,
     size: usize,
+    /// First line of the file, and the message that comes after it.
+    header: String,
+    start: usize,
     /// Up to which message it is saved.
     position: usize,
+    /// Whether the messages from before the date was known have it too.
+    is_dated: bool,
 }
 
 /// Task: saves the messages, including those from before it started. The card must be mounted,
@@ -88,6 +93,7 @@ pub fn run(clock: Option<u32>) {
     // The last ones are saved by whoever restarts the board.
     while !restart::is_coming() {
         if timer::uptime_ms() >= next {
+            clock::update_offset();
             if let Err(error) = save() {
                 // It is not tried again: this message would also have to be saved.
                 LOG.with(|log| *log = None);
@@ -205,7 +211,10 @@ impl Log {
             number,
             file,
             size: 0,
+            header: String::new(),
+            start: 0,
             position: 0,
+            is_dated: false,
         };
         log.create("")?;
         Ok(log)
@@ -213,10 +222,27 @@ impl Log {
 
     /// Starts the file, writing over the one that was in its place.
     fn create(&mut self, note: &str) -> Result<(), fat::Error> {
-        let header = format!("{HEADER}{}{note}\n", self.number);
-        fat::write(&path(self.file), header.as_bytes(), None)?;
-        self.size = header.len();
+        self.header = format!("{HEADER}{}{note}\n", self.number);
+        fat::write(&path(self.file), self.header.as_bytes(), None)?;
+        self.size = self.header.len();
+        self.start = self.position;
         self.note_saved();
+        Ok(())
+    }
+
+    /// Writes the file again when the date is known, to add it to what was already saved. If the
+    /// power is cut, either the old one or the new one is left.
+    fn add_dates(&mut self) -> Result<(), fat::Error> {
+        self.is_dated = true;
+        let mut saved = vec![0; self.position - self.start];
+        let (lost, count) = console::history(self.start, &mut saved);
+        let text = [self.header.as_bytes(), &console::with_dates(&saved)].concat();
+        // It has taken so long that part of it is no longer there, or it would not fit.
+        if lost > 0 || count < saved.len() || text.len() > MAX_SIZE {
+            return Ok(());
+        }
+        fat::write(&path(self.file), &text, None)?;
+        self.size = text.len();
         Ok(())
     }
 
@@ -226,6 +252,9 @@ impl Log {
     }
 
     fn save(&mut self) -> Result<(), fat::Error> {
+        if !self.is_dated && clock::local_date(0).is_some() {
+            self.add_dates()?;
+        }
         let mut piece = vec![0; PIECE];
         // What arrives while it is being saved is left for the next time.
         let end = console::written();
@@ -237,7 +266,7 @@ impl Log {
             // Whole lines, if possible.
             let line_end = piece[..count].iter().rposition(|&byte| byte == b'\n');
             let count = line_end.map_or(count, |end| end + 1);
-            self.append(&piece[..count])?;
+            self.append(&console::with_dates(&piece[..count]))?;
             self.position += lost + count;
             self.note_saved();
         }

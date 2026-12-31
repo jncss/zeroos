@@ -523,8 +523,10 @@ així:
 
 ## Registre
 
-Els missatges de la pantalla també es desen a la microSD, a `system/logs`, cadascun amb els
-segons que fa que la placa ha arrencat. Així no es perd el que ha passat abans de
+Els missatges de la pantalla també es desen a la microSD, a `system/logs`, cadascun amb la data
+i l'hora locals, i amb els segons que fa que la placa ha arrencat. La placa no sap l'hora fins
+que li arriba d'internet, uns segons després d'arrencar: llavors també l'afegeix als missatges
+anteriors. Sense internet, només hi ha els segons. Així no es perd el que ha passat abans de
 desendollar-la. Per baixar-los a l'ordinador, amb la mateixa clau que les actualitzacions:
 
     make logs BOARD=192.168.1.42

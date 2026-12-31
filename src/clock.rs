@@ -10,15 +10,39 @@ use core::{
 /// Milliseconds from 1970 until the board was started, or 0 if unknown.
 static BOOT_TIME: AtomicU64 = AtomicU64::new(0);
 
+/// The same as the clocks around show it, for whoever cannot wait for `ZONE`.
+static LOCAL_BOOT_TIME: AtomicU64 = AtomicU64::new(0);
+
 /// The one of the board, once it is set.
 static ZONE: Mutex<Option<Zone>> = Mutex::new(None);
 
 /// Sets the clock and its time zone. Returns by how many milliseconds it moved, if it was already set.
 pub fn set(boot_time: u64, zone: Zone) -> Option<i64> {
     ZONE.with(|current| *current = Some(zone));
-    match BOOT_TIME.swap(boot_time, Relaxed) {
+    let before = BOOT_TIME.swap(boot_time, Relaxed);
+    update_offset();
+    match before {
         0 => None,
         before => Some(boot_time as i64 - before as i64),
+    }
+}
+
+/// To be called from time to time, as the offset of the time zone changes twice a year. It can
+/// only be used from tasks.
+pub fn update_offset() {
+    if let Some(now) = now_ms() {
+        let offset = to_local(now / 1000) as i64 - (now / 1000) as i64;
+        let boot_time = BOOT_TIME.load(Relaxed);
+        LOCAL_BOOT_TIME.store(boot_time.saturating_add_signed(offset * 1000), Relaxed);
+    }
+}
+
+/// What the clocks around showed at `uptime_ms`, if the time is known now. It does not wait for
+/// anybody.
+pub fn local_date(uptime_ms: u64) -> Option<Date> {
+    match LOCAL_BOOT_TIME.load(Relaxed) {
+        0 => None,
+        boot_time => Some(Date::new((boot_time + uptime_ms) / 1000)),
     }
 }
 

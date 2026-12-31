@@ -525,9 +525,12 @@ que esperar 30 segundos, y una sesión termina tras 10 minutos sin usarse. Aun a
 
 ## Registro
 
-Los mensajes de la pantalla también se guardan en la microSD, en `system/logs`, cada uno con
-los segundos que hace que la placa ha arrancado. Así no se pierde lo que ha pasado antes de
-desenchufarla. Para bajarlos al ordenador, con la misma clave que las actualizaciones:
+Los mensajes de la pantalla también se guardan en la microSD, en `system/logs`, cada uno con la
+fecha y la hora locales, y con los segundos que hace que la placa ha arrancado. La placa no sabe
+la hora hasta que le llega de internet, unos segundos después de arrancar: entonces también la
+añade a los mensajes anteriores. Sin internet, solo están los segundos. Así no se pierde lo que
+ha pasado antes de desenchufarla. Para bajarlos al ordenador, con la misma clave que las
+actualizaciones:
 
     make logs BOARD=192.168.1.42
 
