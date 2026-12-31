@@ -24,7 +24,7 @@ una microSD de prova, `build/sd.img`, i per això necessita `sfdisk`, `mkfs.fat`
 
 1. Formata la primera partició d'una microSD (taula MBR) en FAT32.
 2. Copia-hi el **contingut** de `build/sdcard/`, a l'arrel, amb les carpetes
-   `programs` i `system`.
+   `programs`, `examples` i `system`.
 3. Connecta el monitor al port mini-HDMI i alimenta la placa.
 
 Tot queda ordenat així:
@@ -33,6 +33,7 @@ Tot queda ordenat així:
     tryboot.txt                                      per provar un altre kernel
     settings.txt                                     la teva configuració
     programs/                                        els teus programes
+    examples/                                        programes que no s'engeguen
     system/                                          el kernel i els seus fitxers
 
 Per actualitzar ZeroOS, substitueix la carpeta `system`. De tant en tant també poden canviar
@@ -190,8 +191,9 @@ ha un de breu per a cada cosa que poden fer els programes:
 | `button`    | Entrades: avisa quan es prem un botó, al GPIO 27                      |
 | `i2c`       | I2C: busca els aparells connectats                                    |
 
-`make` deixa els exemples a `build/examples`, però no van sols a la targeta. Afegeix-los des de
-"Programs" a la [pàgina d'administració](#pàgina-dadministració), o tria'ls:
+A la targeta, els exemples són a la carpeta `examples`, on no s'engeguen. Per fer-ne servir un, mou-lo
+a `programs`, a "Files" de la [pàgina d'administració](#pàgina-dadministració). `make` també els
+deixa a `build/examples`, i els pot posar amb els programes, a la targeta o a una placa:
 
     make sdcard EXAMPLES="web led"
     make update BOARD=192.168.1.42 EXAMPLES=web
@@ -513,7 +515,7 @@ contrasenya no hi ha pàgina.
 | -------- | ------------------------------------------------------------------------------- |
 | Overview | Estat de la placa: càrrega, memòria, temperatura, targeta, xarxa                |
 | Programs | Engegar-los, aturar-los, afegir-ne, treure'n i triar quins arrenquen sols       |
-| Files    | Pujar, baixar, editar, canviar de nom i esborrar el que hi ha a la targeta      |
+| Files    | Pujar, baixar, editar, canviar de nom, moure i esborrar fitxers                 |
 | Wi-Fi    | La connexió actual i les xarxes properes                                        |
 | Settings | `settings.txt`, com a formulari o com a text                                    |
 | Update   | Instal·lar un kernel i programes                                                |
@@ -528,8 +530,14 @@ Els programes que arrenquen sols es desen sense reiniciar.
 
 El que la placa necessita per arrencar es pot llegir però no canviar a "Files": la carpeta `system`,
 els fitxers del firmware i `settings.txt`, que es canvia a "Settings".
-Si se'n va el corrent just mentre es canvia un nom, el fitxer pot quedar amb tots dos. No es perd res,
-però revisa la targeta en un ordinador (`fsck.fat` o `chkdsk`) abans d'esborrar-ne cap.
+
+Per moure una cosa a una altra carpeta, prem "Move" al costat, o marca'n unes quantes en una pantalla
+ampla i prem "Move" a dalt. Així, un programa de `examples`, o de qualsevol altra carpeta, es
+passa a `programs` quan cal.
+
+Si se'n va el corrent just mentre es canvia un nom o es mou una cosa, pot quedar amb tots dos noms.
+No es perd res, però revisa la targeta en un ordinador (`fsck.fat` o `chkdsk`) abans d'esborrar-ne
+cap.
 
 Els fitxers de més d'1 MiB s'envien a trossos, amb un nom acabat en `.part` fins que són complets.
 El registre diu llavors quant ha trigat, i en què s'ha gastat el temps: rebre els trossos,

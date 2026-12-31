@@ -6,8 +6,10 @@ IMG     := build/kernel8.img
 SLOT    := build/kernel-slot.img
 NAMES   := $(basename $(notdir $(wildcard programs/src/bin/*.rs)))
 PROGRAMS := $(NAMES:%=build/programs/%.elf)
-# They are built, but only those chosen with EXAMPLES="web led" go to the card or the board.
+# On the card, they are in a directory of their own, where they are not started. Those chosen with
+# EXAMPLES="web led" are also with the programs, and are the ones sent to the board.
 EXAMPLE_NAMES := $(basename $(notdir $(wildcard examples/src/bin/*.rs)))
+ALL_EXAMPLES := $(EXAMPLE_NAMES:%=build/examples/%.elf)
 CHOSEN   := $(EXAMPLES:%=build/examples/%.elf)
 SDCARD  := build/sdcard
 # Configuration of the firmware: the usual one and the one that tries the other kernel.
@@ -30,7 +32,7 @@ KEY     := update.key
 
 .PHONY: all qemu sdcard update settings programs files watch logs restart key objdump timezones clean FORCE
 
-all: $(IMG) $(PROGRAMS) $(EXAMPLE_NAMES:%=build/examples/%.elf)
+all: $(IMG) $(PROGRAMS) $(ALL_EXAMPLES)
 
 # Cargo already knows what needs rebuilding; that is why it always runs.
 $(ELF) $(NAMES:%=$(TARGET)/%) $(EXAMPLE_NAMES:%=$(TARGET)/%) &: FORCE
@@ -76,28 +78,30 @@ build/chosen.txt: FORCE
 	@mkdir -p $(@D)
 	@echo "$(EXAMPLES)" | cmp -s - $@ || echo "$(EXAMPLES)" > $@
 
-$(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS) $(CHOSEN) build/chosen.txt
+$(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS) $(ALL_EXAMPLES) $(CHOSEN) build/chosen.txt
 	rm -f $@
 	truncate -s 64M $@
 	echo 'start=2048, type=c' | sfdisk -q $@
 	mkfs.fat -F 32 --offset 2048 $@ 64512 > /dev/null
-	mmd -i $@@@1M ::/programs ::/system
+	mmd -i $@@@1M ::/programs ::/examples ::/system
 	mcopy -i $@@@1M $(CONFIGS) ::/
 	mcopy -i $@@@1M $(SLOT) ::/system/kernel-a.img
 	mcopy -i $@@@1M $(SLOT) ::/system/kernel-b.img
 	mcopy -i $@@@1M sd/trial.txt ::/system/
 	mcopy -i $@@@1M $(PROGRAMS) $(CHOSEN) ::/programs/
+	mcopy -i $@@@1M $(ALL_EXAMPLES) ::/examples/
 
 # Leaves in build/sdcard everything that has to be copied to the microSD card.
-sdcard: $(SLOT) $(CONFIGS) $(PROGRAMS) $(CHOSEN) $(FW) $(WIFI)
-	@mkdir -p $(SDCARD)/programs $(SDCARD)/system/wifi
+sdcard: $(SLOT) $(CONFIGS) $(PROGRAMS) $(ALL_EXAMPLES) $(CHOSEN) $(FW) $(WIFI)
+	@mkdir -p $(SDCARD)/programs $(SDCARD)/examples $(SDCARD)/system/wifi
 	cp $(FW) $(CONFIGS) $(SDCARD)/
 	cp $(PROGRAMS) $(CHOSEN) $(SDCARD)/programs/
+	cp $(ALL_EXAMPLES) $(SDCARD)/examples/
 	cp $(SLOT) $(SDCARD)/system/kernel-a.img
 	cp $(SLOT) $(SDCARD)/system/kernel-b.img
 	cp sd/trial.txt sd/settings-example.txt $(SDCARD)/system/
 	cp $(WIFI) $(SDCARD)/system/wifi/
-	@ls -l $(SDCARD) $(SDCARD)/programs $(SDCARD)/system $(SDCARD)/system/wifi
+	@ls -l $(SDCARD) $(SDCARD)/programs $(SDCARD)/examples $(SDCARD)/system $(SDCARD)/system/wifi
 
 build/firmware/%:
 	@mkdir -p $(@D)

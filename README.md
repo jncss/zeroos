@@ -21,8 +21,8 @@ also creates a test microSD card, `build/sd.img`, and for that it needs `sfdisk`
 ## On the board
 
 1. Format the first partition of a microSD card (MBR table) as FAT32.
-2. Copy the **content** of `build/sdcard/` to its root, with the `programs` and `system`
-   directories.
+2. Copy the **content** of `build/sdcard/` to its root, with the `programs`, `examples`
+   and `system` directories.
 3. Connect the monitor to the mini-HDMI port and power the board.
 
 Everything is laid out like this:
@@ -31,6 +31,7 @@ Everything is laid out like this:
     tryboot.txt                                      to try out another kernel
     settings.txt                                     your settings
     programs/                                        your programs
+    examples/                                        programs that are not started
     system/                                          the kernel and its files
 
 To update ZeroOS, replace the `system` directory. Now and then, `config.txt` or the
@@ -188,8 +189,9 @@ There is only one in `programs`: `hello`, the smallest one, which prints "Hello,
 | `button`    | Inputs: tells when a button is pressed, on GPIO 27                    |
 | `i2c`       | I2C: looks for the devices that are connected                         |
 
-`make` leaves the examples in `build/examples`, but they do not go on the card by themselves. Add
-them from "Programs" on the [administration page](#administration-page), or choose them:
+On the card, the examples are in the `examples` directory, where they are not started. To use one,
+move it to `programs`, in "Files" on the [administration page](#administration-page). `make` also
+leaves them in `build/examples`, and can put them with the programs, on the card or on a board:
 
     make sdcard EXAMPLES="web led"
     make update BOARD=192.168.1.42 EXAMPLES=web
@@ -509,7 +511,7 @@ password there is no page.
 | -------- | ------------------------------------------------------------------------------- |
 | Overview | State of the board: load, memory, temperature, card, network                    |
 | Programs | Starting, stopping, adding and removing them, and which start by themselves    |
-| Files    | Uploading, downloading, editing, renaming and removing what is on the card      |
+| Files    | Uploading, downloading, editing, renaming, moving and removing files            |
 | Wi-Fi    | The current connection, and the networks nearby                                 |
 | Settings | `settings.txt`, as a form or as text                                            |
 | Update   | Installing a kernel and programs                                                |
@@ -524,8 +526,14 @@ you have to sign in and press "Keep". Which programs start by themselves is save
 
 What the board needs to start can be read but not changed in "Files": the `system` directory, the
 files of the firmware and `settings.txt`, which is changed in "Settings".
-If the power goes out just while something is being renamed, it may be left with both names. Nothing
-is lost, but check the card on a computer (`fsck.fat` or `chkdsk`) before removing either of them.
+
+To move something to another folder, press "Move" next to it, or mark several things on a wide
+screen and press "Move" above. This way, a program of `examples`, or of any other folder, is
+moved to `programs` when it is needed.
+
+If the power goes out just while something is being renamed or moved, it may be left with both names.
+Nothing is lost, but check the card on a computer (`fsck.fat` or `chkdsk`) before removing either
+of them.
 
 Files over 1 MiB are sent in pieces, under a name that ends in `.part` until they are complete. The
 log then says how long it took, and what took the time: receiving the pieces, checking them, writing

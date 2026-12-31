@@ -265,6 +265,7 @@ const ICONS = {
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
   rename: 'M4 7V5h12v2M10 5v14M7.500 19h5M19 4v16',
+  move: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 13h8M13 10l3 3-3 3',
   download: 'M12 4v12M7 11l5 5 5-5M4 20h16',
   plus: 'M12 5v14M5 12h14',
   menu: 'M4 6h16M4 12h16M4 18h16',
@@ -823,16 +824,66 @@ function programs(view) {
   view.every(2000, refresh);
 }
 
+/** Buttons for a directory of the card and those it is in. The root is an empty text. */
+const pathButtons = (path, go) => [button('microSD', null, () => go('')), ...path.split('/').filter(Boolean).flatMap((name, i, names) =>
+  [h('span', { class: 'muted' }, '/'), button(name, null, () => go(`/${names.slice(0, i + 1).join('/')}`))])];
+const parentOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+const upRow = (path, go) => h('div', { class: 'row' }, h('span', { class: 'muted row' }, icon('up')),
+  h('button', { class: 'link', type: 'button', onclick: () => go(parentOf(path)) }, 'Up one level'));
+
+/** Asks for a directory, and moves there some entries of another one. */
+async function moveEntries(from, entries) {
+  const what = entries.length === 1 ? entries[0].name : `${entries.length} items`;
+  const pending = [...entries];
+  const crumbs = h('div', { class: 'crumbs' }), list = h('div', { class: 'folders' });
+  let to = null;
+  const go = (path) => attempt(async () => {
+    const folders = (await board.json('files', path || '/')).filter((entry) => entry.directory
+      // The kernel does not let anything be put in this one, and a folder does not fit in itself.
+      && `${path}/${entry.name}` !== '/system' && !(path === from && entries.some(({ name }) => name === entry.name)));
+    to = path;
+    crumbs.replaceChildren(...pathButtons(path, go));
+    list.replaceChildren(...(path ? [upRow(path, go)] : []), ...folders.sort(byName).map(({ name }) =>
+      h('div', { class: 'row' }, h('span', { class: 'muted row' }, icon('files')), h('button', { class: 'link', type: 'button', onclick: () => go(`${path}/${name}`) }, name))),
+      ...(folders.length ? [] : [h('span', { class: 'muted' }, 'There are no more folders here')]));
+  });
+  if (!await go(parentOf(from))) return;
+  const onsubmit = async () => {
+    const target = to;
+    if (target === from) throw new Failure('refused', 'It is already in this folder: choose another one');
+    // The card does not tell capital letters apart.
+    const there = new Set((await board.json('files', target || '/')).map(({ name }) => name.toLowerCase()));
+    const repeated = pending.filter(({ name }) => there.has(name.toLowerCase()));
+    if (repeated.length && !await ask(`Replace ${repeated.length === 1 ? repeated[0].name : `${repeated.length} files`}?`,
+      `The folder already has ${repeated.length === 1 ? 'something with this name' : `these names: ${repeated.map(({ name }) => name).join(', ')}`}. What is there now is lost.`, 'Replace', 'danger')) return false;
+    while (pending.length) {
+      const entry = pending[0];
+      await board.json('rename', `${from}/${entry.name}`, `${target}/${entry.name}`, repeated.includes(entry) ? 'replace' : '');
+      pending.shift();
+    }
+  };
+  if (await dialog({ title: `Move ${what}`, accept: 'Move here', content: [crumbs, list], onsubmit })) toast(`${what} moved to ${to || 'microSD'}`);
+}
+
 function files(view, start) {
   let path = start ?? '';
   const crumbs = h('div', { class: 'crumbs grow' }), list = h('div', {});
   const room = h('span', { class: 'muted small' });
-  const send = async (chosen) => { await upload(path, chosen); refresh(); };
+  let chosen = [];
+  const move = async (entries) => { await moveEntries(path, entries); refresh(); };
+  const moveChosen = button('Move', 'move', () => move(chosen), 'wide-only unseen');
+  const choose = (entries) => {
+    chosen = entries;
+    moveChosen.classList.toggle('unseen', !entries.length); // it keeps its place, so that the list does not move
+    moveChosen.lastChild.textContent = `Move ${entries.length}`;
+  };
+  const send = async (sent) => { await upload(path, sent); refresh(); };
   view.subtitle('What is on the microSD card');
   view.actions.append(
     button('New folder', 'plus', async () => { if (await askText('New folder', 'Name', '', 'Create', (name) => board.json('mkdir', `${path}/${name}`))) refresh(); }),
     button('Upload', 'update', () => chooseFiles('', true, send), 'primary'));
-  view.main.append(droppable(h('section', { class: 'card' }, h('header', {}, crumbs, room), list), send));
+  view.main.append(droppable(h('section', { class: 'card' }, h('header', {}, crumbs, moveChosen, room), list), send));
 
   const go = (to) => { path = to; window.history.replaceState(null, '', `#files${path}`); refresh(); };
   const edit = (entry) => attempt(async () => {
@@ -857,13 +908,14 @@ function files(view, start) {
     const own = ++turn;
     const entries = await board.json('files', path || '/');
     if (own !== turn) return;
-    const names = path.split('/').filter(Boolean);
-    crumbs.replaceChildren(button('microSD', null, () => go('')), ...names.flatMap((name, i) =>
-      [h('span', { class: 'muted' }, '/'), button(name, null, () => go(`/${names.slice(0, i + 1).join('/')}`))]));
-    entries.sort((a, b) => b.directory - a.directory || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    crumbs.replaceChildren(...pathButtons(path, go));
+    entries.sort((a, b) => b.directory - a.directory || byName(a, b));
+    choose([]);
     const rows = entries.map((entry) => {
       const full = `${path}/${entry.name}`;
       return h('tr', {},
+        h('td', { class: 'check wide-only' }, !entry.protected && h('input', { type: 'checkbox', 'aria-label': `Choose ${entry.name}`,
+          onchange: (event) => choose(event.target.checked ? [...chosen, entry] : chosen.filter((other) => other !== entry)) })),
         h('td', {}, h('div', { class: 'row' }, h('span', { class: 'muted row' }, icon(entry.directory ? 'files' : 'file')),
           h('button', { class: 'link', type: 'button', onclick: () => entry.directory ? go(full) : edit(entry) }, entry.name),
           entry.protected && h('span', { class: 'muted row', title: 'The board needs it: it cannot be changed from here' }, icon('lock')))),
@@ -872,16 +924,14 @@ function files(view, start) {
         h('td', {}, h('div', { class: 'row end' },
           !entry.directory && iconButton('Download', 'download', () => download(full, entry.size)),
           !entry.protected && iconButton('Rename', 'rename', async () => { if (await askText('Rename', 'New name', entry.name, 'Rename', (name) => board.json('rename', full, `${path}/${name}`))) refresh(); }),
+          !entry.protected && iconButton('Move', 'move', () => move([entry])),
           !entry.protected && iconButton('Remove', 'trash', async () => {
             const text = entry.directory ? 'The folder is removed with everything it has.' : 'It cannot be undone.';
             if (await ask(`Remove ${entry.name}?`, text, 'Remove', 'danger') && await attempt(() => board.json('remove', full), `${entry.name} has been removed`)) refresh();
           }, 'danger'))));
     });
-    if (path) {
-      const up = `/${names.slice(0, -1).join('/')}`.replace(/\/$/, '');
-      rows.unshift(h('tr', {}, h('td', { colspan: 4 }, h('div', { class: 'row' }, h('span', { class: 'muted row' }, icon('up')), h('button', { class: 'link', type: 'button', onclick: () => go(up) }, 'Up one level')))));
-    }
-    list.replaceChildren(table(['Name', ['Size', 'right'], ['Modified', 'wide-only'], ''], rows), ...(entries.length ? [] : [empty('This folder is empty. Drop files here to send them.')]));
+    if (path) rows.unshift(h('tr', {}, h('td', { class: 'check wide-only' }), h('td', { colspan: 4 }, upRow(path, go))));
+    list.replaceChildren(table([['', 'check wide-only'], 'Name', ['Size', 'right'], ['Modified', 'wide-only'], ''], rows), ...(entries.length ? [] : [empty('This folder is empty. Drop files here to send them.')]));
     storage = await board.json('storage');
     room.textContent = `${size(storage.free)} free of ${size(storage.size)}`;
   });

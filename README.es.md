@@ -24,8 +24,8 @@ crea una microSD de prueba, `build/sd.img`, y para ello necesita `sfdisk`, `mkfs
 ## En la placa
 
 1. Formatea la primera partición de una microSD (tabla MBR) en FAT32.
-2. Copia el **contenido** de `build/sdcard/` en la raíz, con las carpetas `programs` y
-   `system`.
+2. Copia el **contenido** de `build/sdcard/` en la raíz, con las carpetas `programs`,
+   `examples` y `system`.
 3. Conecta el monitor al puerto mini-HDMI y alimenta la placa.
 
 Todo queda ordenado así:
@@ -34,6 +34,7 @@ Todo queda ordenado así:
     tryboot.txt                                      para probar otro kernel
     settings.txt                                     tu configuración
     programs/                                        tus programas
+    examples/                                        programas que no se arrancan
     system/                                          el kernel y sus archivos
 
 Para actualizar ZeroOS, sustituye la carpeta `system`. De vez en cuando también pueden
@@ -190,8 +191,10 @@ uno breve para cada cosa que pueden hacer los programas:
 | `button`    | Entradas: avisa cuando se pulsa un botón, en el GPIO 27               |
 | `i2c`       | I2C: busca los aparatos conectados                                    |
 
-`make` deja los ejemplos en `build/examples`, pero no van solos a la tarjeta. Añádelos desde
-"Programs" en la [página de administración](#página-de-administración), o elígelos:
+En la tarjeta, los ejemplos están en la carpeta `examples`, donde no se arrancan. Para usar uno,
+muévelo a `programs`, en "Files" de la [página de administración](#página-de-administración). `make`
+también los deja en `build/examples`, y los puede poner con los programas, en la tarjeta o en una
+placa:
 
     make sdcard EXAMPLES="web led"
     make update BOARD=192.168.1.42 EXAMPLES=web
@@ -515,7 +518,7 @@ contraseña no hay página.
 | -------- | ------------------------------------------------------------------------------- |
 | Overview | Estado de la placa: carga, memoria, temperatura, tarjeta, red                   |
 | Programs | Ponerlos en marcha, pararlos, añadir, quitar y elegir cuáles arrancan solos     |
-| Files    | Subir, bajar, editar, cambiar de nombre y borrar lo que hay en la tarjeta       |
+| Files    | Subir, bajar, editar, cambiar de nombre, mover y borrar archivos                |
 | Wi-Fi    | La conexión actual y las redes cercanas                                         |
 | Settings | `settings.txt`, como formulario o como texto                                    |
 | Update   | Instalar un kernel y programas                                                  |
@@ -530,8 +533,14 @@ donde tienes que entrar y pulsar "Keep". Los programas que arrancan solos se gua
 
 Lo que la placa necesita para arrancar se puede leer pero no cambiar en "Files": la carpeta `system`,
 los archivos del firmware y `settings.txt`, que se cambia en "Settings".
-Si se va la corriente justo mientras se cambia un nombre, el archivo puede quedar con los dos. No se
-pierde nada, pero revisa la tarjeta en un ordenador (`fsck.fat` o `chkdsk`) antes de borrar ninguno.
+
+Para mover algo a otra carpeta, pulsa "Move" a su lado, o marca varias cosas en una pantalla ancha y
+pulsa "Move" arriba. Así, un programa de `examples`, o de cualquier otra carpeta, se pasa a
+`programs` cuando hace falta.
+
+Si se va la corriente justo mientras se cambia un nombre o se mueve algo, puede quedar con los dos
+nombres. No se pierde nada, pero revisa la tarjeta en un ordenador (`fsck.fat` o `chkdsk`) antes de
+borrar ninguno.
 
 Los archivos de más de 1 MiB se envían a trozos, con un nombre acabado en `.part` hasta que están
 completos. El registro dice entonces cuánto ha tardado, y en qué se ha gastado el tiempo: recibir
