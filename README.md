@@ -929,7 +929,12 @@ dot (such as the trash that some computers leave on the card), and the files cal
 `settings.txt` or `wifi.txt`, in any directory. If you keep a copy of the settings on the card
 with another name, programs can read it.
 
-## Made by others
+## License
+
+ZeroOS is under the [MIT license](LICENSE): anybody can use it, change it and share it, also in commercial products,
+as long as the copyright notice and the license stay with it. It comes without any warranty.
+
+These parts are made by others, and have their own licenses:
 
 - The font of the screen is [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0, by Frederic
   Cambus, under the 2-clause BSD license (see `font/LICENSE`).

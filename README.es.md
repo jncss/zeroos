@@ -940,7 +940,12 @@ ordenadores dejan en la tarjeta) y los archivos que se llaman `settings.txt` o `
 cualquier carpeta. Si guardas en la tarjeta una copia de la configuración con otro nombre, los
 programas la podrán leer.
 
-## Hecho por otros
+## Licencia
+
+ZeroOS tiene la [licencia MIT](LICENSE): cualquiera lo puede usar, modificar y compartir, también en productos
+comerciales, mientras se mantengan el aviso de copyright y la licencia. Se da sin ninguna garantía.
+
+Estas partes están hechas por otros, y tienen sus propias licencias:
 
 - La fuente de la pantalla es [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0, de Frederic Cambus,
   con licencia BSD de 2 cláusulas (véase `font/LICENSE`).

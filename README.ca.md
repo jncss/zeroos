@@ -930,7 +930,12 @@ punt (com la paperera que alguns ordinadors deixen a la targeta) i els fitxers q
 `settings.txt` o `wifi.txt`, a qualsevol carpeta. Si deses a la targeta una còpia de la
 configuració amb un altre nom, els programes la podran llegir.
 
-## Fet per altres
+## Llicència
+
+ZeroOS té la [llicència MIT](LICENSE): tothom el pot fer servir, modificar i compartir, també en productes comercials,
+mentre s'hi mantinguin l'avís de copyright i la llicència. Es dona sense cap garantia.
+
+Aquestes parts són fetes per altres, i tenen les seves pròpies llicències:
 
 - La font de la pantalla és [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0, de Frederic Cambus,
   amb llicència BSD de 2 clàusules (vegeu `font/LICENSE`).
