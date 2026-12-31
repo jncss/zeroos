@@ -2,49 +2,82 @@
 
 [English](README.md) · **Català** · [Español](README.es.md)
 
-Arrencada baremetal en Rust per a la Raspberry Pi Zero 2 W (AArch64, sense dependències).
-Inicialitza la CPU, activa la MMU i les caches, engega els quatre nuclis, hi reparteix
-tasques, gestiona la memòria dinàmica, llegeix fitxers de la microSD, n'executa programes en
-mode usuari, es connecta a una xarxa Wi-Fi i escriu per la pantalla HDMI i per la UART.
+Un sistema operatiu petit per a la Raspberry Pi Zero 2 W, escrit des de zero en Rust, sense Linux ni
+cap biblioteca externa. La placa arrenca en pocs segons, es connecta al Wi-Fi, executa els programes
+de la seva microSD i s'administra des del navegador o des de l'ordinador, sense pantalla ni teclat.
 
-El codi i els missatges de la pantalla són en anglès.
+El codi, els missatges i la pàgina d'administració són en anglès.
 
-## Ús
+## Què fa
 
-    make          # genera build/kernel8.img i els programes, a build/programs i build/examples
-    make qemu     # l'executa a QEMU (per sortir: Ctrl-A i després X al terminal)
-    make sdcard   # prepara build/sdcard, baixant-hi el firmware
-    make objdump  # desassembla el kernel
+- **Programes.** Executa alhora els de la targeta, en els quatre nuclis i cadascun a la seva memòria:
+  si un falla no afecta els altres, i es torna a engegar. Es fan en Rust, amb una biblioteca per a
+  fitxers, xarxa, pàgines web, pins, I2C i data i hora, i hi ha un exemple breu de cada cosa.
+- **Pàgina d'administració.** L'estat de la placa, els programes, els fitxers, el Wi-Fi, la
+  configuració, les actualitzacions i els registres, des de qualsevol navegador, amb usuari i
+  contrasenya.
+- **Actualitzacions per xarxa.** El kernel, els programes i la configuració es canvien sense treure la
+  targeta. Un kernel nou o una configuració nova primer es proven: si la placa no torna a la xarxa,
+  recupera sola els anteriors.
+- **Xarxa.** Wi-Fi de 2,4 GHz amb WPA2, adreça automàtica o fixa, i hora d'internet. Els programes es
+  poden connectar a servidors i fer de servidor.
+- **Es cuida sola.** Desa un registre a la targeta, es reinicia després d'un error fatal o si es penja,
+  i està feta perquè un tall de corrent no deixi fitxers a mitges.
+- **Pantalla.** Els missatges surten per HDMI i pel port sèrie, però no calen ni l'una ni l'altre.
 
-Cal `rustup`; el target i les eines LLVM s'instal·len sols. `make qemu` també crea
-una microSD de prova, `build/sd.img`, i per això necessita `sfdisk`, `mkfs.fat`
-(paquet dosfstools) i `mcopy` (paquet mtools).
+El que no té: USB, Bluetooth, so, gràfics per als programes ni connexions xifrades (HTTPS). Només
+funciona a la Zero 2 W, amb un dels xips Wi-Fi que pot portar aquesta placa (vegeu [Xarxa](#xarxa)), i
+és per a una xarxa de confiança.
 
-## A la placa
+## Per començar
 
-1. Formata la primera partició d'una microSD (taula MBR) en FAT32.
-2. Copia-hi el **contingut** de `build/sdcard/`, a l'arrel, amb les carpetes
-   `programs`, `examples` i `system`.
-3. Connecta el monitor al port mini-HDMI i alimenta la placa.
+Calen una Raspberry Pi Zero 2 W, una microSD, una xarxa Wi-Fi de 2,4 GHz amb WPA2 i un ordinador amb
+Linux que tingui `make`, `curl` i `rustup`, que instal·la sol tota la resta.
 
-Tot queda ordenat així:
+1. Crea la clau de les actualitzacions i compila-ho tot. Això també baixa el firmware de la placa i el
+   del xip Wi-Fi:
+
+       make key
+       make sdcard
+
+2. Crea la configuració, `build/sdcard/settings.txt`, a partir de l'exemple:
+
+       cp sd/settings-example.txt build/sdcard/settings.txt
+
+   Omple com a mínim això, i treu el `#` de les tres últimes línies. La de `update.key` és la que mostra
+   `make key`:
+
+       wifi.country=ES
+       wifi.ssid=nom-de-la-xarxa
+       wifi.password=la-teva-contrasenya
+       update.key=...
+       admin.user=admin
+       admin.password=...
+
+3. Formata la primera partició de la targeta (taula MBR) en FAT32 i copia-hi, a l'arrel, el
+   **contingut** de `build/sdcard/`.
+4. Posa la targeta a la placa i endolla-la. El LED verd queda encès, i en uns 10 segons la placa és
+   a la xarxa. L'adreça surt a la pantalla, si n'hi ha; si no, busca `zeroos` a la llista d'aparells
+   del router.
+5. Obre `http://192.168.1.42:88/` al navegador, amb l'adreça de la placa, i entra-hi.
+
+A partir d'aquí, la targeta es pot quedar a la placa: els programes, la configuració i les versions
+noves van per la [pàgina d'administració](#pàgina-dadministració) o
+[des de l'ordinador](#des-de-lordinador).
+
+La targeta queda ordenada així:
 
     bootcode.bin, start.elf, fixup.dat, config.txt   la placa els vol aquí
     tryboot.txt                                      per provar un altre kernel
     settings.txt                                     la teva configuració
     programs/                                        els teus programes
     examples/                                        programes que no s'engeguen
-    system/                                          el kernel i els seus fitxers
-
-Per actualitzar ZeroOS, substitueix la carpeta `system`. De tant en tant també poden canviar
-el `config.txt` o els programes.
-
-Ha de sortir el text a la pantalla, i el LED verd ha de quedar encès. Si no surt res, la consola
-sèrie diu si el kernel ha arrencat.
+    data/                                            el que desen els programes
+    system/                                          el kernel, els seus fitxers i els registres
 
 ### Consola sèrie (opcional)
 
-El mateix text surt per la UART a 115200 baud. Cal un adaptador USB-sèrie **de
+Els missatges de la pantalla també surten per la UART a 115200 baud. Cal un adaptador USB-sèrie **de
 3,3 V** (5 V poden fer malbé la placa):
 
 | Adaptador | Raspberry Pi      |
@@ -55,111 +88,7 @@ El mateix text surt per la UART a 115200 baud. Cal un adaptador USB-sèrie **de
 
 Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 
-## Estructura
-
-| Fitxer             | Què fa                                                        |
-| ------------------ | ------------------------------------------------------------- |
-| `src/boot.s`       | Entrada de tots els nuclis, EL2→EL1, pila, .bss, vectors      |
-| `src/main.rs`      | `kernel_main`, les tasques, excepcions i panics               |
-| `src/smp.rs`       | Arrencada i aturada dels nuclis 1-3                           |
-| `src/hang.rs`      | Adonar-se que el kernel s'ha penjat                           |
-| `src/heap.rs`      | Memòria dinàmica                                              |
-| `src/sched.rs`     | Planificador de tasques                                       |
-| `src/lock.rs`      | Exclusió mútua entre nuclis i entre tasques                   |
-| `src/sd.rs`        | Lectura i escriptura de blocs de la microSD                   |
-| `src/sdhost.rs`    | Controlador de la microSD                                     |
-| `src/wifi.rs`      | Ordres al firmware del xip Wi-Fi                              |
-| `src/net.rs`       | Xarxa: ARP, IPv4 i resposta als pings                         |
-| `src/tcp.rs`       | Connexions TCP                                                |
-| `src/socket.rs`    | Connexions de xarxa dels programes                            |
-| `src/web.rs`       | Servidor web: estat, programes, fitxers i registre            |
-| `src/admin.rs`     | Pàgina web per administrar la placa                          |
-| `src/admin/`       | La pàgina, el que pot demanar i els seus fitxers             |
-| `src/link.rs`      | Estat de la connexió Wi-Fi i cerques de xarxes               |
-| `src/dns.rs`       | Cerca de l'adreça d'un nom d'internet                         |
-| `src/ntp.rs`       | Petició de l'hora a un servidor d'internet                    |
-| `src/clock.rs`     | Data i hora                                                   |
-| `src/zone.rs`      | Zones horàries i horari d'estiu                               |
-| `src/dhcp.rs`      | Petició i renovació de l'adreça IP                            |
-| `src/wpa.rs`       | Negociació de claus amb la xarxa Wi-Fi (WPA2)                 |
-| `src/crypto.rs`    | SHA-1, SHA-256, HMAC, PBKDF2 i AES                            |
-| `src/random.rs`    | Generador de números a l'atzar del xip                        |
-| `src/settings.rs`  | Lectura de `settings.txt`                                     |
-| `src/scan.rs`      | Lectura de les xarxes Wi-Fi trobades                          |
-| `src/chip.rs`      | Identificació i arrencada del xip Wi-Fi                       |
-| `src/sdio.rs`      | Comunicació amb dispositius SDIO                              |
-| `src/emmc.rs`      | Controlador del xip Wi-Fi                                     |
-| `src/fat.rs`       | Lectura i substitució de fitxers en FAT32                     |
-| `src/fat/write.rs` | Crear fitxers FAT32, canviar-ne la mida i esborrar-los        |
-| `src/process.rs`   | Execució de programes i crides al kernel                      |
-| `src/programs.rs`  | Engegar i aturar els programes                                |
-| `src/data.rs`      | El que poden fer els programes amb la targeta                 |
-| `src/space.rs`     | Memòria que veu cada programa                                 |
-| `src/elf.rs`       | Lectura d'executables ELF                                     |
-| `programs/`        | Els programes i la seva biblioteca                            |
-| `examples/`        | Programes d'exemple                                           |
-| `src/console.rs`   | `println!`, cap a la pantalla, la UART i el registre          |
-| `src/log.rs`       | Registre a la microSD, en diversos fitxers                    |
-| `src/fatal.rs`     | Desar els errors que aturen el kernel, i reiniciar            |
-| `src/screen.rs`    | Pantalla de text per HDMI                                     |
-| `src/restart.rs`   | Reinici de la placa i el seu watchdog                         |
-| `src/trial.rs`     | Prova d'un altre kernel o d'una altra configuració            |
-| `src/update.rs`    | Signatura i xifratge de les actualitzacions                   |
-| `tools/board.rs`   | Ordinador: actualitzacions, configuració, programes, registre |
-| `src/mailbox.rs`   | Peticions al firmware de la GPU                               |
-| `src/uart.rs`      | Port sèrie PL011                                              |
-| `src/gpio.rs`      | Pins i LED                                                    |
-| `src/pins.rs`      | Pins del connector per als programes                          |
-| `src/i2c.rs`       | Aparells I2C per als programes                                |
-| `src/mmu.rs`       | Taules de pàgines, permisos i caches                          |
-| `src/irq.rs`       | Controladors d'interrupcions i despatx                        |
-| `src/timer.rs`     | Interrupció periòdica, esperes i temps d'engegada             |
-| `linker.ld`        | Mapa de memòria (kernel a 0x80000)                            |
-| `sd/config.txt`    | Configuració del firmware                                     |
-
-La MMU fa un mapa d'identitat: codi només executable, constants només de lectura i
-dades no executables. L'adreça 0 i la pàgina de sota la pila no estan mapejades,
-de manera que els punters nuls i els desbordaments de pila donen una excepció.
-
-Un error fatal del kernel en qualsevol nucli atura els altres i, al cap de 10 segons,
-reinicia la placa (vegeu [Registre](#registre)). Un error d'un programa només atura el
-programa.
-
-## Tasques
-
-    let nom = String::from("món");
-    let creada = sched::spawn("salutacio", move || {
-        for _ in 0..3 {
-            println!("hola, {nom}");
-            sched::sleep_ms(100);
-        }
-    });
-
-Una tasca acaba quan la funció retorna, i llavors se n'allibera la memòria. No hi ha
-cap límit fix: cadascuna gasta 16 KiB de pila, i `spawn` retorna `false` si no n'hi ha
-prou. Es reparteixen entre els quatre nuclis, i el timer els treu el torn cada 10 ms
-si no el cedeixen abans amb `sched::sleep_ms` o `sched::yield_now`.
-
-Com que una tasca es pot interrompre i continuar en un altre nucli en qualsevol
-moment, les dades compartides s'han de protegir:
-
-- Amb atòmics o `Lock`, si l'operació és curta. Dins de `Lock::with` no es pot dormir
-  ni cedir el torn.
-- Amb `Mutex`, si és llarga. Qui espera dorm, i només serveix des de tasques.
-
-## Memòria dinàmica
-
-`Box`, `Vec`, `String`, `format!` i la resta del crate `alloc` funcionen des de
-qualsevol tasca i nucli:
-
-    use alloc::{format, vec::Vec};
-
-Fa servir tota la RAM lliure a partir dels 2 MiB. Cada petició ocupa una potència de
-dos, de 32 bytes a 128 MiB: demanar 5 KiB en gasta 8. Si no hi ha prou memòria, el
-kernel s'atura amb un error; per evitar-ho hi ha `Vec::try_reserve`.
-
-La memòria que es comparteixi amb la GPU o el DMA (que no veuen les caches de
-l'ARM) s'haurà de netejar o invalidar explícitament.
+Si la placa no arriba a la xarxa i no hi ha pantalla, aquí es veu per què.
 
 ## Programes
 
@@ -362,37 +291,75 @@ Tot això es fa amb crides al kernel, descrites a `programs/src/abi.rs`. Els lí
 - `f32` i `f64` funcionen, però calculats per programa: no es poden fer servir els
   registres de coma flotant.
 
-## Fitxers de la microSD
+## Pàgina d'administració
 
-    for entrada in fat::list("/")? {
-        println!("{} ({} bytes)", entrada.name, entrada.size);
-    }
-    let dades: Vec<u8> = fat::read("/carpeta/fitxer.txt")?;
+La placa té una pàgina web per administrar-la des de qualsevol navegador. Per activar-la, afegeix un
+usuari i una contrasenya, de 8 a 64 caràcters, a `settings.txt`:
 
-Fa servir la primera partició FAT32, admet noms llargs i no distingeix majúscules de
-minúscules. Cal cridar abans `fat::mount`, i tot plegat només funciona des de tasques.
-`read` carrega el fitxer sencer a la memòria; per llegir-lo a trossos hi ha `fat::open`.
+    admin.user=admin
+    admin.password=...
 
-Hi ha diverses maneres d'escriure. `fat::replace` substitueix el contingut d'un fitxer per
-un altre d'exactament la mateixa mida, sense tocar l'estructura del sistema de fitxers.
-`fat::write` crea un fitxer, o el substitueix per un altre de qualsevol mida: el contingut
-nou s'escriu en espai lliure i només després ocupa el lloc de l'antic, de manera que, si es
-talla el corrent, sempre hi ha un fitxer sencer, l'antic o el nou. `fat::append` allarga un
-fitxer, `fat::remove` l'esborra i `fat::create_directory` crea una carpeta. Totes comproven el
-que escriuen. Un fitxer obert ja no es pot llegir quan se substitueix o s'esborra.
+Després obre `http://192.168.1.42:88/`, amb l'adreça de la placa: la mostra a la pantalla quan
+arrenca. Per a un altre port, de l'1 al 49151 excepte el 80, hi ha `admin.port`. Sense usuari i
+contrasenya no hi ha pàgina.
 
-Els programes només poden escriure a la seva carpeta, dins de `data`, i no ho poden llegir tot:
-com que poden fer servir la xarxa, el kernel no els deixa obrir el que han desat els altres
-programes, ni res que pugui revelar la contrasenya de la Wi-Fi o la clau de les actualitzacions.
-És a dir, la carpeta `system`, els fitxers i les carpetes que comencen amb un
-punt (com la paperera que alguns ordinadors deixen a la targeta) i els fitxers que es diuen
-`settings.txt` o `wifi.txt`, a qualsevol carpeta. Si deses a la targeta una còpia de la
-configuració amb un altre nom, els programes la podran llegir.
+| Apartat  | Per a què serveix                                                               |
+| -------- | ------------------------------------------------------------------------------- |
+| Overview | Estat de la placa: càrrega, memòria, temperatura, targeta, xarxa                |
+| Programs | Engegar-los, aturar-los, afegir-ne, treure'n i triar quins arrenquen sols       |
+| Files    | Pujar, baixar, editar, canviar de nom, moure i esborrar fitxers                 |
+| Wi-Fi    | La connexió actual i les xarxes properes                                        |
+| Settings | `settings.txt`, com a formulari o com a text                                    |
+| Update   | Instal·lar un kernel i programes                                                |
+| Logs     | Els missatges a mesura que surten, i els registres de la targeta                |
 
-## Actualitzar per xarxa
+També pot reiniciar la placa i apagar-la; per tornar-la a engegar, desendolla-la i endolla-la.
+
+Un kernel nou i una configuració nova queden a prova, com amb `make update`: la placa es reinicia, i
+la pàgina els confirma sola si pot tornar a entrar. Si no, la placa torna als anteriors al cap de 3
+minuts. Si canvia l'adreça o el port, la pàgina dona l'enllaç nou, on has d'entrar i prémer "Keep".
+Els programes que arrenquen sols es desen sense reiniciar.
+
+El que la placa necessita per arrencar es pot llegir però no canviar a "Files": la carpeta `system`,
+els fitxers del firmware i `settings.txt`, que es canvia a "Settings".
+
+Per moure una cosa a una altra carpeta, prem "Move" al costat, o marca'n unes quantes en una pantalla
+ampla i prem "Move" a dalt. Així, un programa de `examples`, o de qualsevol altra carpeta, es
+passa a `programs` quan cal.
+
+Si se'n va el corrent just mentre es canvia un nom o es mou una cosa, pot quedar amb tots dos noms.
+No es perd res, però revisa la targeta en un ordinador (`fsck.fat` o `chkdsk`) abans d'esborrar-ne
+cap.
+
+Els fitxers de més d'1 MiB s'envien a trossos, amb un nom acabat en `.part` fins que són complets.
+El registre diu llavors quant ha trigat, i en què s'ha gastat el temps: rebre els trossos,
+comprovar-los, escriure'ls a la targeta o esperar el següent. "Cancel" atura la transferència i
+esborra el que havia arribat; si ja hi havia un fitxer amb aquest nom, es queda com estava. Els més
+petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja no s'envien.
+
+Les mides compten de 1024 en 1024, en KiB i MiB. Un gestor de fitxers que compti de 1000 en 1000
+mostra un número més gran per al mateix fitxer: 71,0 MB són 67,7 MiB.
+
+La pàgina forma part del kernel, i no fa servir HTTPS. En lloc d'això, la contrasenya no viatja mai
+per la xarxa: el navegador només demostra que la sap, i tots dos extrems en treuen una clau per xifrar
+i signar tot el que es demanen i es responen. Després de 5 contrasenyes dolentes des de la mateixa
+adreça, ha d'esperar 30 segons, i una sessió s'acaba al cap de 10 minuts sense fer-se servir. Tot i
+així:
+
+- Qui enregistri una entrada pot provar contrasenyes al seu ordinador. Tria'n una de llarga.
+- Sense HTTPS, el navegador no pot saber si algú de la xarxa ha canviat la pàgina abans d'arribar-hi.
+  Fes-la servir només en una xarxa de confiança, i no obris el port a internet.
+- Qui tingui la targeta pot llegir la contrasenya, com la de la Wi-Fi.
+
+## Des de l'ordinador
+
+El mateix es pot fer amb `make`, des de la carpeta del projecte. `BOARD` és l'adreça de la placa, i la
+clau de `make key` demostra que ets tu.
+
+### Actualitzar
 
 Quan la placa està connectada al Wi-Fi, el kernel i els programes es poden actualitzar sense
-treure la microSD. Primer crea una clau, una sola vegada:
+treure la microSD. Si encara no hi ha clau, crea-la, una sola vegada:
 
     make key
 
@@ -479,7 +446,7 @@ val més aturar-lo abans.
 Només ho pot fer qui té la clau, però els fitxers i els missatges no van xifrats: es poden veure
 pel camí.
 
-### Configuració
+### Canviar la configuració
 
 La configuració també es pot canviar per la xarxa. Edita `build/sdcard/settings.txt`, a
 l'ordinador, i envia'l:
@@ -499,66 +466,6 @@ canvi es desfà.
 
 El fitxer s'envia xifrat amb la clau, perquè conté la contrasenya de la xarxa. L'ordre mostra
 quins paràmetres canvien, però no els valors.
-
-## Pàgina d'administració
-
-La placa té una pàgina web per administrar-la des de qualsevol navegador. Per activar-la, afegeix un
-usuari i una contrasenya, de 8 a 64 caràcters, a `settings.txt`:
-
-    admin.user=admin
-    admin.password=...
-
-Després obre `http://192.168.1.42:88/`, amb l'adreça de la placa: la mostra a la pantalla quan
-arrenca. Per a un altre port, de l'1 al 49151 excepte el 80, hi ha `admin.port`. Sense usuari i
-contrasenya no hi ha pàgina.
-
-| Apartat  | Per a què serveix                                                               |
-| -------- | ------------------------------------------------------------------------------- |
-| Overview | Estat de la placa: càrrega, memòria, temperatura, targeta, xarxa                |
-| Programs | Engegar-los, aturar-los, afegir-ne, treure'n i triar quins arrenquen sols       |
-| Files    | Pujar, baixar, editar, canviar de nom, moure i esborrar fitxers                 |
-| Wi-Fi    | La connexió actual i les xarxes properes                                        |
-| Settings | `settings.txt`, com a formulari o com a text                                    |
-| Update   | Instal·lar un kernel i programes                                                |
-| Logs     | Els missatges a mesura que surten, i els registres de la targeta                |
-
-També pot reiniciar la placa i apagar-la; per tornar-la a engegar, desendolla-la i endolla-la.
-
-Un kernel nou i una configuració nova queden a prova, com amb `make update`: la placa es reinicia, i
-la pàgina els confirma sola si pot tornar a entrar. Si no, la placa torna als anteriors al cap de 3
-minuts. Si canvia l'adreça o el port, la pàgina dona l'enllaç nou, on has d'entrar i prémer "Keep".
-Els programes que arrenquen sols es desen sense reiniciar.
-
-El que la placa necessita per arrencar es pot llegir però no canviar a "Files": la carpeta `system`,
-els fitxers del firmware i `settings.txt`, que es canvia a "Settings".
-
-Per moure una cosa a una altra carpeta, prem "Move" al costat, o marca'n unes quantes en una pantalla
-ampla i prem "Move" a dalt. Així, un programa de `examples`, o de qualsevol altra carpeta, es
-passa a `programs` quan cal.
-
-Si se'n va el corrent just mentre es canvia un nom o es mou una cosa, pot quedar amb tots dos noms.
-No es perd res, però revisa la targeta en un ordinador (`fsck.fat` o `chkdsk`) abans d'esborrar-ne
-cap.
-
-Els fitxers de més d'1 MiB s'envien a trossos, amb un nom acabat en `.part` fins que són complets.
-El registre diu llavors quant ha trigat, i en què s'ha gastat el temps: rebre els trossos,
-comprovar-los, escriure'ls a la targeta o esperar el següent. "Cancel" atura la transferència i
-esborra el que havia arribat; si ja hi havia un fitxer amb aquest nom, es queda com estava. Els més
-petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja no s'envien.
-
-Les mides compten de 1024 en 1024, en KiB i MiB. Un gestor de fitxers que compti de 1000 en 1000
-mostra un número més gran per al mateix fitxer: 71,0 MB són 67,7 MiB.
-
-La pàgina forma part del kernel, i no fa servir HTTPS. En lloc d'això, la contrasenya no viatja mai
-per la xarxa: el navegador només demostra que la sap, i tots dos extrems en treuen una clau per xifrar
-i signar tot el que es demanen i es responen. Després de 5 contrasenyes dolentes des de la mateixa
-adreça, ha d'esperar 30 segons, i una sessió s'acaba al cap de 10 minuts sense fer-se servir. Tot i
-així:
-
-- Qui enregistri una entrada pot provar contrasenyes al seu ordinador. Tria'n una de llarga.
-- Sense HTTPS, el navegador no pot saber si algú de la xarxa ha canviat la pàgina abans d'arribar-hi.
-  Fes-la servir només en una xarxa de confiança, i no obris el port a internet.
-- Qui tingui la targeta pot llegir la contrasenya, com la de la Wi-Fi.
 
 ## Registre
 
@@ -598,17 +505,35 @@ kernel no ha pogut desar per què. Un programa que no acaba mai no penja el kern
 El registre no té contrasenyes ni claus, però sí el nom de la teva xarxa Wi-Fi i, si no la
 troba, els de les xarxes del voltant. Per això cal la clau per llegir-lo.
 
-## Wi-Fi
+## Tota la configuració
+
+És al `settings.txt`, a l'arrel de la targeta, amb un paràmetre a cada línia. Les línies que comencen
+amb `#` són comentaris. El fitxer es pot canviar a "Settings", a la pàgina d'administració, amb
+[`make settings`](#canviar-la-configuració) o a la targeta.
+
+| Paràmetre          | Què és                                               | Si no hi és                   |
+| ------------------ | ---------------------------------------------------- | ----------------------------- |
+| `wifi.country`     | País, amb dues lletres, com `ES`                     | Obligatori                    |
+| `wifi.ssid`        | Nom de la xarxa Wi-Fi                                | Obligatori                    |
+| `wifi.password`    | La seva contrasenya                                  | Obligatori                    |
+| `net.address`      | Adreça IP fixa, com `192.168.1.50/24`                | La dona el router             |
+| `net.gateway`      | El router, amb una adreça fixa                       | Només arriba a la seva xarxa  |
+| `net.dns`          | Servidor de noms, amb una adreça fixa                | El router                     |
+| `time.ntp`         | Servidor de l'hora                                   | `pool.ntp.org`                |
+| `time.zone`        | Zona horària, com `Europe/Madrid`                    | La del país, o UTC            |
+| `programs.startup` | Programes que s'engeguen amb la placa, entre comes   | Tots els de `programs`        |
+| `update.key`       | Clau de l'ordinador                                  | Res no va des de l'ordinador  |
+| `admin.user`       | Usuari de la pàgina d'administració                  | No hi ha pàgina               |
+| `admin.password`   | La seva contrasenya, de 8 a 64 caràcters             | No hi ha pàgina               |
+| `admin.port`       | Port de la pàgina, de l'1 al 49151 menys el 80       | 88                            |
+
+`admin.user` i `admin.password` van junts: amb només un dels dos, la configuració no és vàlida.
+
+## Xarxa
 
 El kernel identifica el xip, n'engega el firmware i en mostra la versió i l'adreça MAC.
 Després es connecta a la xarxa que digui el fitxer `settings.txt` de l'arrel de la microSD, i
-s'hi torna a connectar si es talla. Per crear el fitxer, copia
-`system/settings-example.txt` a l'arrel, al costat del `config.txt`, amb el nom
-`settings.txt`, i canvia-hi les dades:
-
-    wifi.country=ES
-    wifi.ssid=nom-de-la-xarxa
-    wifi.password=la-teva-contrasenya
+s'hi torna a connectar si es talla.
 
 El país (`wifi.country`) decideix els canals i la potència amb què pot emetre. La
 contrasenya queda **sense xifrar**: la pot llegir qui tingui la targeta, però no els
@@ -665,12 +590,219 @@ L'hora no va xifrada: no serveix per a res que depengui que sigui segura. Les re
 zones són a `src/timezones.txt`; si un país les canvia, `make timezones` actualitza el fitxer
 amb les del teu ordinador.
 
-QEMU no simula el xip, i hi surt `the chip does not answer`.
-
 El xip necessita tres fitxers, que ha de trobar a la carpeta `system/wifi` de la microSD.
 `make sdcard` els baixa del repositori de Raspberry Pi OS; són de Broadcom i no formen
 part d'aquest projecte. Serveixen per a la revisió 2 del xip 43430 (43436), la d'algunes
 Zero 2 W. Si la teva en porta una altra, sortirà `firmware: unknown chip`.
 
-La font de la pantalla és [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0,
-de Frederic Cambus, amb llicència BSD de 2 clàusules (vegeu `font/LICENSE`).
+## Compilar i provar
+
+| Ordre            | Què fa                                                                     |
+| ---------------- | -------------------------------------------------------------------------- |
+| `make`           | Compila el kernel, `build/kernel8.img`, els programes i els exemples       |
+| `make sdcard`    | Deixa a `build/sdcard` tot el que va a la targeta                          |
+| `make qemu`      | L'executa a l'emulador QEMU (per sortir: Ctrl-A i després X)               |
+| `make key`       | Crea la clau de les actualitzacions, o la mostra                           |
+| `make update`    | Envia el kernel, els programes i els exemples a la placa                   |
+| `make settings`  | Envia la configuració                                                      |
+| `make programs`  | Mostra els programes de la placa, i els engega, els atura o els esborra    |
+| `make files`     | Mostra el que han desat els programes, i ho baixa, ho envia o ho esborra   |
+| `make watch`     | Mostra els missatges de la placa a mesura que surten                       |
+| `make logs`      | Baixa els registres                                                        |
+| `make restart`   | Reinicia la placa                                                          |
+| `make objdump`   | Desassembla el kernel                                                      |
+| `make timezones` | Actualitza les regles de les zones horàries                                |
+| `make clean`     | Esborra tot el compilat, també `build/sdcard` amb la teva configuració     |
+
+`make qemu` crea una targeta de prova, `build/sd.img`, i per això necessita `sfdisk`, `mkfs.fat`
+(paquet dosfstools) i `mcopy` (paquet mtools). Sense escriptori, afegeix-hi `QEMU_DISPLAY=none`.
+L'emulador no té el xip Wi-Fi, i hi surt `the chip does not answer`: allà no hi ha xarxa.
+
+## El kernel per dins
+
+Arrenca directament sobre el maquinari, sense cap altre sistema a sota, i no fa servir cap crate extern.
+
+### Fitxers del codi
+
+**Arrencada**
+
+| Fitxer             | Què fa                                                        |
+| ------------------ | ------------------------------------------------------------- |
+| `src/boot.s`       | Entrada de tots els nuclis, EL2→EL1, pila, .bss, vectors      |
+| `src/main.rs`      | `kernel_main`, les tasques, excepcions i panics               |
+| `src/smp.rs`       | Arrencada i aturada dels nuclis 1-3                           |
+| `linker.ld`        | Mapa de memòria (kernel a 0x80000)                            |
+
+**Memòria i tasques**
+
+| Fitxer             | Què fa                                                        |
+| ------------------ | ------------------------------------------------------------- |
+| `src/mmu.rs`       | Taules de pàgines, permisos i caches                          |
+| `src/heap.rs`      | Memòria dinàmica                                              |
+| `src/sched.rs`     | Planificador de tasques                                       |
+| `src/lock.rs`      | Exclusió mútua entre nuclis i entre tasques                   |
+| `src/irq.rs`       | Controladors d'interrupcions i despatx                        |
+| `src/timer.rs`     | Interrupció periòdica, esperes i temps d'engegada             |
+
+**Programes**
+
+| Fitxer             | Què fa                                                        |
+| ------------------ | ------------------------------------------------------------- |
+| `src/process.rs`   | Execució de programes i crides al kernel                      |
+| `src/programs.rs`  | Engegar i aturar els programes                                |
+| `src/space.rs`     | Memòria que veu cada programa                                 |
+| `src/elf.rs`       | Lectura d'executables ELF                                     |
+| `src/data.rs`      | El que poden fer els programes amb la targeta                 |
+| `programs/`        | Els programes i la seva biblioteca                            |
+| `examples/`        | Programes d'exemple                                           |
+
+**Targeta microSD**
+
+| Fitxer             | Què fa                                                        |
+| ------------------ | ------------------------------------------------------------- |
+| `src/sd.rs`        | Lectura i escriptura de blocs de la microSD                   |
+| `src/sdhost.rs`    | Controlador de la microSD                                     |
+| `src/fat.rs`       | Lectura i substitució de fitxers en FAT32                     |
+| `src/fat/write.rs` | Crear fitxers FAT32, canviar-ne la mida i esborrar-los        |
+
+**Xarxa**
+
+| Fitxer             | Què fa                                                        |
+| ------------------ | ------------------------------------------------------------- |
+| `src/chip.rs`      | Identificació i arrencada del xip Wi-Fi                       |
+| `src/emmc.rs`      | Controlador del xip Wi-Fi                                     |
+| `src/sdio.rs`      | Comunicació amb dispositius SDIO                              |
+| `src/wifi.rs`      | Ordres al firmware del xip Wi-Fi                              |
+| `src/scan.rs`      | Lectura de les xarxes Wi-Fi trobades                          |
+| `src/wpa.rs`       | Negociació de claus amb la xarxa Wi-Fi (WPA2)                 |
+| `src/link.rs`      | Estat de la connexió Wi-Fi i cerques de xarxes                |
+| `src/net.rs`       | Xarxa: ARP, IPv4 i resposta als pings                         |
+| `src/dhcp.rs`      | Petició i renovació de l'adreça IP                            |
+| `src/dns.rs`       | Cerca de l'adreça d'un nom d'internet                         |
+| `src/tcp.rs`       | Connexions TCP                                                |
+| `src/socket.rs`    | Connexions de xarxa dels programes                            |
+| `src/crypto.rs`    | SHA-1, SHA-256, HMAC, PBKDF2 i AES                            |
+| `src/random.rs`    | Generador de números a l'atzar del xip                        |
+
+**Configuració i hora**
+
+| Fitxer             | Què fa                                                        |
+| ------------------ | ------------------------------------------------------------- |
+| `src/settings.rs`  | Lectura de `settings.txt`                                     |
+| `src/settings/`    | Les línies de `settings.txt`, també per a l'ordinador         |
+| `src/clock.rs`     | Data i hora                                                   |
+| `src/ntp.rs`       | Petició de l'hora a un servidor d'internet                    |
+| `src/zone.rs`      | Zones horàries i horari d'estiu                               |
+| `src/timezones.txt` | Regles de les zones horàries                                  |
+
+**Administració**
+
+| Fitxer             | Què fa                                                        |
+| ------------------ | ------------------------------------------------------------- |
+| `src/web.rs`       | Servidor web: estat, programes, fitxers i registre            |
+| `src/admin.rs`     | Pàgina web per administrar la placa                           |
+| `src/admin/`       | La pàgina, el que pot demanar i els seus fitxers              |
+| `src/update.rs`    | Signatura i xifratge de les actualitzacions                   |
+| `src/trial.rs`     | Prova d'un altre kernel o d'una altra configuració            |
+| `tools/board.rs`   | Ordinador: actualitzacions, configuració, programes, registre |
+
+**Missatges i errors**
+
+| Fitxer             | Què fa                                                        |
+| ------------------ | ------------------------------------------------------------- |
+| `src/console.rs`   | `println!`, cap a la pantalla, la UART i el registre          |
+| `src/log.rs`       | Registre a la microSD, en diversos fitxers                    |
+| `src/screen.rs`    | Pantalla de text per HDMI                                     |
+| `src/uart.rs`      | Port sèrie PL011                                              |
+| `src/fatal.rs`     | Desar els errors que aturen el kernel, i reiniciar            |
+| `src/hang.rs`      | Adonar-se que el kernel s'ha penjat                           |
+| `src/restart.rs`   | Reinici de la placa i el seu watchdog                         |
+
+**Pins i xip**
+
+| Fitxer             | Què fa                                                        |
+| ------------------ | ------------------------------------------------------------- |
+| `src/gpio.rs`      | Pins i LED                                                    |
+| `src/pins.rs`      | Pins del connector per als programes                          |
+| `src/i2c.rs`       | Aparells I2C per als programes                                |
+| `src/mailbox.rs`   | Peticions al firmware de la GPU                               |
+| `src/mmio.rs`      | Accés als registres del xip                                   |
+| `sd/config.txt`    | Configuració del firmware                                     |
+
+La MMU fa un mapa d'identitat: codi només executable, constants només de lectura i
+dades no executables. L'adreça 0 i la pàgina de sota la pila no estan mapejades,
+de manera que els punters nuls i els desbordaments de pila donen una excepció.
+
+Un error fatal del kernel en qualsevol nucli atura els altres i, al cap de 10 segons,
+reinicia la placa (vegeu [Registre](#registre)). Un error d'un programa només atura el
+programa.
+
+### Tasques
+
+    let nom = String::from("món");
+    let creada = sched::spawn("salutacio", move || {
+        for _ in 0..3 {
+            println!("hola, {nom}");
+            sched::sleep_ms(100);
+        }
+    });
+
+Una tasca acaba quan la funció retorna, i llavors se n'allibera la memòria. No hi ha
+cap límit fix: cadascuna gasta 16 KiB de pila, i `spawn` retorna `false` si no n'hi ha
+prou. Es reparteixen entre els quatre nuclis, i el timer els treu el torn cada 10 ms
+si no el cedeixen abans amb `sched::sleep_ms` o `sched::yield_now`.
+
+Com que una tasca es pot interrompre i continuar en un altre nucli en qualsevol
+moment, les dades compartides s'han de protegir:
+
+- Amb atòmics o `Lock`, si l'operació és curta. Dins de `Lock::with` no es pot dormir
+  ni cedir el torn.
+- Amb `Mutex`, si és llarga. Qui espera dorm, i només serveix des de tasques.
+
+### Memòria dinàmica
+
+`Box`, `Vec`, `String`, `format!` i la resta del crate `alloc` funcionen des de
+qualsevol tasca i nucli:
+
+    use alloc::{format, vec::Vec};
+
+Fa servir tota la RAM lliure a partir dels 2 MiB. Cada petició ocupa una potència de
+dos, de 32 bytes a 128 MiB: demanar 5 KiB en gasta 8. Si no hi ha prou memòria, el
+kernel s'atura amb un error; per evitar-ho hi ha `Vec::try_reserve`.
+
+La memòria que es comparteixi amb la GPU o el DMA (que no veuen les caches de
+l'ARM) s'haurà de netejar o invalidar explícitament.
+
+### Fitxers de la microSD
+
+    for entrada in fat::list("/")? {
+        println!("{} ({} bytes)", entrada.name, entrada.size);
+    }
+    let dades: Vec<u8> = fat::read("/carpeta/fitxer.txt")?;
+
+Fa servir la primera partició FAT32, admet noms llargs i no distingeix majúscules de
+minúscules. Cal cridar abans `fat::mount`, i tot plegat només funciona des de tasques.
+`read` carrega el fitxer sencer a la memòria; per llegir-lo a trossos hi ha `fat::open`.
+
+Hi ha diverses maneres d'escriure. `fat::replace` substitueix el contingut d'un fitxer per
+un altre d'exactament la mateixa mida, sense tocar l'estructura del sistema de fitxers.
+`fat::write` crea un fitxer, o el substitueix per un altre de qualsevol mida: el contingut
+nou s'escriu en espai lliure i només després ocupa el lloc de l'antic, de manera que, si es
+talla el corrent, sempre hi ha un fitxer sencer, l'antic o el nou. `fat::append` allarga un
+fitxer, `fat::remove` l'esborra i `fat::create_directory` crea una carpeta. Totes comproven el
+que escriuen. Un fitxer obert ja no es pot llegir quan se substitueix o s'esborra.
+
+Els programes només poden escriure a la seva carpeta, dins de `data`, i no ho poden llegir tot:
+com que poden fer servir la xarxa, el kernel no els deixa obrir el que han desat els altres
+programes, ni res que pugui revelar la contrasenya de la Wi-Fi o la clau de les actualitzacions.
+És a dir, la carpeta `system`, els fitxers i les carpetes que comencen amb un
+punt (com la paperera que alguns ordinadors deixen a la targeta) i els fitxers que es diuen
+`settings.txt` o `wifi.txt`, a qualsevol carpeta. Si deses a la targeta una còpia de la
+configuració amb un altre nom, els programes la podran llegir.
+
+## Fet per altres
+
+- La font de la pantalla és [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0, de Frederic Cambus,
+  amb llicència BSD de 2 clàusules (vegeu `font/LICENSE`).
+- El firmware de la placa i el del xip Wi-Fi, que baixa `make sdcard`, són de Raspberry Pi i de
+  Broadcom. No formen part d'aquest projecte.

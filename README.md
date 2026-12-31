@@ -2,47 +2,80 @@
 
 **English** · [Català](README.ca.md) · [Español](README.es.md)
 
-Bare-metal boot in Rust for the Raspberry Pi Zero 2 W (AArch64, no dependencies). It
-initializes the CPU, enables the MMU and the caches, starts the four cores, schedules tasks
-on them, manages dynamic memory, reads files from the microSD card, runs programs from it in
-user mode, connects to a Wi-Fi network and writes to the HDMI screen and the UART.
+A small operating system for the Raspberry Pi Zero 2 W, written from scratch in Rust, without Linux
+and without any external library. The board starts in a few seconds, connects to the Wi-Fi, runs the
+programs on its microSD card, and is managed from a browser or from the computer, without a screen or
+a keyboard.
 
-## Usage
+## What it can do
 
-    make          # builds build/kernel8.img and the programs, in build/programs and build/examples
-    make qemu     # runs it in QEMU (to quit: Ctrl-A and then X in the terminal)
-    make sdcard   # prepares build/sdcard, downloading the firmware
-    make objdump  # disassembles the kernel
+- **Programs.** It runs those on the card at once, on the four cores, each one in its own memory: one
+  that fails does not affect the others, and is started again. They are written in Rust, with a
+  library for files, network, web pages, pins, I2C, and date and time, and there is a short example of
+  each thing.
+- **Administration page.** The state of the board, programs, files, Wi-Fi, settings, updates and
+  logs, from any browser, with a user and a password.
+- **Updates over the network.** The kernel, the programs and the settings are changed without taking
+  out the card. A new kernel, or new settings, are tried out first: if the board does not come back to
+  the network with them, it returns to the previous ones by itself.
+- **Network.** 2.4 GHz Wi-Fi with WPA2, automatic or fixed address, and time from the internet.
+  Programs can connect to servers and be servers.
+- **It looks after itself.** It keeps a log on the card, restarts after a fatal error or if it hangs,
+  and is written so that a power cut does not leave files halfway.
+- **Screen.** The messages come out through HDMI and the serial port, but neither is needed.
 
-You need `rustup`; the target and the LLVM tools are installed automatically. `make qemu`
-also creates a test microSD card, `build/sd.img`, and for that it needs `sfdisk`, `mkfs.fat`
-(dosfstools package) and `mcopy` (mtools package).
+What it does not have: USB, Bluetooth, sound, graphics for the programs, or encrypted connections
+(HTTPS). It only works on the Zero 2 W, with one of the Wi-Fi chips that this board can have (see
+[Network](#network)), and is meant for a network that you trust.
 
-## On the board
+## Getting started
 
-1. Format the first partition of a microSD card (MBR table) as FAT32.
-2. Copy the **content** of `build/sdcard/` to its root, with the `programs`, `examples`
-   and `system` directories.
-3. Connect the monitor to the mini-HDMI port and power the board.
+You need a Raspberry Pi Zero 2 W, a microSD card, a 2.4 GHz Wi-Fi network with WPA2, and a Linux
+computer with `make`, `curl` and `rustup`, which installs everything else by itself.
 
-Everything is laid out like this:
+1. Create the key for the updates, and build everything. This also downloads the firmware of the
+   board and of the Wi-Fi chip:
+
+       make key
+       make sdcard
+
+2. Create the settings, `build/sdcard/settings.txt`, from the example:
+
+       cp sd/settings-example.txt build/sdcard/settings.txt
+
+   Fill in at least these, removing the `#` from the last three. The line with `update.key` is the one
+   shown by `make key`:
+
+       wifi.country=ES
+       wifi.ssid=your-network
+       wifi.password=your-password
+       update.key=...
+       admin.user=admin
+       admin.password=...
+
+3. Format the first partition of the card (MBR table) as FAT32, and copy the **content** of
+   `build/sdcard/` to its root.
+4. Put the card in the board and plug it in. The green LED stays lit, and in about 10 seconds the board
+   is on the network. Its address comes out on the screen, if there is one; otherwise, look for
+   `zeroos` in the router's list of devices.
+5. Open `http://192.168.1.42:88/` in a browser, with the address of the board, and sign in.
+
+From here on, the card can stay in the board: programs, settings and new versions go through the
+[administration page](#administration-page) or [from the computer](#from-the-computer).
+
+The card is laid out like this:
 
     bootcode.bin, start.elf, fixup.dat, config.txt   required here by the board
     tryboot.txt                                      to try out another kernel
     settings.txt                                     your settings
     programs/                                        your programs
     examples/                                        programs that are not started
-    system/                                          the kernel and its files
-
-To update ZeroOS, replace the `system` directory. Now and then, `config.txt` or the
-programs may also change.
-
-The text should show up on the screen, and the green LED should stay lit. If nothing shows up, the
-serial console tells whether the kernel has booted.
+    data/                                            what the programs save
+    system/                                          the kernel, its files and the logs
 
 ### Serial console (optional)
 
-The same text goes out through the UART at 115200 baud. You need a **3.3 V** USB-serial
+The messages of the screen also go out through the UART at 115200 baud. You need a **3.3 V** USB-serial
 adapter (5 V may damage the board):
 
 | Adapter | Raspberry Pi     |
@@ -53,110 +86,7 @@ adapter (5 V may damage the board):
 
 To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 
-## Structure
-
-| File               | What it does                                                 |
-| ------------------ | ------------------------------------------------------------ |
-| `src/boot.s`       | Entry of all cores, EL2→EL1, stack, .bss, vectors            |
-| `src/main.rs`      | `kernel_main`, the tasks, exceptions and panics              |
-| `src/smp.rs`       | Starting and stopping cores 1-3                              |
-| `src/hang.rs`      | Noticing that the kernel has hung                            |
-| `src/heap.rs`      | Dynamic memory                                               |
-| `src/sched.rs`     | Task scheduler                                               |
-| `src/lock.rs`      | Mutual exclusion between cores and between tasks             |
-| `src/sd.rs`        | Reading and writing blocks of the microSD card               |
-| `src/sdhost.rs`    | microSD card controller                                      |
-| `src/wifi.rs`      | Commands to the firmware of the Wi-Fi chip                   |
-| `src/net.rs`       | Network: ARP, IPv4 and ping replies                          |
-| `src/tcp.rs`       | TCP connections                                              |
-| `src/socket.rs`    | Network connections of the programs                          |
-| `src/web.rs`       | Web server: state, updates, programs, files and log          |
-| `src/admin.rs`     | Web page to manage the board                                 |
-| `src/admin/`       | The page, what it can ask for, and its files                 |
-| `src/link.rs`      | State of the Wi-Fi connection and scans                      |
-| `src/dns.rs`       | Looking up the address of an internet name                   |
-| `src/ntp.rs`       | Asking an internet server for the time                       |
-| `src/clock.rs`     | Date and time                                                |
-| `src/zone.rs`      | Time zones and daylight saving                               |
-| `src/dhcp.rs`      | Requesting and renewing the IP address                       |
-| `src/wpa.rs`       | Key negotiation with the Wi-Fi network (WPA2)                |
-| `src/crypto.rs`    | SHA-1, SHA-256, HMAC, PBKDF2 and AES                         |
-| `src/random.rs`    | Random number generator of the chip                          |
-| `src/settings.rs`  | Reading `settings.txt`                                       |
-| `src/scan.rs`      | Parsing the Wi-Fi networks found                             |
-| `src/chip.rs`      | Identifying and booting the Wi-Fi chip                       |
-| `src/sdio.rs`      | Communication with SDIO devices                              |
-| `src/emmc.rs`      | Wi-Fi chip controller                                        |
-| `src/fat.rs`       | Reading and replacing FAT32 files                            |
-| `src/fat/write.rs` | Creating, resizing and removing FAT32 files                  |
-| `src/process.rs`   | Running programs and system calls                            |
-| `src/programs.rs`  | Starting and stopping the programs                           |
-| `src/data.rs`      | What programs can do with the card                           |
-| `src/space.rs`     | Memory seen by each program                                  |
-| `src/elf.rs`       | Reading ELF executables                                      |
-| `programs/`        | The programs and their library                               |
-| `examples/`        | Example programs                                             |
-| `src/console.rs`   | `println!`, to the screen, the UART and the log              |
-| `src/log.rs`       | Log on the microSD card, in several files                    |
-| `src/fatal.rs`     | Saving the errors that stop the kernel, and restarting       |
-| `src/screen.rs`    | Text screen over HDMI                                        |
-| `src/restart.rs`   | Restarting the board, and its watchdog                       |
-| `src/trial.rs`     | Trying out another kernel or other settings                  |
-| `src/update.rs`    | Signature and encryption of the updates                      |
-| `tools/board.rs`   | For the computer: updates, settings, programs, files and log |
-| `src/mailbox.rs`   | Requests to the GPU firmware                                 |
-| `src/uart.rs`      | PL011 serial port                                            |
-| `src/gpio.rs`      | Pins and LED                                                 |
-| `src/pins.rs`      | Pins of the connector for the programs                       |
-| `src/i2c.rs`       | I2C devices for the programs                                 |
-| `src/mmu.rs`       | Page tables, permissions and caches                          |
-| `src/irq.rs`       | Interrupt controllers and dispatching                        |
-| `src/timer.rs`     | Periodic interrupt, waits and uptime                         |
-| `linker.ld`        | Memory map (kernel at 0x80000)                               |
-| `sd/config.txt`    | Firmware configuration                                       |
-
-The MMU uses an identity map: code is execute-only, constants are read-only and data is not
-executable. Address 0 and the page below the stack are not mapped, so null pointers and
-stack overflows raise an exception.
-
-A fatal kernel error on any core stops the others and, after 10 seconds, restarts the board
-(see [Log](#log)). An error in a program only stops that program.
-
-## Tasks
-
-    let name = String::from("world");
-    let created = sched::spawn("greeting", move || {
-        for _ in 0..3 {
-            println!("hello, {name}");
-            sched::sleep_ms(100);
-        }
-    });
-
-A task ends when its function returns, and its memory is then freed. There is no fixed limit:
-each one takes 16 KiB of stack, and `spawn` returns `false` if there is not enough memory.
-They are spread over the four cores, and the timer preempts them every 10 ms if they do not
-yield earlier with `sched::sleep_ms` or `sched::yield_now`.
-
-Since a task can be interrupted and go on on another core at any time, shared data must be
-protected:
-
-- With atomics or `Lock`, if the operation is short. Inside `Lock::with` it is not possible
-  to sleep or yield.
-- With `Mutex`, if it is long. Whoever waits sleeps, and it only works from tasks.
-
-## Dynamic memory
-
-`Box`, `Vec`, `String`, `format!` and the rest of the `alloc` crate work from any task and
-core:
-
-    use alloc::{format, vec::Vec};
-
-It uses all the free RAM after the first 2 MiB. Each request takes up a power of two, from 32
-bytes to 128 MiB: asking for 5 KiB uses 8. If there is not enough memory, the kernel stops with
-an error; `Vec::try_reserve` avoids it.
-
-Memory shared with the GPU or DMA (which do not see the ARM caches) will have to be cleaned
-or invalidated explicitly.
+If the board does not get to the network and there is no screen, this tells why.
 
 ## Programs
 
@@ -358,144 +288,6 @@ All this is done with system calls, described in `programs/src/abi.rs`. The limi
 - `f32` and `f64` work, but are computed in software: the floating-point registers cannot be
   used.
 
-## Files on the microSD card
-
-    for entry in fat::list("/")? {
-        println!("{} ({} bytes)", entry.name, entry.size);
-    }
-    let data: Vec<u8> = fat::read("/directory/file.txt")?;
-
-It uses the first FAT32 partition, supports long names and is not case-sensitive.
-`fat::mount` must be called first, and all of it only works from tasks. `read` loads the
-whole file into memory; to read it in chunks there is `fat::open`.
-
-There are several ways to write. `fat::replace` replaces the content of a file with another
-one of exactly the same size, without touching the structure of the file system.
-`fat::write` creates a file, or replaces it with another one of any size: the new content is
-written in free space and only then takes the place of the old one, so if the power is cut
-there is always a whole file, either the old one or the new one. `fat::append` makes a file
-longer, `fat::remove` removes it and `fat::create_directory` creates a directory. All of them
-check what they write. A file that is open cannot be read any more once it is replaced or
-removed.
-
-Programs can only write in their own directory, inside `data`, and they cannot read everything:
-as they can use the network, the kernel does not let them open what other programs have saved, nor
-anything that could give away the password of the Wi-Fi network or the key of the updates. That is
-the `system` directory, files and directories whose name starts with a
-dot (such as the trash that some computers leave on the card), and the files called
-`settings.txt` or `wifi.txt`, in any directory. If you keep a copy of the settings on the card
-with another name, programs can read it.
-
-## Updating over the network
-
-Once the board is connected to the Wi-Fi, the kernel and the programs can be updated without
-taking out the microSD card. First, create a key, only once:
-
-    make key
-
-It shows a line such as `update.key=...`, which must be added to `settings.txt` on the card.
-The computer keeps the key in the file `update.key`, which is not part of the project. From
-then on:
-
-    make update BOARD=192.168.1.42
-
-It builds the kernel and the programs and sends them. If the kernel has changed, the board
-checks it, writes it to the card, restarts to try it out and, if the computer can connect to
-it again, keeps it. Then it writes the programs that have changed and, without restarting the
-board, starts again those that were running and those that start with it. Last, it writes the examples
-that have changed in the `examples` directory; one that has been moved to `programs` is not changed
-there, unless it is chosen with `EXAMPLES`. All of it takes less than a minute.
-
-The card has two kernels, `system/kernel-a.img` and `system/kernel-b.img`, of 1 MiB each. The
-new one is always written in the place of the one that is not used, so the board can still
-start if the power is cut. If the new kernel stops, the watchdog of the chip restarts the
-board within 15 seconds with the previous one; if it is not confirmed, the board goes back
-by itself after 3 minutes. If it stops before starting the watchdog, unplug the board and
-plug it in again.
-
-Only whoever has the key can update the board: each update is signed, and cannot be
-repeated. It is not encrypted, but neither the kernel nor the programs have anything secret.
-Like the password, the key can be read by anyone who has the card. Without `update.key` in
-`settings.txt`, the board does not accept updates.
-
-Programs that are no longer in the project are not deleted from the card: see
-[Programs](#programs-1). The firmware still has to be copied to the card by hand.
-
-### Programs
-
-To see how the programs of the board are:
-
-    make programs BOARD=192.168.1.42
-
-    * hello  ended with code 0, 2 min ago
-    * web    running for 2 min
-      led    not started
-    (*: it starts with the board)
-
-To start one of them, stop it, or both, add its name:
-
-    make programs BOARD=192.168.1.42 START=led
-    make programs BOARD=192.168.1.42 STOP=web
-    make programs BOARD=192.168.1.42 RESTART=web
-
-A program stops whatever it is doing, along with the ones it has started, and its memory,
-connections, ports and pins are free again. It stays stopped until it is started again or the
-board restarts: what starts with the board is chosen in `programs.startup`. What the programs
-write is in the [log](#log), and can also be seen as it comes out:
-
-    make watch BOARD=192.168.1.42
-
-It starts with the last messages, and goes on until Ctrl+C, even if the board restarts. They are
-those of the screen, so there are those of the kernel too.
-
-To remove programs from the card, when they are not running:
-
-    make programs BOARD=192.168.1.42 REMOVE="led web"
-
-What they have saved stays: see [Files of the programs](#files-of-the-programs). If they are in
-`programs.startup`, take them out of there too.
-
-To restart the whole board, use `make restart BOARD=192.168.1.42`.
-
-### Files of the programs
-
-To see what the programs have saved, bring it to the computer, send it or remove it:
-
-    make files BOARD=192.168.1.42
-    make files BOARD=192.168.1.42 GET=storage
-    make files BOARD=192.168.1.42 GET=storage/starts.txt
-    make files BOARD=192.168.1.42 SEND=storage/starts.txt
-    make files BOARD=192.168.1.42 REMOVE=storage/starts.txt
-
-They are brought to `build/files/storage/`, over those already there, and sent from there: a file
-can be brought, changed and sent back. They can be up to 1 MiB to be sent. A program that is
-running does not notice until it reads the file again, and may write over it: it is better to
-stop it first.
-
-Only whoever has the key can do it, but the files and the messages are not encrypted: they can be
-seen on the way.
-
-### Settings
-
-The settings can be changed over the network too. Edit `build/sdcard/settings.txt`, on the
-computer, and send it:
-
-    make settings BOARD=192.168.1.42
-
-The whole file replaces the one on the card, so it must have all the settings, including the
-same `update.key`: the key can only be changed on the card. The board refuses the file if
-something in it is wrong. Otherwise, it restarts to try it out and, if the computer can
-connect to it again, keeps it. If not, because the password is wrong for example, the board
-goes back to the previous settings by itself after 3 minutes, or when it is unplugged and
-plugged in again.
-
-If `net.address` changes, the computer looks for the board at the new address too. If the
-board stops having a fixed address and the router gives it a different one, the computer does
-not find it and the change is undone.
-
-The file is sent encrypted with the key, as it has the password of the network. The command
-shows which settings change, but not their values.
-
 ## Administration page
 
 The board has a web page to manage it from any browser. To turn it on, add a user and a password,
@@ -555,6 +347,122 @@ for 30 seconds, and a session ends after 10 minutes without use. Even so:
   it arrives. Use it only on a network that you trust, and do not open the port to the internet.
 - Whoever has the card can read the password, like the one of the Wi-Fi.
 
+## From the computer
+
+The same things can be done with `make`, from the directory of the project. `BOARD` is the address of
+the board, and the key of `make key` proves that it is you.
+
+### Updating
+
+Once the board is connected to the Wi-Fi, the kernel and the programs can be updated without
+taking out the microSD card. If there is no key yet, create it, only once:
+
+    make key
+
+It shows a line such as `update.key=...`, which must be added to `settings.txt` on the card.
+The computer keeps the key in the file `update.key`, which is not part of the project. From
+then on:
+
+    make update BOARD=192.168.1.42
+
+It builds the kernel and the programs and sends them. If the kernel has changed, the board
+checks it, writes it to the card, restarts to try it out and, if the computer can connect to
+it again, keeps it. Then it writes the programs that have changed and, without restarting the
+board, starts again those that were running and those that start with it. Last, it writes the examples
+that have changed in the `examples` directory; one that has been moved to `programs` is not changed
+there, unless it is chosen with `EXAMPLES`. All of it takes less than a minute.
+
+The card has two kernels, `system/kernel-a.img` and `system/kernel-b.img`, of 1 MiB each. The
+new one is always written in the place of the one that is not used, so the board can still
+start if the power is cut. If the new kernel stops, the watchdog of the chip restarts the
+board within 15 seconds with the previous one; if it is not confirmed, the board goes back
+by itself after 3 minutes. If it stops before starting the watchdog, unplug the board and
+plug it in again.
+
+Only whoever has the key can update the board: each update is signed, and cannot be
+repeated. It is not encrypted, but neither the kernel nor the programs have anything secret.
+Like the password, the key can be read by anyone who has the card. Without `update.key` in
+`settings.txt`, the board does not accept updates.
+
+Programs that are no longer in the project are not deleted from the card: see
+[Programs of the board](#programs-of-the-board). The firmware still has to be copied to the card by
+hand.
+
+### Programs of the board
+
+To see how the programs of the board are:
+
+    make programs BOARD=192.168.1.42
+
+    * hello  ended with code 0, 2 min ago
+    * web    running for 2 min
+      led    not started
+    (*: it starts with the board)
+
+To start one of them, stop it, or both, add its name:
+
+    make programs BOARD=192.168.1.42 START=led
+    make programs BOARD=192.168.1.42 STOP=web
+    make programs BOARD=192.168.1.42 RESTART=web
+
+A program stops whatever it is doing, along with the ones it has started, and its memory,
+connections, ports and pins are free again. It stays stopped until it is started again or the
+board restarts: what starts with the board is chosen in `programs.startup`. What the programs
+write is in the [log](#log), and can also be seen as it comes out:
+
+    make watch BOARD=192.168.1.42
+
+It starts with the last messages, and goes on until Ctrl+C, even if the board restarts. They are
+those of the screen, so there are those of the kernel too.
+
+To remove programs from the card, when they are not running:
+
+    make programs BOARD=192.168.1.42 REMOVE="led web"
+
+What they have saved stays: see [Files of the programs](#files-of-the-programs). If they are in
+`programs.startup`, take them out of there too.
+
+To restart the whole board, use `make restart BOARD=192.168.1.42`.
+
+### Files of the programs
+
+To see what the programs have saved, bring it to the computer, send it or remove it:
+
+    make files BOARD=192.168.1.42
+    make files BOARD=192.168.1.42 GET=storage
+    make files BOARD=192.168.1.42 GET=storage/starts.txt
+    make files BOARD=192.168.1.42 SEND=storage/starts.txt
+    make files BOARD=192.168.1.42 REMOVE=storage/starts.txt
+
+They are brought to `build/files/storage/`, over those already there, and sent from there: a file
+can be brought, changed and sent back. They can be up to 1 MiB to be sent. A program that is
+running does not notice until it reads the file again, and may write over it: it is better to
+stop it first.
+
+Only whoever has the key can do it, but the files and the messages are not encrypted: they can be
+seen on the way.
+
+### Changing the settings
+
+The settings can be changed over the network too. Edit `build/sdcard/settings.txt`, on the
+computer, and send it:
+
+    make settings BOARD=192.168.1.42
+
+The whole file replaces the one on the card, so it must have all the settings, including the
+same `update.key`: the key can only be changed on the card. The board refuses the file if
+something in it is wrong. Otherwise, it restarts to try it out and, if the computer can
+connect to it again, keeps it. If not, because the password is wrong for example, the board
+goes back to the previous settings by itself after 3 minutes, or when it is unplugged and
+plugged in again.
+
+If `net.address` changes, the computer looks for the board at the new address too. If the
+board stops having a fixed address and the router gives it a different one, the computer does
+not find it and the change is undone.
+
+The file is sent encrypted with the key, as it has the password of the network. The command
+shows which settings change, but not their values.
+
 ## Log
 
 The messages of the screen are also saved on the microSD card, in `system/logs`, each one with
@@ -593,17 +501,35 @@ says that the kernel could not save why. A program that never ends does not hang
 The log has no passwords or keys, but it does have the name of your Wi-Fi network, and if it
 is not found, those of the networks nearby. That is why the key is needed to read it.
 
-## Wi-Fi
+## All the settings
+
+They are in `settings.txt`, in the root of the card, with one setting on each line. Lines that start
+with `#` are comments. The file can be changed in "Settings", on the administration page, with
+[`make settings`](#changing-the-settings) or on the card.
+
+| Setting            | What it is                                      | Without it                      |
+| ------------------ | ----------------------------------------------- | ------------------------------- |
+| `wifi.country`     | Country, with two letters, such as `ES`         | Required                        |
+| `wifi.ssid`        | Name of the Wi-Fi network                       | Required                        |
+| `wifi.password`    | Its password                                    | Required                        |
+| `net.address`      | Fixed IP address, such as `192.168.1.50/24`     | The router gives one            |
+| `net.gateway`      | The router, with a fixed address                | It only reaches its own network |
+| `net.dns`          | Name server, with a fixed address               | The router                      |
+| `time.ntp`         | Time server                                     | `pool.ntp.org`                  |
+| `time.zone`        | Time zone, such as `Europe/Madrid`              | That of the country, or UTC     |
+| `programs.startup` | Programs that start with it, split by commas    | All those in `programs`         |
+| `update.key`       | Key of the computer                             | Nothing works from the computer |
+| `admin.user`       | User of the administration page                 | There is no page                |
+| `admin.password`   | Its password, from 8 to 64 characters           | There is no page                |
+| `admin.port`       | Port of the page, from 1 to 49151 except 80     | 88                              |
+
+`admin.user` and `admin.password` go together: with only one of them, the settings are not valid.
+
+## Network
 
 The kernel identifies the chip, starts its firmware, and shows its version and MAC address.
 Then it connects to the network given in the file `settings.txt`, in the root of the microSD
-card, and connects again if the connection is lost. To create the file, copy
-`system/settings-example.txt` to the root, next to `config.txt`, with the name
-`settings.txt`, and change the settings:
-
-    wifi.country=ES
-    wifi.ssid=your-network
-    wifi.password=your-password
+card, and connects again if the connection is lost.
 
 The country determines the channels and power it may use to transmit. The password is **not
 encrypted**: anyone who has the card can read it, although programs cannot. If you can, use a
@@ -658,13 +584,221 @@ The time is not encrypted: do not use it for anything that depends on it being s
 rules of the time zones are in `src/timezones.txt`; if a country changes them,
 `make timezones` updates the file with those of your computer.
 
-QEMU does not simulate the chip, and shows `the chip does not answer`.
-
 The chip needs three files, which it must find in the `system/wifi` directory of the microSD
 card. `make sdcard` downloads them from the Raspberry Pi OS repository; they belong to
 Broadcom and are not part of this project. They are for revision 2 of the 43430 chip (43436),
 the one on some Zero 2 W boards. If yours has a different one, it will show
 `firmware: unknown chip`.
 
-The screen font is [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0, by Frederic
-Cambus, under the 2-clause BSD license (see `font/LICENSE`).
+## Building and testing
+
+| Command          | What it does                                                               |
+| ---------------- | -------------------------------------------------------------------------- |
+| `make`           | Builds the kernel, `build/kernel8.img`, the programs and the examples      |
+| `make sdcard`    | Leaves in `build/sdcard` everything that goes on the card                  |
+| `make qemu`      | Runs it in the QEMU emulator (to quit: Ctrl-A and then X)                  |
+| `make key`       | Creates the key for the updates, or shows it                               |
+| `make update`    | Sends the kernel, the programs and the examples to the board               |
+| `make settings`  | Sends the settings                                                         |
+| `make programs`  | Shows the programs of the board, and starts, stops or removes them         |
+| `make files`     | Shows what the programs have saved, and brings, sends or removes it        |
+| `make watch`     | Shows the messages of the board as they come out                           |
+| `make logs`      | Brings the logs                                                            |
+| `make restart`   | Restarts the board                                                         |
+| `make objdump`   | Disassembles the kernel                                                    |
+| `make timezones` | Updates the rules of the time zones                                        |
+| `make clean`     | Removes everything built, including `build/sdcard` with your settings      |
+
+`make qemu` creates a test card, `build/sd.img`, and for that it needs `sfdisk`, `mkfs.fat`
+(dosfstools package) and `mcopy` (mtools package). Without a desktop, add `QEMU_DISPLAY=none`. The
+emulator does not have the Wi-Fi chip, and shows `the chip does not answer`: there is no network
+there.
+
+## Inside the kernel
+
+It starts on the bare hardware, with no other system below, and does not use any external crate.
+
+### Source files
+
+**Start**
+
+| File               | What it does                                                 |
+| ------------------ | ------------------------------------------------------------ |
+| `src/boot.s`       | Entry of all cores, EL2→EL1, stack, .bss, vectors            |
+| `src/main.rs`      | `kernel_main`, the tasks, exceptions and panics              |
+| `src/smp.rs`       | Starting and stopping cores 1-3                              |
+| `linker.ld`        | Memory map (kernel at 0x80000)                               |
+
+**Memory and tasks**
+
+| File               | What it does                                                 |
+| ------------------ | ------------------------------------------------------------ |
+| `src/mmu.rs`       | Page tables, permissions and caches                          |
+| `src/heap.rs`      | Dynamic memory                                               |
+| `src/sched.rs`     | Task scheduler                                               |
+| `src/lock.rs`      | Mutual exclusion between cores and between tasks             |
+| `src/irq.rs`       | Interrupt controllers and dispatching                        |
+| `src/timer.rs`     | Periodic interrupt, waits and uptime                         |
+
+**Programs**
+
+| File               | What it does                                                 |
+| ------------------ | ------------------------------------------------------------ |
+| `src/process.rs`   | Running programs and system calls                            |
+| `src/programs.rs`  | Starting and stopping the programs                           |
+| `src/space.rs`     | Memory seen by each program                                  |
+| `src/elf.rs`       | Reading ELF executables                                      |
+| `src/data.rs`      | What programs can do with the card                           |
+| `programs/`        | The programs and their library                               |
+| `examples/`        | Example programs                                             |
+
+**microSD card**
+
+| File               | What it does                                                 |
+| ------------------ | ------------------------------------------------------------ |
+| `src/sd.rs`        | Reading and writing blocks of the microSD card               |
+| `src/sdhost.rs`    | microSD card controller                                      |
+| `src/fat.rs`       | Reading and replacing FAT32 files                            |
+| `src/fat/write.rs` | Creating, resizing and removing FAT32 files                  |
+
+**Network**
+
+| File               | What it does                                                 |
+| ------------------ | ------------------------------------------------------------ |
+| `src/chip.rs`      | Identifying and booting the Wi-Fi chip                       |
+| `src/emmc.rs`      | Wi-Fi chip controller                                        |
+| `src/sdio.rs`      | Communication with SDIO devices                              |
+| `src/wifi.rs`      | Commands to the firmware of the Wi-Fi chip                   |
+| `src/scan.rs`      | Parsing the Wi-Fi networks found                             |
+| `src/wpa.rs`       | Key negotiation with the Wi-Fi network (WPA2)                |
+| `src/link.rs`      | State of the Wi-Fi connection and scans                      |
+| `src/net.rs`       | Network: ARP, IPv4 and ping replies                          |
+| `src/dhcp.rs`      | Requesting and renewing the IP address                       |
+| `src/dns.rs`       | Looking up the address of an internet name                   |
+| `src/tcp.rs`       | TCP connections                                              |
+| `src/socket.rs`    | Network connections of the programs                          |
+| `src/crypto.rs`    | SHA-1, SHA-256, HMAC, PBKDF2 and AES                         |
+| `src/random.rs`    | Random number generator of the chip                          |
+
+**Settings and time**
+
+| File               | What it does                                                 |
+| ------------------ | ------------------------------------------------------------ |
+| `src/settings.rs`  | Reading `settings.txt`                                       |
+| `src/settings/`    | The lines of `settings.txt`, also for the computer           |
+| `src/clock.rs`     | Date and time                                                |
+| `src/ntp.rs`       | Asking an internet server for the time                       |
+| `src/zone.rs`      | Time zones and daylight saving                               |
+| `src/timezones.txt` | Rules of the time zones                                      |
+
+**Management**
+
+| File               | What it does                                                 |
+| ------------------ | ------------------------------------------------------------ |
+| `src/web.rs`       | Web server: state, updates, programs, files and log          |
+| `src/admin.rs`     | Web page to manage the board                                 |
+| `src/admin/`       | The page, what it can ask for, and its files                 |
+| `src/update.rs`    | Signature and encryption of the updates                      |
+| `src/trial.rs`     | Trying out another kernel or other settings                  |
+| `tools/board.rs`   | For the computer: updates, settings, programs, files and log |
+
+**Messages and errors**
+
+| File               | What it does                                                 |
+| ------------------ | ------------------------------------------------------------ |
+| `src/console.rs`   | `println!`, to the screen, the UART and the log              |
+| `src/log.rs`       | Log on the microSD card, in several files                    |
+| `src/screen.rs`    | Text screen over HDMI                                        |
+| `src/uart.rs`      | PL011 serial port                                            |
+| `src/fatal.rs`     | Saving the errors that stop the kernel, and restarting       |
+| `src/hang.rs`      | Noticing that the kernel has hung                            |
+| `src/restart.rs`   | Restarting the board, and its watchdog                       |
+
+**Pins and chip**
+
+| File               | What it does                                                 |
+| ------------------ | ------------------------------------------------------------ |
+| `src/gpio.rs`      | Pins and LED                                                 |
+| `src/pins.rs`      | Pins of the connector for the programs                       |
+| `src/i2c.rs`       | I2C devices for the programs                                 |
+| `src/mailbox.rs`   | Requests to the GPU firmware                                 |
+| `src/mmio.rs`      | Access to the registers of the chip                          |
+| `sd/config.txt`    | Firmware configuration                                       |
+
+The MMU uses an identity map: code is execute-only, constants are read-only and data is not
+executable. Address 0 and the page below the stack are not mapped, so null pointers and
+stack overflows raise an exception.
+
+A fatal kernel error on any core stops the others and, after 10 seconds, restarts the board
+(see [Log](#log)). An error in a program only stops that program.
+
+### Tasks
+
+    let name = String::from("world");
+    let created = sched::spawn("greeting", move || {
+        for _ in 0..3 {
+            println!("hello, {name}");
+            sched::sleep_ms(100);
+        }
+    });
+
+A task ends when its function returns, and its memory is then freed. There is no fixed limit:
+each one takes 16 KiB of stack, and `spawn` returns `false` if there is not enough memory.
+They are spread over the four cores, and the timer preempts them every 10 ms if they do not
+yield earlier with `sched::sleep_ms` or `sched::yield_now`.
+
+Since a task can be interrupted and go on on another core at any time, shared data must be
+protected:
+
+- With atomics or `Lock`, if the operation is short. Inside `Lock::with` it is not possible
+  to sleep or yield.
+- With `Mutex`, if it is long. Whoever waits sleeps, and it only works from tasks.
+
+### Dynamic memory
+
+`Box`, `Vec`, `String`, `format!` and the rest of the `alloc` crate work from any task and
+core:
+
+    use alloc::{format, vec::Vec};
+
+It uses all the free RAM after the first 2 MiB. Each request takes up a power of two, from 32
+bytes to 128 MiB: asking for 5 KiB uses 8. If there is not enough memory, the kernel stops with
+an error; `Vec::try_reserve` avoids it.
+
+Memory shared with the GPU or DMA (which do not see the ARM caches) will have to be cleaned
+or invalidated explicitly.
+
+### Files on the microSD card
+
+    for entry in fat::list("/")? {
+        println!("{} ({} bytes)", entry.name, entry.size);
+    }
+    let data: Vec<u8> = fat::read("/directory/file.txt")?;
+
+It uses the first FAT32 partition, supports long names and is not case-sensitive.
+`fat::mount` must be called first, and all of it only works from tasks. `read` loads the
+whole file into memory; to read it in chunks there is `fat::open`.
+
+There are several ways to write. `fat::replace` replaces the content of a file with another
+one of exactly the same size, without touching the structure of the file system.
+`fat::write` creates a file, or replaces it with another one of any size: the new content is
+written in free space and only then takes the place of the old one, so if the power is cut
+there is always a whole file, either the old one or the new one. `fat::append` makes a file
+longer, `fat::remove` removes it and `fat::create_directory` creates a directory. All of them
+check what they write. A file that is open cannot be read any more once it is replaced or
+removed.
+
+Programs can only write in their own directory, inside `data`, and they cannot read everything:
+as they can use the network, the kernel does not let them open what other programs have saved, nor
+anything that could give away the password of the Wi-Fi network or the key of the updates. That is
+the `system` directory, files and directories whose name starts with a
+dot (such as the trash that some computers leave on the card), and the files called
+`settings.txt` or `wifi.txt`, in any directory. If you keep a copy of the settings on the card
+with another name, programs can read it.
+
+## Made by others
+
+- The font of the screen is [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0, by Frederic
+  Cambus, under the 2-clause BSD license (see `font/LICENSE`).
+- The firmware of the board and that of the Wi-Fi chip, which `make sdcard` downloads, belong to
+  Raspberry Pi and Broadcom. They are not part of this project.

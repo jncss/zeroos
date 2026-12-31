@@ -2,51 +2,84 @@
 
 [English](README.md) · [Català](README.ca.md) · **Español**
 
-Arranque baremetal en Rust para la Raspberry Pi Zero 2 W (AArch64, sin dependencias).
-Inicializa la CPU, activa la MMU y las cachés, arranca los cuatro núcleos, reparte tareas
-entre ellos, gestiona la memoria dinámica, lee archivos de la microSD, ejecuta programas de
-la tarjeta en modo usuario, se conecta a una red Wi-Fi y escribe en la pantalla HDMI y en la
-UART.
+Un sistema operativo pequeño para la Raspberry Pi Zero 2 W, escrito desde cero en Rust, sin Linux ni
+ninguna biblioteca externa. La placa arranca en pocos segundos, se conecta al Wi-Fi, ejecuta los
+programas de su microSD y se administra desde el navegador o desde el ordenador, sin pantalla ni
+teclado.
 
-El código y los mensajes de la pantalla están en inglés.
+El código, los mensajes y la página de administración están en inglés.
 
-## Uso
+## Qué hace
 
-    make          # genera build/kernel8.img y los programas, en build/programs y build/examples
-    make qemu     # lo ejecuta en QEMU (para salir: Ctrl-A y después X en el terminal)
-    make sdcard   # prepara build/sdcard, descargando el firmware
-    make objdump  # desensambla el kernel
+- **Programas.** Ejecuta a la vez los de la tarjeta, en los cuatro núcleos y cada uno en su memoria: si
+  uno falla no afecta a los demás, y se vuelve a arrancar. Se hacen en Rust, con una biblioteca para
+  archivos, red, páginas web, pines, I2C y fecha y hora, y hay un ejemplo breve de cada cosa.
+- **Página de administración.** El estado de la placa, los programas, los archivos, el Wi-Fi, la
+  configuración, las actualizaciones y los registros, desde cualquier navegador, con usuario y
+  contraseña.
+- **Actualizaciones por red.** El kernel, los programas y la configuración se cambian sin sacar la
+  tarjeta. Un kernel nuevo o una configuración nueva primero se prueban: si la placa no vuelve a la
+  red, recupera sola los anteriores.
+- **Red.** Wi-Fi de 2,4 GHz con WPA2, dirección automática o fija, y hora de internet. Los programas se
+  pueden conectar a servidores y hacer de servidor.
+- **Se cuida sola.** Guarda un registro en la tarjeta, se reinicia después de un error fatal o si se
+  cuelga, y está hecha para que un corte de corriente no deje archivos a medias.
+- **Pantalla.** Los mensajes salen por HDMI y por el puerto serie, pero no hacen falta ni una ni otro.
 
-Hace falta `rustup`; el target y las herramientas LLVM se instalan solos. `make qemu` también
-crea una microSD de prueba, `build/sd.img`, y para ello necesita `sfdisk`, `mkfs.fat`
-(paquete dosfstools) y `mcopy` (paquete mtools).
+Lo que no tiene: USB, Bluetooth, sonido, gráficos para los programas ni conexiones cifradas (HTTPS).
+Solo funciona en la Zero 2 W, con uno de los chips Wi-Fi que puede llevar esta placa (véase
+[Red](#red)), y es para una red de confianza.
 
-## En la placa
+## Para empezar
 
-1. Formatea la primera partición de una microSD (tabla MBR) en FAT32.
-2. Copia el **contenido** de `build/sdcard/` en la raíz, con las carpetas `programs`,
-   `examples` y `system`.
-3. Conecta el monitor al puerto mini-HDMI y alimenta la placa.
+Hacen falta una Raspberry Pi Zero 2 W, una microSD, una red Wi-Fi de 2,4 GHz con WPA2 y un ordenador con
+Linux que tenga `make`, `curl` y `rustup`, que instala solo todo lo demás.
 
-Todo queda ordenado así:
+1. Crea la clave de las actualizaciones y compílalo todo. Esto también descarga el firmware de la placa
+   y el del chip Wi-Fi:
+
+       make key
+       make sdcard
+
+2. Crea la configuración, `build/sdcard/settings.txt`, a partir del ejemplo:
+
+       cp sd/settings-example.txt build/sdcard/settings.txt
+
+   Rellena como mínimo esto, y quita el `#` de las tres últimas líneas. La de `update.key` es la que
+   muestra `make key`:
+
+       wifi.country=ES
+       wifi.ssid=nombre-de-la-red
+       wifi.password=tu-contraseña
+       update.key=...
+       admin.user=admin
+       admin.password=...
+
+3. Formatea la primera partición de la tarjeta (tabla MBR) en FAT32 y copia en su raíz el **contenido**
+   de `build/sdcard/`.
+4. Pon la tarjeta en la placa y enchúfala. El LED verde queda encendido, y en unos 10 segundos la placa
+   está en la red. La dirección sale en la pantalla, si la hay; si no, busca `zeroos` en la lista
+   de dispositivos del router.
+5. Abre `http://192.168.1.42:88/` en el navegador, con la dirección de la placa, y entra.
+
+A partir de aquí, la tarjeta se puede quedar en la placa: los programas, la configuración y las
+versiones nuevas van por la [página de administración](#página-de-administración) o
+[desde el ordenador](#desde-el-ordenador).
+
+La tarjeta queda ordenada así:
 
     bootcode.bin, start.elf, fixup.dat, config.txt   la placa los quiere aquí
     tryboot.txt                                      para probar otro kernel
     settings.txt                                     tu configuración
     programs/                                        tus programas
     examples/                                        programas que no se arrancan
-    system/                                          el kernel y sus archivos
-
-Para actualizar ZeroOS, sustituye la carpeta `system`. De vez en cuando también pueden
-cambiar el `config.txt` o los programas.
-
-Debe salir el texto en la pantalla, y el LED verde debe quedarse encendido. Si no sale nada, la
-consola serie dice si el kernel ha arrancado.
+    data/                                            lo que guardan los programas
+    system/                                          el kernel, sus archivos y los registros
 
 ### Consola serie (opcional)
 
-El mismo texto sale por la UART a 115200 baudios. Hace falta un adaptador USB-serie **de
-3,3 V** (5 V pueden dañar la placa):
+Los mensajes de la pantalla también salen por la UART a 115200 baudios. Hace falta un
+adaptador USB-serie **de 3,3 V** (5 V pueden dañar la placa):
 
 | Adaptador | Raspberry Pi     |
 |-----------|------------------|
@@ -56,110 +89,7 @@ El mismo texto sale por la UART a 115200 baudios. Hace falta un adaptador USB-se
 
 Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 
-## Estructura
-
-| Archivo            | Qué hace                                                     |
-| ------------------ | ------------------------------------------------------------ |
-| `src/boot.s`       | Entrada de todos los núcleos, EL2→EL1, pila, .bss, vectores  |
-| `src/main.rs`      | `kernel_main`, las tareas, excepciones y panics              |
-| `src/smp.rs`       | Arranque y parada de los núcleos 1-3                         |
-| `src/hang.rs`      | Darse cuenta de que el kernel se ha colgado                  |
-| `src/heap.rs`      | Memoria dinámica                                             |
-| `src/sched.rs`     | Planificador de tareas                                       |
-| `src/lock.rs`      | Exclusión mutua entre núcleos y entre tareas                 |
-| `src/sd.rs`        | Lectura y escritura de bloques de la microSD                 |
-| `src/sdhost.rs`    | Controlador de la microSD                                    |
-| `src/wifi.rs`      | Órdenes al firmware del chip Wi-Fi                           |
-| `src/net.rs`       | Red: ARP, IPv4 y respuesta a los pings                       |
-| `src/tcp.rs`       | Conexiones TCP                                               |
-| `src/socket.rs`    | Conexiones de red de los programas                           |
-| `src/web.rs`       | Servidor web: estado, programas, archivos y registro         |
-| `src/admin.rs`     | Página web para administrar la placa                         |
-| `src/admin/`       | La página, lo que puede pedir y sus archivos                 |
-| `src/link.rs`      | Estado de la conexión Wi-Fi y búsquedas de redes             |
-| `src/dns.rs`       | Búsqueda de la dirección de un nombre de internet            |
-| `src/ntp.rs`       | Petición de la hora a un servidor de internet                |
-| `src/clock.rs`     | Fecha y hora                                                 |
-| `src/zone.rs`      | Zonas horarias y horario de verano                           |
-| `src/dhcp.rs`      | Petición y renovación de la dirección IP                     |
-| `src/wpa.rs`       | Negociación de claves con la red Wi-Fi (WPA2)                |
-| `src/crypto.rs`    | SHA-1, SHA-256, HMAC, PBKDF2 y AES                           |
-| `src/random.rs`    | Generador de números aleatorios del chip                     |
-| `src/settings.rs`  | Lectura de `settings.txt`                                    |
-| `src/scan.rs`      | Lectura de las redes Wi-Fi encontradas                       |
-| `src/chip.rs`      | Identificación y arranque del chip Wi-Fi                     |
-| `src/sdio.rs`      | Comunicación con dispositivos SDIO                           |
-| `src/emmc.rs`      | Controlador del chip Wi-Fi                                   |
-| `src/fat.rs`       | Lectura y sustitución de archivos en FAT32                   |
-| `src/fat/write.rs` | Crear archivos FAT32, cambiar su tamaño y borrarlos          |
-| `src/process.rs`   | Ejecución de programas y llamadas al kernel                  |
-| `src/programs.rs`  | Arrancar y detener los programas                             |
-| `src/data.rs`      | Lo que pueden hacer los programas con la tarjeta             |
-| `src/space.rs`     | Memoria que ve cada programa                                 |
-| `src/elf.rs`       | Lectura de ejecutables ELF                                   |
-| `programs/`        | Los programas y su biblioteca                                |
-| `examples/`        | Programas de ejemplo                                         |
-| `src/console.rs`   | `println!`, hacia la pantalla, la UART y el registro         |
-| `src/log.rs`       | Registro en la microSD, en varios archivos                   |
-| `src/fatal.rs`     | Guardar los errores que detienen el kernel, y reiniciar      |
-| `src/screen.rs`    | Pantalla de texto por HDMI                                   |
-| `src/restart.rs`   | Reinicio de la placa y su watchdog                           |
-| `src/trial.rs`     | Prueba de otro kernel o de otra configuración                |
-| `src/update.rs`    | Firma y cifrado de las actualizaciones                       |
-| `tools/board.rs`   | Ordenador: actualización, configuración, programas, registro |
-| `src/mailbox.rs`   | Peticiones al firmware de la GPU                             |
-| `src/uart.rs`      | Puerto serie PL011                                           |
-| `src/gpio.rs`      | Pines y LED                                                  |
-| `src/pins.rs`      | Pines del conector para los programas                        |
-| `src/i2c.rs`       | Aparatos I2C para los programas                              |
-| `src/mmu.rs`       | Tablas de páginas, permisos y cachés                         |
-| `src/irq.rs`       | Controladores de interrupciones y despacho                   |
-| `src/timer.rs`     | Interrupción periódica, esperas y tiempo encendida           |
-| `linker.ld`        | Mapa de memoria (kernel en 0x80000)                          |
-| `sd/config.txt`    | Configuración del firmware                                   |
-
-La MMU hace un mapa de identidad: código solo ejecutable, constantes solo de lectura y datos
-no ejecutables. La dirección 0 y la página de debajo de la pila no están mapeadas, de modo
-que los punteros nulos y los desbordamientos de pila provocan una excepción.
-
-Un error fatal del kernel en cualquier núcleo detiene los demás y, a los 10 segundos, reinicia
-la placa (véase [Registro](#registro)). Un error de un programa solo detiene ese programa.
-
-## Tareas
-
-    let nombre = String::from("mundo");
-    let creada = sched::spawn("saludo", move || {
-        for _ in 0..3 {
-            println!("hola, {nombre}");
-            sched::sleep_ms(100);
-        }
-    });
-
-Una tarea acaba cuando la función retorna, y entonces se libera su memoria. No hay ningún
-límite fijo: cada una gasta 16 KiB de pila, y `spawn` devuelve `false` si no hay memoria
-suficiente. Se reparten entre los cuatro núcleos, y el timer les quita el turno cada 10 ms si
-no lo ceden antes con `sched::sleep_ms` o `sched::yield_now`.
-
-Como una tarea se puede interrumpir y continuar en otro núcleo en cualquier momento, los
-datos compartidos se deben proteger:
-
-- Con atómicos o `Lock`, si la operación es corta. Dentro de `Lock::with` no se puede dormir
-  ni ceder el turno.
-- Con `Mutex`, si es larga. Quien espera duerme, y solo sirve desde tareas.
-
-## Memoria dinámica
-
-`Box`, `Vec`, `String`, `format!` y el resto del crate `alloc` funcionan desde cualquier
-tarea y núcleo:
-
-    use alloc::{format, vec::Vec};
-
-Usa toda la RAM libre a partir de los 2 MiB. Cada petición ocupa una potencia de dos, de 32
-bytes a 128 MiB: pedir 5 KiB gasta 8. Si no hay memoria suficiente, el kernel se detiene con un
-error; para evitarlo existe `Vec::try_reserve`.
-
-La memoria que se comparta con la GPU o el DMA (que no ven las cachés del ARM) se deberá
-limpiar o invalidar explícitamente.
+Si la placa no llega a la red y no hay pantalla, aquí se ve por qué.
 
 ## Programas
 
@@ -364,37 +294,75 @@ son:
 - `f32` y `f64` funcionan, pero calculados por software: no se pueden usar los registros de
   coma flotante.
 
-## Archivos de la microSD
+## Página de administración
 
-    for entrada in fat::list("/")? {
-        println!("{} ({} bytes)", entrada.name, entrada.size);
-    }
-    let datos: Vec<u8> = fat::read("/carpeta/archivo.txt")?;
+La placa tiene una página web para administrarla desde cualquier navegador. Para activarla, añade un
+usuario y una contraseña, de 8 a 64 caracteres, a `settings.txt`:
 
-Usa la primera partición FAT32, admite nombres largos y no distingue mayúsculas de
-minúsculas. Hay que llamar antes a `fat::mount`, y todo ello solo funciona desde tareas.
-`read` carga el archivo entero en memoria; para leerlo a trozos existe `fat::open`.
+    admin.user=admin
+    admin.password=...
 
-Hay varias maneras de escribir. `fat::replace` sustituye el contenido de un archivo por otro
-de exactamente el mismo tamaño, sin tocar la estructura del sistema de archivos.
-`fat::write` crea un archivo, o lo sustituye por otro de cualquier tamaño: el contenido
-nuevo se escribe en espacio libre y solo después ocupa el lugar del antiguo, de modo que, si
-se corta la corriente, siempre hay un archivo entero, el antiguo o el nuevo. `fat::append`
-alarga un archivo, `fat::remove` lo borra y `fat::create_directory` crea una carpeta. Todas
-comprueban lo que escriben. Un archivo abierto ya no se puede leer cuando se sustituye o se
-borra.
+Después abre `http://192.168.1.42:88/`, con la dirección de la placa: la muestra en la pantalla al
+arrancar. Para otro puerto, del 1 al 49151 excepto el 80, está `admin.port`. Sin usuario y
+contraseña no hay página.
 
-Los programas solo pueden escribir en su carpeta, dentro de `data`, y no pueden leerlo todo: como
-pueden usar la red, el kernel no les deja abrir lo que han guardado los demás programas, ni nada
-que pueda revelar la contraseña de la Wi-Fi o la clave de las actualizaciones. Es decir, la carpeta `system`, los archivos y las carpetas que empiezan por un punto (como la
-papelera que algunos ordenadores dejan en la tarjeta) y los archivos que se llaman
-`settings.txt` o `wifi.txt`, en cualquier carpeta. Si guardas en la tarjeta una copia de la
-configuración con otro nombre, los programas la podrán leer.
+| Apartado | Para qué sirve                                                                  |
+| -------- | ------------------------------------------------------------------------------- |
+| Overview | Estado de la placa: carga, memoria, temperatura, tarjeta, red                   |
+| Programs | Ponerlos en marcha, pararlos, añadir, quitar y elegir cuáles arrancan solos     |
+| Files    | Subir, bajar, editar, cambiar de nombre, mover y borrar archivos                |
+| Wi-Fi    | La conexión actual y las redes cercanas                                         |
+| Settings | `settings.txt`, como formulario o como texto                                    |
+| Update   | Instalar un kernel y programas                                                  |
+| Logs     | Los mensajes a medida que salen, y los registros de la tarjeta                  |
 
-## Actualizar por red
+También puede reiniciar la placa y apagarla; para volver a encenderla, desenchúfala y enchúfala.
+
+Un kernel nuevo y una configuración nueva quedan a prueba, como con `make update`: la placa se
+reinicia, y la página los confirma sola si puede volver a entrar. Si no, la placa vuelve a los
+anteriores al cabo de 3 minutos. Si cambia la dirección o el puerto, la página da el enlace nuevo,
+donde tienes que entrar y pulsar "Keep". Los programas que arrancan solos se guardan sin reiniciar.
+
+Lo que la placa necesita para arrancar se puede leer pero no cambiar en "Files": la carpeta `system`,
+los archivos del firmware y `settings.txt`, que se cambia en "Settings".
+
+Para mover algo a otra carpeta, pulsa "Move" a su lado, o marca varias cosas en una pantalla ancha y
+pulsa "Move" arriba. Así, un programa de `examples`, o de cualquier otra carpeta, se pasa a
+`programs` cuando hace falta.
+
+Si se va la corriente justo mientras se cambia un nombre o se mueve algo, puede quedar con los dos
+nombres. No se pierde nada, pero revisa la tarjeta en un ordenador (`fsck.fat` o `chkdsk`) antes de
+borrar ninguno.
+
+Los archivos de más de 1 MiB se envían a trozos, con un nombre acabado en `.part` hasta que están
+completos. El registro dice entonces cuánto ha tardado, y en qué se ha gastado el tiempo: recibir
+los trozos, comprobarlos, escribirlos en la tarjeta o esperar el siguiente. "Cancel" detiene la
+transferencia y borra lo que había llegado; si ya había un archivo con ese nombre, se queda como
+estaba. Los más pequeños se envían de una vez: el que se está enviando llega, y los siguientes ya no
+se envían.
+
+Los tamaños cuentan de 1024 en 1024, en KiB y MiB. Un gestor de archivos que cuente de 1000 en 1000
+muestra un número mayor para el mismo archivo: 71,0 MB son 67,7 MiB.
+
+La página forma parte del kernel, y no usa HTTPS. En su lugar, la contraseña no viaja nunca por la
+red: el navegador solo demuestra que la sabe, y ambos extremos sacan de ella una clave para cifrar y
+firmar todo lo que se piden y se responden. Tras 5 contraseñas erróneas desde la misma dirección, tiene
+que esperar 30 segundos, y una sesión termina tras 10 minutos sin usarse. Aun así:
+
+- Quien grabe una entrada puede probar contraseñas en su ordenador. Elige una larga.
+- Sin HTTPS, el navegador no puede saber si alguien de la red ha cambiado la página antes de llegar.
+  Úsala solo en una red de confianza, y no abras el puerto a internet.
+- Quien tenga la tarjeta puede leer la contraseña, como la de la Wi-Fi.
+
+## Desde el ordenador
+
+Lo mismo se puede hacer con `make`, desde la carpeta del proyecto. `BOARD` es la dirección de la placa,
+y la clave de `make key` demuestra que eres tú.
+
+### Actualizar
 
 Cuando la placa está conectada al Wi-Fi, el kernel y los programas se pueden actualizar sin
-sacar la microSD. Primero crea una clave, una sola vez:
+sacar la microSD. Si todavía no hay clave, créala, una sola vez:
 
     make key
 
@@ -483,7 +451,7 @@ mejor detenerlo antes.
 Solo puede hacerlo quien tiene la clave, pero los archivos y los mensajes no van cifrados: se
 pueden ver por el camino.
 
-### Configuración
+### Cambiar la configuración
 
 La configuración también se puede cambiar por la red. Edita `build/sdcard/settings.txt`, en
 el ordenador, y envíalo:
@@ -503,66 +471,6 @@ encuentra y el cambio se deshace.
 
 El archivo se envía cifrado con la clave, porque contiene la contraseña de la red. La orden
 muestra qué parámetros cambian, pero no sus valores.
-
-## Página de administración
-
-La placa tiene una página web para administrarla desde cualquier navegador. Para activarla, añade un
-usuario y una contraseña, de 8 a 64 caracteres, a `settings.txt`:
-
-    admin.user=admin
-    admin.password=...
-
-Después abre `http://192.168.1.42:88/`, con la dirección de la placa: la muestra en la pantalla al
-arrancar. Para otro puerto, del 1 al 49151 excepto el 80, está `admin.port`. Sin usuario y
-contraseña no hay página.
-
-| Apartado | Para qué sirve                                                                  |
-| -------- | ------------------------------------------------------------------------------- |
-| Overview | Estado de la placa: carga, memoria, temperatura, tarjeta, red                   |
-| Programs | Ponerlos en marcha, pararlos, añadir, quitar y elegir cuáles arrancan solos     |
-| Files    | Subir, bajar, editar, cambiar de nombre, mover y borrar archivos                |
-| Wi-Fi    | La conexión actual y las redes cercanas                                         |
-| Settings | `settings.txt`, como formulario o como texto                                    |
-| Update   | Instalar un kernel y programas                                                  |
-| Logs     | Los mensajes a medida que salen, y los registros de la tarjeta                  |
-
-También puede reiniciar la placa y apagarla; para volver a encenderla, desenchúfala y enchúfala.
-
-Un kernel nuevo y una configuración nueva quedan a prueba, como con `make update`: la placa se
-reinicia, y la página los confirma sola si puede volver a entrar. Si no, la placa vuelve a los
-anteriores al cabo de 3 minutos. Si cambia la dirección o el puerto, la página da el enlace nuevo,
-donde tienes que entrar y pulsar "Keep". Los programas que arrancan solos se guardan sin reiniciar.
-
-Lo que la placa necesita para arrancar se puede leer pero no cambiar en "Files": la carpeta `system`,
-los archivos del firmware y `settings.txt`, que se cambia en "Settings".
-
-Para mover algo a otra carpeta, pulsa "Move" a su lado, o marca varias cosas en una pantalla ancha y
-pulsa "Move" arriba. Así, un programa de `examples`, o de cualquier otra carpeta, se pasa a
-`programs` cuando hace falta.
-
-Si se va la corriente justo mientras se cambia un nombre o se mueve algo, puede quedar con los dos
-nombres. No se pierde nada, pero revisa la tarjeta en un ordenador (`fsck.fat` o `chkdsk`) antes de
-borrar ninguno.
-
-Los archivos de más de 1 MiB se envían a trozos, con un nombre acabado en `.part` hasta que están
-completos. El registro dice entonces cuánto ha tardado, y en qué se ha gastado el tiempo: recibir
-los trozos, comprobarlos, escribirlos en la tarjeta o esperar el siguiente. "Cancel" detiene la
-transferencia y borra lo que había llegado; si ya había un archivo con ese nombre, se queda como
-estaba. Los más pequeños se envían de una vez: el que se está enviando llega, y los siguientes ya no
-se envían.
-
-Los tamaños cuentan de 1024 en 1024, en KiB y MiB. Un gestor de archivos que cuente de 1000 en 1000
-muestra un número mayor para el mismo archivo: 71,0 MB son 67,7 MiB.
-
-La página forma parte del kernel, y no usa HTTPS. En su lugar, la contraseña no viaja nunca por la
-red: el navegador solo demuestra que la sabe, y ambos extremos sacan de ella una clave para cifrar y
-firmar todo lo que se piden y se responden. Tras 5 contraseñas erróneas desde la misma dirección, tiene
-que esperar 30 segundos, y una sesión termina tras 10 minutos sin usarse. Aun así:
-
-- Quien grabe una entrada puede probar contraseñas en su ordenador. Elige una larga.
-- Sin HTTPS, el navegador no puede saber si alguien de la red ha cambiado la página antes de llegar.
-  Úsala solo en una red de confianza, y no abras el puerto a internet.
-- Quien tenga la tarjeta puede leer la contraseña, como la de la Wi-Fi.
 
 ## Registro
 
@@ -605,17 +513,35 @@ el kernel.
 El registro no tiene contraseñas ni claves, pero sí el nombre de tu red Wi-Fi y, si no la
 encuentra, los de las redes de alrededor. Por eso hace falta la clave para leerlo.
 
-## Wi-Fi
+## Toda la configuración
+
+Está en `settings.txt`, en la raíz de la tarjeta, con un parámetro en cada línea. Las líneas que empiezan
+con `#` son comentarios. El archivo se puede cambiar en "Settings", en la página de administración, con
+[`make settings`](#cambiar-la-configuración) o en la tarjeta.
+
+| Parámetro          | Qué es                                               | Si no está                    |
+| ------------------ | ---------------------------------------------------- | ----------------------------- |
+| `wifi.country`     | País, con dos letras, como `ES`                      | Obligatorio                   |
+| `wifi.ssid`        | Nombre de la red Wi-Fi                               | Obligatorio                   |
+| `wifi.password`    | Su contraseña                                        | Obligatorio                   |
+| `net.address`      | Dirección IP fija, como `192.168.1.50/24`            | La da el router               |
+| `net.gateway`      | El router, con una dirección fija                    | Solo llega a su propia red    |
+| `net.dns`          | Servidor de nombres, con una dirección fija          | El router                     |
+| `time.ntp`         | Servidor de la hora                                  | `pool.ntp.org`                |
+| `time.zone`        | Zona horaria, como `Europe/Madrid`                   | La del país, o UTC            |
+| `programs.startup` | Programas que se arrancan con la placa, entre comas  | Todos los de `programs`       |
+| `update.key`       | Clave del ordenador                                  | Nada va desde el ordenador    |
+| `admin.user`       | Usuario de la página de administración               | No hay página                 |
+| `admin.password`   | Su contraseña, de 8 a 64 caracteres                  | No hay página                 |
+| `admin.port`       | Puerto de la página, del 1 al 49151 menos el 80      | 88                            |
+
+`admin.user` y `admin.password` van juntos: con solo uno de los dos, la configuración no es válida.
+
+## Red
 
 El kernel identifica el chip, arranca su firmware y muestra la versión y la dirección MAC.
 Después se conecta a la red que diga el archivo `settings.txt` de la raíz de la microSD, y se
-vuelve a conectar si se corta. Para crear el archivo, copia
-`system/settings-example.txt` a la raíz, junto a `config.txt`, con el nombre
-`settings.txt`, y cambia los datos:
-
-    wifi.country=ES
-    wifi.ssid=nombre-de-la-red
-    wifi.password=tu-contraseña
+vuelve a conectar si se corta.
 
 El país (`wifi.country`) decide los canales y la potencia con que puede emitir. La
 contraseña queda **sin cifrar**: la puede leer quien tenga la tarjeta, pero no los programas.
@@ -672,12 +598,219 @@ La hora no va cifrada: no sirve para nada que dependa de que sea segura. Las reg
 zonas están en `src/timezones.txt`; si un país las cambia, `make timezones` actualiza el
 archivo con las de tu ordenador.
 
-QEMU no simula el chip, y sale `the chip does not answer`.
-
 El chip necesita tres archivos, que debe encontrar en la carpeta `system/wifi` de la microSD.
 `make sdcard` los descarga del repositorio de Raspberry Pi OS; son de Broadcom y no forman
 parte de este proyecto. Sirven para la revisión 2 del chip 43430 (43436), la de algunas Zero
 2 W. Si la tuya lleva otra, saldrá `firmware: unknown chip`.
 
-La fuente de la pantalla es [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0, de
-Frederic Cambus, con licencia BSD de 2 cláusulas (véase `font/LICENSE`).
+## Compilar y probar
+
+| Orden            | Qué hace                                                                   |
+| ---------------- | -------------------------------------------------------------------------- |
+| `make`           | Compila el kernel, `build/kernel8.img`, los programas y los ejemplos       |
+| `make sdcard`    | Deja en `build/sdcard` todo lo que va en la tarjeta                        |
+| `make qemu`      | Lo ejecuta en el emulador QEMU (para salir: Ctrl-A y después X)            |
+| `make key`       | Crea la clave de las actualizaciones, o la muestra                         |
+| `make update`    | Envía el kernel, los programas y los ejemplos a la placa                   |
+| `make settings`  | Envía la configuración                                                     |
+| `make programs`  | Muestra los programas de la placa, y los arranca, los detiene o los borra  |
+| `make files`     | Muestra lo que han guardado los programas, y lo baja, lo envía o lo borra  |
+| `make watch`     | Muestra los mensajes de la placa a medida que salen                        |
+| `make logs`      | Descarga los registros                                                     |
+| `make restart`   | Reinicia la placa                                                          |
+| `make objdump`   | Desensambla el kernel                                                      |
+| `make timezones` | Actualiza las reglas de las zonas horarias                                 |
+| `make clean`     | Borra todo lo compilado, también `build/sdcard` con tu configuración       |
+
+`make qemu` crea una tarjeta de prueba, `build/sd.img`, y para ello necesita `sfdisk`, `mkfs.fat`
+(paquete dosfstools) y `mcopy` (paquete mtools). Sin escritorio, añade `QEMU_DISPLAY=none`. El emulador
+no tiene el chip Wi-Fi, y sale `the chip does not answer`: allí no hay red.
+
+## El kernel por dentro
+
+Arranca directamente sobre el hardware, sin ningún otro sistema debajo, y no usa ningún crate externo.
+
+### Archivos del código
+
+**Arranque**
+
+| Archivo            | Qué hace                                                     |
+| ------------------ | ------------------------------------------------------------ |
+| `src/boot.s`       | Entrada de todos los núcleos, EL2→EL1, pila, .bss, vectores  |
+| `src/main.rs`      | `kernel_main`, las tareas, excepciones y panics              |
+| `src/smp.rs`       | Arranque y parada de los núcleos 1-3                         |
+| `linker.ld`        | Mapa de memoria (kernel en 0x80000)                          |
+
+**Memoria y tareas**
+
+| Archivo            | Qué hace                                                     |
+| ------------------ | ------------------------------------------------------------ |
+| `src/mmu.rs`       | Tablas de páginas, permisos y cachés                         |
+| `src/heap.rs`      | Memoria dinámica                                             |
+| `src/sched.rs`     | Planificador de tareas                                       |
+| `src/lock.rs`      | Exclusión mutua entre núcleos y entre tareas                 |
+| `src/irq.rs`       | Controladores de interrupciones y despacho                   |
+| `src/timer.rs`     | Interrupción periódica, esperas y tiempo encendida           |
+
+**Programas**
+
+| Archivo            | Qué hace                                                     |
+| ------------------ | ------------------------------------------------------------ |
+| `src/process.rs`   | Ejecución de programas y llamadas al kernel                  |
+| `src/programs.rs`  | Arrancar y detener los programas                             |
+| `src/space.rs`     | Memoria que ve cada programa                                 |
+| `src/elf.rs`       | Lectura de ejecutables ELF                                   |
+| `src/data.rs`      | Lo que pueden hacer los programas con la tarjeta             |
+| `programs/`        | Los programas y su biblioteca                                |
+| `examples/`        | Programas de ejemplo                                         |
+
+**Tarjeta microSD**
+
+| Archivo            | Qué hace                                                     |
+| ------------------ | ------------------------------------------------------------ |
+| `src/sd.rs`        | Lectura y escritura de bloques de la microSD                 |
+| `src/sdhost.rs`    | Controlador de la microSD                                    |
+| `src/fat.rs`       | Lectura y sustitución de archivos en FAT32                   |
+| `src/fat/write.rs` | Crear archivos FAT32, cambiar su tamaño y borrarlos          |
+
+**Red**
+
+| Archivo            | Qué hace                                                     |
+| ------------------ | ------------------------------------------------------------ |
+| `src/chip.rs`      | Identificación y arranque del chip Wi-Fi                     |
+| `src/emmc.rs`      | Controlador del chip Wi-Fi                                   |
+| `src/sdio.rs`      | Comunicación con dispositivos SDIO                           |
+| `src/wifi.rs`      | Órdenes al firmware del chip Wi-Fi                           |
+| `src/scan.rs`      | Lectura de las redes Wi-Fi encontradas                       |
+| `src/wpa.rs`       | Negociación de claves con la red Wi-Fi (WPA2)                |
+| `src/link.rs`      | Estado de la conexión Wi-Fi y búsquedas de redes             |
+| `src/net.rs`       | Red: ARP, IPv4 y respuesta a los pings                       |
+| `src/dhcp.rs`      | Petición y renovación de la dirección IP                     |
+| `src/dns.rs`       | Búsqueda de la dirección de un nombre de internet            |
+| `src/tcp.rs`       | Conexiones TCP                                               |
+| `src/socket.rs`    | Conexiones de red de los programas                           |
+| `src/crypto.rs`    | SHA-1, SHA-256, HMAC, PBKDF2 y AES                           |
+| `src/random.rs`    | Generador de números aleatorios del chip                     |
+
+**Configuración y hora**
+
+| Archivo            | Qué hace                                                     |
+| ------------------ | ------------------------------------------------------------ |
+| `src/settings.rs`  | Lectura de `settings.txt`                                    |
+| `src/settings/`    | Las líneas de `settings.txt`, también para el ordenador      |
+| `src/clock.rs`     | Fecha y hora                                                 |
+| `src/ntp.rs`       | Petición de la hora a un servidor de internet                |
+| `src/zone.rs`      | Zonas horarias y horario de verano                           |
+| `src/timezones.txt` | Reglas de las zonas horarias                                 |
+
+**Administración**
+
+| Archivo            | Qué hace                                                     |
+| ------------------ | ------------------------------------------------------------ |
+| `src/web.rs`       | Servidor web: estado, programas, archivos y registro         |
+| `src/admin.rs`     | Página web para administrar la placa                         |
+| `src/admin/`       | La página, lo que puede pedir y sus archivos                 |
+| `src/update.rs`    | Firma y cifrado de las actualizaciones                       |
+| `src/trial.rs`     | Prueba de otro kernel o de otra configuración                |
+| `tools/board.rs`   | Ordenador: actualización, configuración, programas, registro |
+
+**Mensajes y errores**
+
+| Archivo            | Qué hace                                                     |
+| ------------------ | ------------------------------------------------------------ |
+| `src/console.rs`   | `println!`, hacia la pantalla, la UART y el registro         |
+| `src/log.rs`       | Registro en la microSD, en varios archivos                   |
+| `src/screen.rs`    | Pantalla de texto por HDMI                                   |
+| `src/uart.rs`      | Puerto serie PL011                                           |
+| `src/fatal.rs`     | Guardar los errores que detienen el kernel, y reiniciar      |
+| `src/hang.rs`      | Darse cuenta de que el kernel se ha colgado                  |
+| `src/restart.rs`   | Reinicio de la placa y su watchdog                           |
+
+**Pines y chip**
+
+| Archivo            | Qué hace                                                     |
+| ------------------ | ------------------------------------------------------------ |
+| `src/gpio.rs`      | Pines y LED                                                  |
+| `src/pins.rs`      | Pines del conector para los programas                        |
+| `src/i2c.rs`       | Aparatos I2C para los programas                              |
+| `src/mailbox.rs`   | Peticiones al firmware de la GPU                             |
+| `src/mmio.rs`      | Acceso a los registros del chip                              |
+| `sd/config.txt`    | Configuración del firmware                                   |
+
+La MMU hace un mapa de identidad: código solo ejecutable, constantes solo de lectura y datos
+no ejecutables. La dirección 0 y la página de debajo de la pila no están mapeadas, de modo
+que los punteros nulos y los desbordamientos de pila provocan una excepción.
+
+Un error fatal del kernel en cualquier núcleo detiene los demás y, a los 10 segundos, reinicia
+la placa (véase [Registro](#registro)). Un error de un programa solo detiene ese programa.
+
+### Tareas
+
+    let nombre = String::from("mundo");
+    let creada = sched::spawn("saludo", move || {
+        for _ in 0..3 {
+            println!("hola, {nombre}");
+            sched::sleep_ms(100);
+        }
+    });
+
+Una tarea acaba cuando la función retorna, y entonces se libera su memoria. No hay ningún
+límite fijo: cada una gasta 16 KiB de pila, y `spawn` devuelve `false` si no hay memoria
+suficiente. Se reparten entre los cuatro núcleos, y el timer les quita el turno cada 10 ms si
+no lo ceden antes con `sched::sleep_ms` o `sched::yield_now`.
+
+Como una tarea se puede interrumpir y continuar en otro núcleo en cualquier momento, los
+datos compartidos se deben proteger:
+
+- Con atómicos o `Lock`, si la operación es corta. Dentro de `Lock::with` no se puede dormir
+  ni ceder el turno.
+- Con `Mutex`, si es larga. Quien espera duerme, y solo sirve desde tareas.
+
+### Memoria dinámica
+
+`Box`, `Vec`, `String`, `format!` y el resto del crate `alloc` funcionan desde cualquier
+tarea y núcleo:
+
+    use alloc::{format, vec::Vec};
+
+Usa toda la RAM libre a partir de los 2 MiB. Cada petición ocupa una potencia de dos, de 32
+bytes a 128 MiB: pedir 5 KiB gasta 8. Si no hay memoria suficiente, el kernel se detiene con un
+error; para evitarlo existe `Vec::try_reserve`.
+
+La memoria que se comparta con la GPU o el DMA (que no ven las cachés del ARM) se deberá
+limpiar o invalidar explícitamente.
+
+### Archivos de la microSD
+
+    for entrada in fat::list("/")? {
+        println!("{} ({} bytes)", entrada.name, entrada.size);
+    }
+    let datos: Vec<u8> = fat::read("/carpeta/archivo.txt")?;
+
+Usa la primera partición FAT32, admite nombres largos y no distingue mayúsculas de
+minúsculas. Hay que llamar antes a `fat::mount`, y todo ello solo funciona desde tareas.
+`read` carga el archivo entero en memoria; para leerlo a trozos existe `fat::open`.
+
+Hay varias maneras de escribir. `fat::replace` sustituye el contenido de un archivo por otro
+de exactamente el mismo tamaño, sin tocar la estructura del sistema de archivos.
+`fat::write` crea un archivo, o lo sustituye por otro de cualquier tamaño: el contenido
+nuevo se escribe en espacio libre y solo después ocupa el lugar del antiguo, de modo que, si
+se corta la corriente, siempre hay un archivo entero, el antiguo o el nuevo. `fat::append`
+alarga un archivo, `fat::remove` lo borra y `fat::create_directory` crea una carpeta. Todas
+comprueban lo que escriben. Un archivo abierto ya no se puede leer cuando se sustituye o se
+borra.
+
+Los programas solo pueden escribir en su carpeta, dentro de `data`, y no pueden leerlo todo: como
+pueden usar la red, el kernel no les deja abrir lo que han guardado los demás programas, ni nada
+que pueda revelar la contraseña de la Wi-Fi o la clave de las actualizaciones. Es decir, la carpeta
+`system`, los archivos y las carpetas que empiezan por un punto (como la papelera que algunos
+ordenadores dejan en la tarjeta) y los archivos que se llaman `settings.txt` o `wifi.txt`, en
+cualquier carpeta. Si guardas en la tarjeta una copia de la configuración con otro nombre, los
+programas la podrán leer.
+
+## Hecho por otros
+
+- La fuente de la pantalla es [Spleen](https://github.com/fcambus/spleen) 8x16 2.3.0, de Frederic Cambus,
+  con licencia BSD de 2 cláusulas (véase `font/LICENSE`).
+- El firmware de la placa y el del chip Wi-Fi, que descarga `make sdcard`, son de Raspberry Pi y de
+  Broadcom. No forman parte de este proyecto.
