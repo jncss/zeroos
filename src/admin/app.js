@@ -373,13 +373,27 @@ function toast(text, kind = '') {
   document.getElementById('toasts').append(message);
   setTimeout(() => message.remove(), kind === 'bad' ? 9000 : 4500);
 }
-/** Message with a bar, for something that takes a while. */
-function progress(text) {
-  const holder = h('div', {}, bar(0));
-  const message = h('div', { class: 'toast' }, h('div', { class: 'grow' }, text, holder));
+/**
+ * Message with a bar, for something that takes a while. If it can be cancelled, there is a button
+ * for it, and the next `set` fails.
+ */
+function progress(text, canCancel = false) {
+  let isCancelled = false;
+  const label = h('div', {}, text), holder = h('div', {}, bar(0));
+  const cancel = canCancel && button('Cancel', null, () => {
+    isCancelled = true;
+    cancel.disabled = true;
+    label.textContent = 'Cancelling…';
+  });
+  const message = h('div', { class: 'toast' }, h('div', { class: 'grow' }, label, holder), cancel);
   document.getElementById('toasts').append(message);
   return {
-    set(share) { holder.firstChild.firstChild.style.width = `${share * 100}%`; },
+    label(text) { label.textContent = text; },
+    set(share) {
+      if (isCancelled) throw new Failure('cancelled', 'Cancelled');
+      holder.firstChild.firstChild.style.width = `${share * 100}%`;
+    },
+    get isCancelled() { return isCancelled; },
     end() { message.remove(); },
   };
 }
@@ -428,7 +442,7 @@ async function attempt(action, done) {
     return result ?? true;
   } catch (error) {
     if (error.kind === 'signed-out') return showLogin(explain(error)), null;
-    toast(explain(error), 'bad');
+    toast(explain(error), error.kind === 'cancelled' ? '' : 'bad');
     return null;
   }
 }
@@ -536,23 +550,26 @@ function save(name, content) {
 }
 const download = (path, total) => attempt(async () => {
   const name = path.split('/').pop();
-  const message = progress(`Downloading ${name}`);
+  const message = progress(`Downloading ${name}`, true);
   try { save(name, await readFile(path, total, message.set)); } finally { message.end(); }
 });
 /** Sends some files to a directory. Returns how many have arrived. */
 async function upload(directory, files) {
-  let count = 0;
+  const arrived = [];
+  const message = progress('', true);
   for (const file of files) {
-    const message = progress(`Sending ${file.name}`);
     const isDone = await attempt(async () => {
+      message.set(0); // those that come after a cancelled one are not sent
+      message.label(`Sending ${file.name}`);
       const content = new Uint8Array(await file.arrayBuffer());
       await writeFile(`${directory}/${file.name}`, content, message.set);
     });
-    message.end();
-    if (isDone) count++;
+    if (isDone) arrived.push(file.name);
+    else if (message.isCancelled) break;
   }
-  if (count) toast(count === 1 ? `${files[0].name} is on the card` : `${count} files are on the card`);
-  return count;
+  message.end();
+  if (arrived.length) toast(arrived.length === 1 ? `${arrived[0]} is on the card` : `${arrived.length} files are on the card`);
+  return arrived.length;
 }
 function chooseFiles(accept, isMultiple, action) {
   const input = h('input', { type: 'file', accept, multiple: isMultiple, onchange: () => input.files.length && action([...input.files]) });

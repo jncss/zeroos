@@ -10,7 +10,7 @@
 
 use super::{
     ATTRIBUTE_DIRECTORY, ATTRIBUTE_LONG_NAME, ENTRY_SIZE, Entry, Error, FIRST_YEAR,
-    MAX_DIRECTORY_SIZE, Release, Run, Volume, lowercase, names, parse_entries, u32_at,
+    MAX_DIRECTORY_SIZE, Release, Run, Volume, join, lowercase, names, parse_entries, u32_at,
 };
 use crate::{
     calendar::{DAY, Date, days_until},
@@ -200,6 +200,16 @@ impl Volume {
                 }
             }
         }
+        let is_freed = |run: &Run| {
+            let end = run.first + run.count;
+            runs.iter()
+                .any(|freed| freed.first < end && run.first < freed.first + freed.count)
+        };
+        if self.long_file.iter().any(is_freed) {
+            self.long_file = Vec::new();
+        }
+        let first = runs.iter().map(|run| run.first).min();
+        self.first_free = self.first_free.min(first.unwrap_or(u32::MAX));
         self.set_clusters(runs.iter().flat_map(Run::clusters), |_| FREE_CLUSTER)
     }
 
@@ -233,6 +243,7 @@ impl Volume {
             self.write_runs(&file.runs, first, &data)?;
         }
         let mut first_cluster = file.runs.first().map_or(0, |run| run.first);
+        let mut longer = Vec::new();
         if !beyond.is_empty() {
             self.forget_free_count()?;
             let new = self.write_content(beyond)?;
@@ -244,13 +255,16 @@ impl Volume {
                 }
                 None => first_cluster = next,
             }
+            longer = join(&file.runs, &new)?;
         }
         let entry = &mut directory.data[old.position..][..ENTRY_SIZE];
         set_content(entry, first_cluster, size);
         if time.is_some() {
             set_time(entry, time);
         }
-        directory.write(self)
+        directory.write(self)?;
+        self.remember(&longer);
+        Ok(())
     }
 
     /// Returns `false` if there already was a directory with that name.
@@ -355,7 +369,8 @@ impl Volume {
         let mut runs: Vec<Run> = Vec::new();
         let mut missing = count;
         let mut table = vec![0; BLOCKS as usize * BLOCK];
-        for start in (0..self.cluster_limit).step_by(ENTRIES as usize) {
+        let start = self.first_free / ENTRIES * ENTRIES;
+        for start in (start..self.cluster_limit).step_by(ENTRIES as usize) {
             if missing == 0 {
                 break;
             }
@@ -363,8 +378,7 @@ impl Volume {
             let part = &mut table[..(entries as usize * 4).next_multiple_of(BLOCK)];
             let first = self.table_start + start / (BLOCK as u32 / 4);
             self.card.read(first, part)?;
-            // Clusters 0 and 1 do not exist.
-            for cluster in start.max(2)..start + entries {
+            for cluster in start.max(self.first_free)..start + entries {
                 let entry = u32_at(part, (cluster - start) as usize * 4);
                 if missing == 0 {
                     break;
@@ -384,6 +398,10 @@ impl Volume {
                     }
                 }
             }
+        }
+        // They may not be used in the end, but there is none before them.
+        if let Some(run) = runs.first() {
+            self.first_free = run.first;
         }
         if missing == 0 {
             Ok(runs)

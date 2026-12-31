@@ -501,6 +501,12 @@ els fitxers del firmware i `settings.txt`, que es canvia a "Settings".
 Si se'n va el corrent just mentre es canvia un nom, el fitxer pot quedar amb tots dos. No es perd res,
 però revisa la targeta en un ordinador (`fsck.fat` o `chkdsk`) abans d'esborrar-ne cap.
 
+Els fitxers de més d'1 MB s'envien a trossos, amb un nom acabat en `.part` fins que són complets. El
+registre diu llavors quant ha trigat, i quina part d'aquest temps ha estat per a la targeta.
+"Cancel" atura la transferència i esborra el que havia arribat; si ja hi havia un fitxer amb aquest
+nom, es queda com estava. Els més petits s'envien d'un sol cop: el que s'està enviant arriba, i els
+següents ja no s'envien.
+
 La pàgina forma part del kernel, i no fa servir HTTPS. En lloc d'això, la contrasenya no viatja mai
 per la xarxa: el navegador només demostra que la sap, i tots dos extrems en treuen una clau per xifrar
 i signar tot el que es demanen i es responen. Després de 5 contrasenyes dolentes des de la mateixa

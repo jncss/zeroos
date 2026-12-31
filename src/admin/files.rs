@@ -8,7 +8,9 @@ use super::json::{self, Object};
 use crate::{
     clock,
     fat::{self, Error},
-    println,
+    lock::Mutex,
+    println, timer,
+    update::PIECE_SIZE,
 };
 use alloc::{format, string::String, vec::Vec};
 
@@ -26,6 +28,19 @@ const NEEDED: [&str; 8] = [
 ];
 /// Directories inside others that are removed at once.
 const MAX_DEPTH: usize = 16;
+
+/// Large files that are arriving in pieces, to note in the log how long they take.
+static UPLOADS: Mutex<Vec<Upload>> = Mutex::new(Vec::new());
+/// Those that are left halfway are forgotten when others come.
+const MAX_UPLOADS: usize = 8;
+
+struct Upload {
+    path: String,
+    started_ms: u64,
+    /// Time spent on the card. The rest is the network, and preparing and checking the pieces.
+    writing_ms: u64,
+    size: usize,
+}
 
 fn is_protected(path: &str) -> bool {
     let mut names = fat::names(path);
@@ -79,9 +94,25 @@ pub fn read(path: &str, position: usize, size: usize) -> Result<Vec<u8>, String>
 }
 
 pub fn write(path: &str, content: &[u8]) -> Result<(), String> {
+    let started_ms = timer::uptime_ms();
     change(path, "written", || {
         fat::write(path, content, clock::local_time()).map(|_| ())
-    })
+    })?;
+    // A whole piece: more may come.
+    let upload = (content.len() == PIECE_SIZE).then(|| Upload {
+        path: path.into(),
+        started_ms,
+        writing_ms: timer::uptime_ms() - started_ms,
+        size: content.len(),
+    });
+    UPLOADS.with(|uploads| {
+        uploads.retain(|other| other.path != path);
+        if uploads.len() == MAX_UPLOADS {
+            uploads.remove(0);
+        }
+        uploads.extend(upload);
+    });
+    Ok(())
 }
 
 /// Adds the next piece of a file, which must have `size` bytes by now: this way, repeating a
@@ -89,17 +120,38 @@ pub fn write(path: &str, content: &[u8]) -> Result<(), String> {
 pub fn append(path: &str, size: usize, content: &[u8]) -> Result<(), String> {
     check(path)?;
     let failed = |error| format!("{path}: {error}");
+    let started_ms = timer::uptime_ms();
     if fat::open(path).map_err(failed)?.size != size {
         return Err(format!("{path}: somebody else is changing it"));
     }
-    fat::append(path, content, clock::local_time()).map_err(failed)
+    fat::append(path, content, clock::local_time()).map_err(failed)?;
+    UPLOADS.with(|uploads| {
+        if let Some(upload) = uploads.iter_mut().find(|upload| upload.path == path) {
+            upload.writing_ms += timer::uptime_ms() - started_ms;
+            upload.size += content.len();
+        }
+    });
+    Ok(())
 }
 
 pub fn rename(from: &str, to: &str, can_replace: bool) -> Result<(), String> {
     check(to)?;
-    change(from, &format!("is now {to}"), || {
-        fat::rename(from, to, can_replace)
-    })
+    let upload = UPLOADS.with(|uploads| {
+        let position = uploads.iter().position(|upload| upload.path == from)?;
+        Some(uploads.remove(position))
+    });
+    let times = upload.map(|upload| {
+        let ms = (timer::uptime_ms() - upload.started_ms).max(1);
+        format!(
+            " ({} bytes in {} s, {} KB/s; {} s on the card)",
+            upload.size,
+            ms / 1000,
+            upload.size as u64 / ms,
+            upload.writing_ms / 1000
+        )
+    });
+    let what = format!("is now {to}{}", times.unwrap_or_default());
+    change(from, &what, || fat::rename(from, to, can_replace))
 }
 
 pub fn create_directory(path: &str) -> Result<(), String> {

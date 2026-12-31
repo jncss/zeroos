@@ -503,6 +503,12 @@ los archivos del firmware y `settings.txt`, que se cambia en "Settings".
 Si se va la corriente justo mientras se cambia un nombre, el archivo puede quedar con los dos. No se
 pierde nada, pero revisa la tarjeta en un ordenador (`fsck.fat` o `chkdsk`) antes de borrar ninguno.
 
+Los archivos de más de 1 MB se envían a trozos, con un nombre acabado en `.part` hasta que están
+completos. El registro dice entonces cuánto ha tardado, y qué parte de ese tiempo ha sido para la
+tarjeta. "Cancel" detiene la transferencia y borra lo que había llegado; si ya había un archivo con
+ese nombre, se queda como estaba. Los más pequeños se envían de una vez: el que se está enviando
+llega, y los siguientes ya no se envían.
+
 La página forma parte del kernel, y no usa HTTPS. En su lugar, la contraseña no viaja nunca por la
 red: el navegador solo demuestra que la sabe, y ambos extremos sacan de ella una clave para cifrar y
 firmar todo lo que se piden y se responden. Tras 5 contraseñas erróneas desde la misma dirección, tiene

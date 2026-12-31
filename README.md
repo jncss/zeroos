@@ -498,6 +498,11 @@ files of the firmware and `settings.txt`, which is changed in "Settings".
 If the power goes out just while something is being renamed, it may be left with both names. Nothing
 is lost, but check the card on a computer (`fsck.fat` or `chkdsk`) before removing either of them.
 
+Files over 1 MB are sent in pieces, under a name that ends in `.part` until they are complete. The
+log then says how long it took, and how much of that time was spent on the card. "Cancel" stops the
+transfer and removes what had arrived; if there was already a file with that name, it stays as it
+was. Smaller files are sent in one go: the one on its way arrives, and those after it are not sent.
+
 The page is part of the kernel, and does not use HTTPS. Instead, the password never goes over the
 network: the browser only proves that it knows it, and both ends get a key from it to encrypt and
 sign everything they ask and answer. After 5 wrong passwords from the same address, it has to wait

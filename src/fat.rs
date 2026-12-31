@@ -118,6 +118,11 @@ struct Volume {
     table_block_number: Option<u32>,
     /// First cluster of each open file, and its `is_gone`.
     open_files: Vec<(u32, Weak<AtomicBool>)>,
+    /// Where the last long file used is: those that are read or written in pieces are opened for
+    /// each of them, and following the whole chain every time would take longer and longer.
+    long_file: Vec<Run>,
+    /// All the clusters before this one are in use.
+    first_free: u32,
 }
 
 /// Open file: where its content is.
@@ -129,6 +134,7 @@ pub struct File {
 }
 
 /// Consecutive clusters: they are read all at once.
+#[derive(Clone, Copy)]
 struct Run {
     first: u32,
     count: u32,
@@ -333,6 +339,8 @@ impl Volume {
             table_block: [0; BLOCK],
             table_block_number: None,
             open_files: Vec::new(),
+            long_file: Vec::new(),
+            first_free: 2, // clusters 0 and 1 do not exist
         })
     }
 
@@ -379,9 +387,17 @@ impl Volume {
             return Err(Error::Corrupt); // it claims to be larger than the partition
         }
         // Empty files have no clusters.
-        let runs = self.runs(entry.first_cluster, clusters)?;
+        let is_long_file = self.long_file.first().map(|run| run.first) == Some(entry.first_cluster)
+            && count_clusters(&self.long_file) == clusters;
+        let runs = match is_long_file {
+            true => join(&self.long_file, &[])?,
+            false => self.runs(entry.first_cluster, clusters)?,
+        };
         if self.blocks(&runs) * BLOCK < entry.size {
             return Err(Error::Corrupt);
+        }
+        if !is_long_file {
+            self.remember(&runs);
         }
         Ok(File {
             size: entry.size,
@@ -439,6 +455,16 @@ impl Volume {
         }
         let is_written = self.read_runs(&file.runs, 0, count)? == new;
         is_written.then_some(()).ok_or(Error::NotWritten)
+    }
+
+    /// Notes where a file is, if finding it again would take a while.
+    fn remember(&mut self, runs: &[Run]) {
+        /// Those of a block of the table.
+        const SHORT: usize = BLOCK / 4;
+        if count_clusters(runs) > SHORT {
+            // Without memory, the chain will have to be followed again.
+            self.long_file = join(runs, &[]).unwrap_or_default();
+        }
     }
 
     /// Follows a cluster chain until it ends or there are `max` of them.
@@ -522,13 +548,31 @@ impl Volume {
 
     /// Blocks taken up by a number of clusters.
     fn blocks(&self, runs: &[Run]) -> usize {
-        let clusters = runs.iter().map(|run| run.count as usize).sum::<usize>();
-        clusters * self.blocks_per_cluster as usize
+        count_clusters(runs) * self.blocks_per_cluster as usize
     }
 
     fn cluster_size(&self) -> usize {
         self.blocks_per_cluster as usize * BLOCK
     }
+}
+
+fn count_clusters(runs: &[Run]) -> usize {
+    runs.iter().map(|run| run.count as usize).sum()
+}
+
+/// Some clusters and the ones that come next.
+fn join(runs: &[Run], next: &[Run]) -> Result<Vec<Run>, Error> {
+    let mut all = Vec::new();
+    all.try_reserve_exact(runs.len() + next.len())
+        .map_err(|_| Error::NoMemory)?;
+    all.extend_from_slice(runs);
+    for run in next {
+        match all.last_mut() {
+            Some(last) if last.first + last.count == run.first => last.count += run.count,
+            _ => all.push(*run),
+        }
+    }
+    Ok(all)
 }
 
 fn parse_entries(data: &[u8]) -> Result<Vec<Entry>, Error> {
