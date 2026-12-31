@@ -107,6 +107,16 @@ més. Si un programa falla (el kernel l'atura, o acaba amb un codi diferent de 0
 torna a engegar: al cap d'1 segon, després de 2, de 4, i així fins a 5 minuts, o d'1 segon un
 altre cop si havia funcionat un minut. Els que engega un altre programa són cosa seva.
 
+Els programes s'engeguen de seguida, uns segons abans que hi hagi xarxa. Cadascun també pot esperar que
+la placa tingui adreça, que sàpiga la data i l'hora, o totes dues coses. Es marca a "Programs", a la
+pàgina d'administració, o a la configuració:
+
+    programs.network=web,client
+    programs.time=client
+
+Els altres no els esperen. L'hora ve d'internet, just després de la xarxa: si no n'hi ha, un programa
+que espera l'hora no arrenca, si no es reinicia a mà.
+
 A `programs` només n'hi ha un: `hello`, el més petit, que escriu "Hello, world!". A `examples` n'hi
 ha un de breu per a cada cosa que poden fer els programes:
 
@@ -575,6 +585,8 @@ amb `#` són comentaris. El fitxer es pot canviar a "Settings", a la pàgina d'a
 | `time.ntp`         | Servidor de l'hora                                   | `pool.ntp.org`                |
 | `time.zone`        | Zona horària, com `Europe/Madrid`                    | La del país, o UTC            |
 | `programs.startup` | Programes que s'engeguen amb la placa, entre comes   | Tots els de `programs`        |
+| `programs.network` | Quins esperen la xarxa per arrencar                  | No n'espera cap               |
+| `programs.time`    | Quins esperen la data i l'hora per arrencar          | No n'espera cap               |
 | `update.key`       | Clau de l'ordinador                                  | Res no va des de l'ordinador  |
 | `admin.user`       | Usuari de la pàgina d'administració                  | No hi ha pàgina               |
 | `admin.password`   | La seva contrasenya, de 8 a 64 caràcters             | No hi ha pàgina               |

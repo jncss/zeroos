@@ -106,6 +106,16 @@ starts it again: after 1 second, then 2, then 4, and so on up to 5 minutes, or f
 again if it had been running for a minute. The programs that are started by another program are
 up to it.
 
+Programs start at once, a few seconds before there is network. Each one can also wait until the board has
+an address, until it knows the date and time, or both. It can be marked in "Programs", on the
+administration page, or in the settings:
+
+    programs.network=web,client
+    programs.time=client
+
+The others do not wait for them. The time comes from the internet, just after the network: without it, a
+program that waits for the time does not start, unless it is restarted by hand.
+
 There is only one in `programs`: `hello`, the smallest one, which prints "Hello, world!". In
 `examples` there is a short one for each thing that programs can do:
 
@@ -572,6 +582,8 @@ with `#` are comments. The file can be changed in "Settings", on the administrat
 | `time.ntp`         | Time server                                     | `pool.ntp.org`                  |
 | `time.zone`        | Time zone, such as `Europe/Madrid`              | That of the country, or UTC     |
 | `programs.startup` | Programs that start with it, split by commas    | All those in `programs`         |
+| `programs.network` | Which of them wait for the network              | None waits                      |
+| `programs.time`    | Which of them wait for the date and time        | None waits                      |
 | `update.key`       | Key of the computer                             | Nothing works from the computer |
 | `admin.user`       | User of the administration page                 | There is no page                |
 | `admin.password`   | Its password, from 8 to 64 characters           | There is no page                |

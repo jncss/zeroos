@@ -1,11 +1,13 @@
 //! The programs that the kernel runs: those of the start, and those asked for over the network.
 
 use crate::{
-    fat,
+    clock, fat,
     lock::Mutex,
     println,
     process::{Exit, Group, Process},
-    sched, settings, timer, trial,
+    sched,
+    settings::{self, Needs},
+    socket, timer, trial,
 };
 use alloc::{format, string::String, sync::Arc, vec::Vec};
 
@@ -28,6 +30,8 @@ struct Program {
 }
 
 enum Status {
+    /// It has not started yet. The text tells what it waits for.
+    Held(&'static str),
     Running,
     /// It has failed, and will be started again. The text tells how it ended.
     Waiting(String),
@@ -45,6 +49,7 @@ impl Program {
         match &self.status {
             _ if self.group.is_stopping() && self.is_active() => ("stopping", ""),
             _ if self.group.is_stopping() => ("stopped", ""),
+            Status::Held(what) => ("held", what),
             Status::Running => ("running", ""),
             Status::Waiting(end) => ("waiting", end),
             Status::Ended(end) => ("ended", end),
@@ -53,7 +58,7 @@ impl Program {
 }
 
 /// Starts at once the programs chosen in the settings or, if they do not say anything,
-/// all of them.
+/// all of them. Some may have to wait for the network or the time.
 pub fn start_all() -> Result<(), fat::Error> {
     let file = trial::settings().unwrap_or_default();
     let names = match settings::startup(&file) {
@@ -61,7 +66,7 @@ pub fn start_all() -> Result<(), fat::Error> {
         None => on_card()?,
     };
     for name in names {
-        if let Err(error) = launch(&name, "") {
+        if let Err(error) = launch(&name, "", settings::needs(&file, &name)) {
             println!("program {name}: {error}");
         }
     }
@@ -81,6 +86,7 @@ pub fn start(name: &str, arguments: &str) -> Result<(), String> {
     launch(
         name.ok_or("there is no such program on the card")?,
         arguments,
+        Needs::default(),
     )
 }
 
@@ -146,6 +152,8 @@ pub struct Info {
     pub name: String,
     /// It starts with the board.
     pub is_startup: bool,
+    /// What it waits for when it starts with the board.
+    pub needs: Needs,
     pub state: &'static str,
     /// For how many seconds.
     pub seconds: u64,
@@ -175,6 +183,7 @@ pub fn all() -> Result<Vec<Info>, String> {
             Info {
                 name: program.name.clone(),
                 is_startup: is_startup(&program.name),
+                needs: settings::needs(&file, &program.name),
                 state,
                 seconds: (timer::uptime_ms() - program.since) / 1000,
                 failures: program.failures,
@@ -189,6 +198,7 @@ pub fn all() -> Result<Vec<Info>, String> {
         let idle = idle.map(|name| Info {
             name: name.clone(),
             is_startup: is_startup(name),
+            needs: settings::needs(&file, name),
             state: "idle",
             seconds: 0,
             failures: 0,
@@ -203,7 +213,7 @@ pub fn all() -> Result<Vec<Info>, String> {
 
 /// One line for each program, with these fields separated by tabs: name; `startup` if it starts
 /// with the board; state; for how many seconds; how many times it has failed; how many programs
-/// started by it are running; and how it ended.
+/// started by it are running; and how it ended or, if it is `held`, what it waits for.
 pub fn list() -> Result<String, String> {
     let lines = all()?.into_iter().map(|info| {
         let Info {
@@ -226,7 +236,7 @@ fn is_same(name: &str, other: &str) -> bool {
     name.eq_ignore_ascii_case(other)
 }
 
-fn launch(name: &str, arguments: &str) -> Result<(), String> {
+fn launch(name: &str, arguments: &str, needs: Needs) -> Result<(), String> {
     let group = Arc::new(Group::new());
     STARTED.with(|programs| {
         let mut others = programs.iter();
@@ -239,14 +249,22 @@ fn launch(name: &str, arguments: &str) -> Result<(), String> {
             failures: 0,
         };
         match old {
-            Some(index) if programs[index].is_active() => return Err("it is already running"),
+            Some(index) if programs[index].is_active() => {
+                return Err(match programs[index].status {
+                    Status::Held(what) => format!("it is waiting for {what}"),
+                    _ => "it is already running".into(),
+                });
+            }
             Some(index) => programs[index] = new,
             None => programs.push(new),
         }
         Ok(())
     })?;
     let (task_name, arguments) = (String::from(name), String::from(arguments));
-    let task = move || keep_running(&task_name, &arguments, &group);
+    let task = move || {
+        wait_for(needs, &task_name, &group);
+        keep_running(&task_name, &arguments, &group)
+    };
     if !sched::spawn("program", task) {
         let error = String::from("not enough memory");
         set_status(name, Status::Ended(error.clone()));
@@ -265,6 +283,33 @@ fn set_status(name: &str, status: Status) {
     });
 }
 
+/// Waits for what a program needs before starting, or until it has to stop.
+fn wait_for(needs: Needs, name: &str, group: &Group) {
+    const CHECK_MS: u64 = 100;
+    let has_network = || socket::with_host(|host| host.address()).flatten().is_some();
+    let has_time = || clock::now_ms().is_some();
+    let wait = |what, is_ready: &dyn Fn() -> bool| {
+        if is_ready() {
+            return;
+        }
+        println!("program {name}: waiting for {what}");
+        set_status(name, Status::Held(what));
+        while !is_ready() && !group.is_stopping() {
+            group.sleep_ms(CHECK_MS);
+        }
+    };
+    if needs.network {
+        wait("the network", &has_network);
+    }
+    if needs.time {
+        wait("the time", &has_time);
+    }
+    if (needs.network || needs.time) && !group.is_stopping() {
+        println!("program {name}: starting");
+        set_status(name, Status::Running);
+    }
+}
+
 /// Runs a program and, each time it fails, starts it again. The more it fails in a row, the
 /// longer it waits.
 fn keep_running(name: &str, arguments: &str, group: &Arc<Group>) {
@@ -275,6 +320,9 @@ fn keep_running(name: &str, arguments: &str, group: &Arc<Group>) {
     let path = format!("{DIRECTORY}/{name}.elf");
     let mut wait = MIN_WAIT_MS;
     let end = loop {
+        if group.is_stopping() {
+            break format!("{}", Exit::Stopped);
+        }
         let start = timer::uptime_ms();
         let result = Process::load(&path, arguments.into(), group, None).map(Process::run);
         let (end, must_repeat) = match result {
@@ -294,9 +342,6 @@ fn keep_running(name: &str, arguments: &str, group: &Arc<Group>) {
         );
         set_status(name, Status::Waiting(end));
         group.sleep_ms(wait);
-        if group.is_stopping() {
-            break format!("{}", Exit::Stopped);
-        }
         set_status(name, Status::Running);
         wait = (wait * 2).min(MAX_WAIT_MS);
     };

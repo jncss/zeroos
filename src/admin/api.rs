@@ -205,6 +205,8 @@ fn list_programs() -> Result<String, String> {
         Object::new()
             .text("name", &program.name)
             .number("startup", program.is_startup)
+            .number("network", program.needs.network)
+            .number("time", program.needs.time)
             .text("state", program.state)
             .number("seconds", program.seconds)
             .number("failures", program.failures)

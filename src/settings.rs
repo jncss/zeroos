@@ -20,7 +20,7 @@ pub const OLD_FILE: &str = "wifi.txt";
 pub const MISPLACED_FILE: &str = "system/settings.txt";
 
 /// Names of all the settings.
-const NAMES: [&str; 14] = [
+const NAMES: [&str; 16] = [
     "wifi.country",
     "wifi.ssid",
     "wifi.password",
@@ -31,6 +31,8 @@ const NAMES: [&str; 14] = [
     "time.ntp",
     "time.zone",
     "programs.startup",
+    "programs.network",
+    "programs.time",
     "update.key",
     "admin.port",
     "admin.user",
@@ -174,7 +176,29 @@ impl Settings {
 /// Programs that must be started, separated by commas. Returns `None` if they are not
 /// chosen: then it must be all of them.
 pub fn startup(file: &[u8]) -> Option<impl Iterator<Item = &str>> {
-    let names = find(str::from_utf8(file).ok()?, "programs.startup")?.split(',');
+    names(file, "programs.startup")
+}
+
+/// What a program that starts with the board waits for.
+#[derive(Clone, Copy, Default)]
+pub struct Needs {
+    pub network: bool,
+    pub time: bool,
+}
+
+pub fn needs(file: &[u8], program: &str) -> Needs {
+    let has = |key| {
+        let mut names = names(file, key).into_iter().flatten();
+        names.any(|name| name.eq_ignore_ascii_case(program))
+    };
+    Needs {
+        network: has("programs.network"),
+        time: has("programs.time"),
+    }
+}
+
+fn names<'a>(file: &'a [u8], key: &str) -> Option<impl Iterator<Item = &'a str> + use<'a>> {
+    let names = find(str::from_utf8(file).ok()?, key)?.split(',');
     Some(names.map(str::trim).filter(|name| !name.is_empty()))
 }
 

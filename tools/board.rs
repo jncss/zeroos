@@ -318,7 +318,7 @@ impl Program {
 
     /// Whether it has something running, or about to be.
     fn is_active(&self) -> bool {
-        self.others > 0 || ["running", "waiting", "stopping"].contains(&self.state.as_str())
+        self.others > 0 || ["running", "held", "waiting", "stopping"].contains(&self.state.as_str())
     }
 
     fn describe(&self) -> String {
@@ -330,6 +330,7 @@ impl Program {
         let end = &self.end;
         let mut text = match self.state.as_str() {
             "running" => format!("running for {time}"),
+            "held" => format!("waiting for {end} for {time}"),
             "waiting" => format!("{end}, {time} ago; it will be started again"),
             "ended" => format!("{end}, {time} ago"),
             "stopped" => format!("stopped {time} ago"),

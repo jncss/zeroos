@@ -669,6 +669,8 @@ const SETTINGS = [
   ] },
   { title: 'Programs', fields: [
     { name: 'programs.startup', label: 'Start with the board', canBeEmpty: true, hint: 'Names separated by commas. Empty: none. It is also in Programs.' },
+    { name: 'programs.network', label: 'Wait for the network', hint: 'Those of them that start when the board has an address. Names separated by commas.' },
+    { name: 'programs.time', label: 'Wait for the time', hint: 'Those of them that start when the board knows the date and time. Names separated by commas.' },
   ] },
   { title: 'Administration', note: 'This page.', fields: [
     { name: 'admin.user', label: 'User' },
@@ -772,7 +774,7 @@ function programs(view) {
   view.main.append(droppable(list, send), system);
 
   let last = null;
-  const STATES = { running: 'good', waiting: 'warn', stopping: 'warn' };
+  const STATES = { running: 'good', held: 'warn', waiting: 'warn', stopping: 'warn' };
   const act = (action, name, done) => attempt(async () => { await board.json(action, name); await sleep(400); await refresh(); }, done);
   /** A program takes a moment to stop. */
   const stop = async (name) => {
@@ -780,16 +782,20 @@ function programs(view) {
     for (let i = 0; i < 50; i++) {
       await sleep(100);
       const program = (await board.json('programs')).programs.find((other) => other.name === name);
-      if (!program || !['running', 'waiting', 'stopping'].includes(program.state) && !program.children) return;
+      if (!program || !['running', 'held', 'waiting', 'stopping'].includes(program.state) && !program.children) return;
     }
     throw new Error(`${name} does not stop`);
   };
-  const setStartup = (all, name, isOn) => attempt(async () => {
+  /** Adds a program to those of a setting, or takes it out. */
+  const choose = (setting, all, field, name, isOn, done) => attempt(async () => {
     const text = decoder.decode(await board.ask('settings'));
-    const names = all.filter((program) => program.name === name ? isOn : program.startup).map((program) => program.name);
-    await board.ask('save-settings', [], utf8(setSetting(text, 'programs.startup', names.join(','))));
+    const names = all.filter((program) => program.name === name ? isOn : program[field]).map((program) => program.name);
+    await board.ask('save-settings', [], utf8(setSetting(text, setting, names.join(','))));
     await refresh();
-  }, isOn ? `${name} will start with the board` : `${name} will not start with the board`);
+  }, done);
+  const setStartup = (all, name, isOn) => choose('programs.startup', all, 'startup', name, isOn, isOn ? `${name} will start with the board` : `${name} will not start with the board`);
+  const setNeed = (need, what, all, name, isOn) => choose(`programs.${need}`, all, need, name, isOn, isOn ? `${name} will wait for ${what} before starting` : `${name} will not wait for ${what}`);
+  const needBox = (need, what, all, program) => h('label', {}, h('input', { type: 'checkbox', checked: program[need], onchange: (event) => setNeed(need, what, all, program.name, event.target.checked) }), `waits for ${what}`);
 
   const refresh = async () => {
     const now = await board.json('programs');
@@ -800,16 +806,17 @@ function programs(view) {
     };
     list.replaceChildren(now.programs.length ? table(['Program', 'State', ['Processor', 'right wide-only'], ['Memory', 'right wide-only'], ['Starts with the board', 'wide-only'], ''], now.programs.map((program) => {
       const { name, state } = program;
-      const isActive = ['running', 'waiting', 'stopping'].includes(state) || program.children > 0;
-      const since = { running: `for ${duration(program.seconds)}`, idle: '' }[state] ?? `${duration(program.seconds)} ago`;
-      const details = [since, program.end, program.failures && `failed ${program.failures} ${program.failures === 1 ? 'time' : 'times'}`, program.children && `with ${program.children} more`];
+      const isActive = ['running', 'held', 'waiting', 'stopping'].includes(state) || program.children > 0;
+      const since = { running: `for ${duration(program.seconds)}`, held: `for ${duration(program.seconds)}`, idle: '' }[state] ?? `${duration(program.seconds)} ago`;
+      const details = [since, state !== 'held' && program.end, program.failures && `failed ${program.failures} ${program.failures === 1 ? 'time' : 'times'}`, program.children && `with ${program.children} more`];
       return h('tr', {},
         h('td', {}, h('span', { class: 'name' }, name)),
-        h('td', {}, badge(state === 'idle' ? 'not started' : state === 'waiting' ? 'starting again' : state, STATES[state] ?? '', state === 'running'),
+        h('td', {}, badge(state === 'idle' ? 'not started' : state === 'waiting' ? 'starting again' : state === 'held' ? `waiting for ${program.end}` : state, STATES[state] ?? '', state === 'running'),
           h('div', { class: 'muted small' }, details.filter(Boolean).join(' · '))),
         h('td', { class: 'right wide-only' }, isActive ? load('programs', 'name', program) : '—'),
         h('td', { class: 'right wide-only' }, isActive ? size(program.memory) : '—'),
-        h('td', { class: 'wide-only' }, h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': program.startup, 'aria-label': `${name} starts with the board`, onclick: () => setStartup(now.programs, name, !program.startup) })),
+        h('td', { class: 'wide-only' }, h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': program.startup, 'aria-label': `${name} starts with the board`, onclick: () => setStartup(now.programs, name, !program.startup) }),
+          program.startup && h('div', { class: 'needs small muted' }, needBox('network', 'the network', now.programs, program), needBox('time', 'the time', now.programs, program))),
         h('td', {}, h('div', { class: 'row end' }, isActive ? [
           iconButton('Restart', 'restart', () => attempt(async () => { await stop(name); await board.json('start', name); await sleep(300); await refresh(); }, `${name} has started again`)),
           iconButton('Stop', 'stop', () => attempt(async () => { await stop(name); await refresh(); }, `${name} has stopped`)),
