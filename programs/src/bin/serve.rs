@@ -50,7 +50,7 @@ fn page(visits: u32) -> String {
         "<!DOCTYPE html>\n\
          <html lang=\"en\">\n\
          <meta charset=\"utf-8\">\n\
-         <title>A program of zeroos</title>\n\
+         <title>A program of ZeroOS</title>\n\
          <h1>Hello from a program</h1>\n\
          <p>Visit {visits}. The board has been running for {} seconds.\n\
          <p>Programs on the card:\n\

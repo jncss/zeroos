@@ -39,7 +39,7 @@ impl Program {
     }
 
     /// State, and how it ended, for `list`.
-    fn state(&self) -> (&str, &str) {
+    fn state(&self) -> (&'static str, &str) {
         match &self.status {
             _ if self.group.is_stopping() && self.is_active() => ("stopping", ""),
             _ if self.group.is_stopping() => ("stopped", ""),
@@ -89,39 +89,84 @@ pub fn stop(name: &str) -> Result<(), String> {
     })
 }
 
-/// One line for each program, with these fields separated by tabs: name; `startup` if it starts
-/// with the board; state; for how many seconds; how many times it has failed; how many programs
-/// started by it are running; and how it ended.
-pub fn list() -> Result<String, String> {
+/// What is known about a program.
+pub struct Info {
+    pub name: String,
+    /// It starts with the board.
+    pub is_startup: bool,
+    pub state: &'static str,
+    /// For how many seconds.
+    pub seconds: u64,
+    /// How many times it has failed.
+    pub failures: u32,
+    /// How many programs started by it are running.
+    pub children: usize,
+    /// How it ended.
+    pub end: String,
+    /// Bytes that it and the ones it has started take up.
+    pub memory: usize,
+    /// `Group::mark`, or 0 if it has not been started.
+    pub mark: usize,
+}
+
+/// The programs that are on the card or have been started.
+pub fn all() -> Result<Vec<Info>, String> {
     let file = trial::settings().unwrap_or_default();
     let is_startup = |name: &str| {
         settings::startup(&file).is_none_or(|mut names| names.any(|other| is_same(other, name)))
     };
     let names = on_card().map_err(|error| format!("{DIRECTORY}: {error}"))?;
-    let mut lines = String::new();
-    let mut add = |name: &str, rest: &str| {
-        let startup = if is_startup(name) { "startup" } else { "" };
-        lines += &format!("{name}\t{startup}\t{rest}\n");
-    };
     STARTED.with(|programs| {
-        for program in &*programs {
+        let started = programs.iter().map(|program| {
             let (state, end) = program.state();
-            let seconds = (timer::uptime_ms() - program.since) / 1000;
             let is_running = matches!(program.status, Status::Running);
-            let others = program.group.running().saturating_sub(is_running.into());
-            let failures = program.failures;
-            add(
-                &program.name,
-                &format!("{state}\t{seconds}\t{failures}\t{others}\t{end}"),
-            );
-        }
-        for name in &names {
-            if !programs.iter().any(|program| is_same(&program.name, name)) {
-                add(name, "idle\t0\t0\t0\t");
+            Info {
+                name: program.name.clone(),
+                is_startup: is_startup(&program.name),
+                state,
+                seconds: (timer::uptime_ms() - program.since) / 1000,
+                failures: program.failures,
+                children: program.group.running().saturating_sub(is_running.into()),
+                end: end.into(),
+                memory: program.group.memory(),
+                mark: program.group.mark(),
             }
-        }
+        });
+        let is_started = |name: &str| programs.iter().any(|program| is_same(&program.name, name));
+        let idle = names.iter().filter(|name| !is_started(name));
+        let idle = idle.map(|name| Info {
+            name: name.clone(),
+            is_startup: is_startup(name),
+            state: "idle",
+            seconds: 0,
+            failures: 0,
+            children: 0,
+            end: String::new(),
+            memory: 0,
+            mark: 0,
+        });
+        Ok(started.chain(idle).collect())
+    })
+}
+
+/// One line for each program, with these fields separated by tabs: name; `startup` if it starts
+/// with the board; state; for how many seconds; how many times it has failed; how many programs
+/// started by it are running; and how it ended.
+pub fn list() -> Result<String, String> {
+    let lines = all()?.into_iter().map(|info| {
+        let Info {
+            name,
+            state,
+            seconds,
+            failures,
+            children,
+            end,
+            ..
+        } = info;
+        let startup = if info.is_startup { "startup" } else { "" };
+        format!("{name}\t{startup}\t{state}\t{seconds}\t{failures}\t{children}\t{end}\n")
     });
-    Ok(lines)
+    Ok(lines.collect())
 }
 
 /// The names of the files of the card are not case-sensitive.

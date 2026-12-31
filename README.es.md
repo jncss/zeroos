@@ -1,4 +1,4 @@
-# zeroos
+# ZeroOS
 
 [English](README.md) · [Català](README.ca.md) · **Español**
 
@@ -36,7 +36,7 @@ Todo queda ordenado así:
     programs/                                        tus programas
     system/                                          el kernel y sus archivos
 
-Para actualizar zeroos, sustituye la carpeta `system`. De vez en cuando también pueden
+Para actualizar ZeroOS, sustituye la carpeta `system`. De vez en cuando también pueden
 cambiar el `config.txt` o los programas de ejemplo.
 
 Debe salir el texto en la pantalla, con la lista de archivos de la microSD, y el LED verde
@@ -74,6 +74,9 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/tcp.rs`       | Conexiones TCP                                               |
 | `src/socket.rs`    | Conexiones de red de los programas                           |
 | `src/web.rs`       | Servidor web: estado, programas, archivos y registro         |
+| `src/admin.rs`     | Página web para administrar la placa                         |
+| `src/admin/`       | La página, lo que puede pedir y sus archivos                 |
+| `src/link.rs`      | Estado de la conexión Wi-Fi y búsquedas de redes             |
 | `src/dns.rs`       | Búsqueda de la dirección de un nombre de internet            |
 | `src/ntp.rs`       | Petición de la hora a un servidor de internet                |
 | `src/clock.rs`     | Fecha y hora                                                 |
@@ -465,6 +468,50 @@ encuentra y el cambio se deshace.
 
 El archivo se envía cifrado con la clave, porque contiene la contraseña de la red. La orden
 muestra qué parámetros cambian, pero no sus valores.
+
+## Página de administración
+
+La placa tiene una página web para administrarla desde cualquier navegador. Para activarla, añade un
+usuario y una contraseña, de 8 a 64 caracteres, a `settings.txt`:
+
+    admin.user=admin
+    admin.password=...
+
+Después abre `http://192.168.1.42:88/`, con la dirección de la placa: la muestra en la pantalla al
+arrancar. Para otro puerto, del 1 al 49151 excepto el 80, está `admin.port`. Sin usuario y
+contraseña no hay página.
+
+| Apartado | Para qué sirve                                                                  |
+| -------- | ------------------------------------------------------------------------------- |
+| Overview | Estado de la placa: carga, memoria, temperatura, tarjeta, red                   |
+| Programs | Ponerlos en marcha, pararlos, añadir, quitar y elegir cuáles arrancan solos     |
+| Files    | Subir, bajar, editar, cambiar de nombre y borrar lo que hay en la tarjeta       |
+| Wi-Fi    | La conexión actual y las redes cercanas                                         |
+| Settings | `settings.txt`, como formulario o como texto                                    |
+| Update   | Instalar un kernel y programas                                                  |
+| Logs     | Los mensajes a medida que salen, y los registros de la tarjeta                  |
+
+También puede reiniciar la placa y apagarla; para volver a encenderla, desenchúfala y enchúfala.
+
+Un kernel nuevo y una configuración nueva quedan a prueba, como con `make update`: la placa se
+reinicia, y la página los confirma sola si puede volver a entrar. Si no, la placa vuelve a los
+anteriores al cabo de 3 minutos. Si cambia la dirección o el puerto, la página da el enlace nuevo,
+donde tienes que entrar y pulsar "Keep". Los programas que arrancan solos se guardan sin reiniciar.
+
+Lo que la placa necesita para arrancar se puede leer pero no cambiar en "Files": la carpeta `system`,
+los archivos del firmware y `settings.txt`, que se cambia en "Settings".
+Si se va la corriente justo mientras se cambia un nombre, el archivo puede quedar con los dos. No se
+pierde nada, pero revisa la tarjeta en un ordenador (`fsck.fat` o `chkdsk`) antes de borrar ninguno.
+
+La página forma parte del kernel, y no usa HTTPS. En su lugar, la contraseña no viaja nunca por la
+red: el navegador solo demuestra que la sabe, y ambos extremos sacan de ella una clave para cifrar y
+firmar todo lo que se piden y se responden. Tras 5 contraseñas erróneas desde la misma dirección, tiene
+que esperar 30 segundos, y una sesión termina tras 10 minutos sin usarse. Aun así:
+
+- Quien grabe una entrada puede probar contraseñas en su ordenador. Elige una larga.
+- Sin HTTPS, el navegador no puede saber si alguien de la red ha cambiado la página antes de llegar.
+  Úsala solo en una red de confianza, y no abras el puerto a internet.
+- Quien tenga la tarjeta puede leer la contraseña, como la de la Wi-Fi.
 
 ## Registro
 

@@ -85,6 +85,12 @@ impl AddressSpace {
         self.level1.address() | (self.asid.0 as u64) << 48
     }
 
+    /// Bytes of memory that the program has.
+    pub fn size(&self) -> usize {
+        let sizes = self.regions.iter().map(|region| region.layout.size());
+        sizes.sum()
+    }
+
     /// Adds a segment of the program: `size` bytes from `start`, which begin with a copy of
     /// `data` and go on with zeros. It is rounded to whole pages.
     pub fn load(

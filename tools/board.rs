@@ -669,7 +669,7 @@ impl Board<'_> {
         };
         let number = |name| find(name).and_then(|number| update::from_hex(number.as_bytes()));
         let (Some(start), Some(state)) = (find("start"), find("state")) else {
-            return Err("unexpected answer: is it a board with zeroos?".into());
+            return Err("unexpected answer: is it a board with ZeroOS?".into());
         };
         Ok(Status {
             start: start.into(),

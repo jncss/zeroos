@@ -520,7 +520,8 @@ impl Host {
     }
 
     /// Address currently in use.
-    fn config(&self) -> Option<Config> {
+    /// The address in use, with those of the network.
+    pub fn config(&self) -> Option<Config> {
         match &self.addressing {
             Addressing::Automatic(client) => client.lease().map(|lease| lease.config),
             Addressing::Fixed {

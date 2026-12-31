@@ -131,7 +131,6 @@ pub fn command_line() -> [u8; MAX_COMMAND_LINE] {
 /// Asks the firmware to use `tryboot.txt` instead of `config.txt`, only in the next start.
 /// Returns `false` if it does not accept it.
 pub fn request_trial() -> bool {
-    static MESSAGE: Mutex<Message<16>> = Mutex::new(Message([0; 16]));
     const TRIAL: u32 = 1;
     MESSAGE.with(|message| {
         message.0 = [0; 16];
@@ -144,6 +143,54 @@ pub fn request_trial() -> bool {
         ]);
         call(message) && message.0[4] & SUCCESS != 0
     })
+}
+
+/// The one used once the MMU is on, for one request at a time.
+static MESSAGE: Mutex<Message<16>> = Mutex::new(Message([0; 16]));
+
+/// Makes a request with up to two values, and returns those of the response. It can only be used
+/// from tasks.
+fn ask(request: u32, values: [u32; 2]) -> Option<[u32; 2]> {
+    MESSAGE.with(|message| {
+        message.0 = [0; 16];
+        let [a, b] = values;
+        message.0[..8].copy_from_slice(&[8 * 4, 0, request, 8, 0, a, b, 0]);
+        let is_done = call(message) && message.0[4] & SUCCESS != 0;
+        is_done.then(|| [message.0[5], message.0[6]])
+    })
+}
+
+/// Temperature of the chip, in thousandths of a degree Celsius.
+pub fn temperature() -> Option<u32> {
+    ask(0x30006, [0, 0]).map(|[_, value]| value)
+}
+
+/// Frequency of the cores right now, in Hz.
+pub fn core_clock() -> Option<u32> {
+    const ARM: u32 = 3;
+    let measured = ask(0x30047, [ARM, 0]).filter(|&[_, value]| value != 0);
+    let [_, value] = measured.or_else(|| ask(0x30002, [ARM, 0]))?;
+    Some(value)
+}
+
+/// Problems with the power supply or the temperature. The low bits are those of right now, and the
+/// ones from 16 on, those since the start.
+pub fn throttling() -> Option<u32> {
+    ask(0x30046, [0, 0]).map(|[value, _]| value)
+}
+
+/// Code of the model of the board.
+pub fn board_code() -> Option<u32> {
+    ask(0x10002, [0, 0]).map(|[value, _]| value)
+}
+
+pub fn serial_number() -> Option<u64> {
+    ask(0x10004, [0, 0]).map(|[low, high]| u64::from(high) << 32 | u64::from(low))
+}
+
+/// Date of the firmware of the GPU, in seconds since 1970.
+pub fn firmware_date() -> Option<u32> {
+    ask(0x1, [0, 0]).map(|[value, _]| value)
 }
 
 /// Completes the pending writes and removes the message from the caches, which the GPU does

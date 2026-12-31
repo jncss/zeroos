@@ -81,8 +81,18 @@ pub fn was_restarted() -> bool {
 
 /// Restarts the board right now.
 pub fn restart() -> ! {
+    leave(0)
+}
+
+/// Turns off the board right now, until it is unplugged and plugged in again: the firmware stops
+/// when it is asked for the last partition.
+pub fn power_off() -> ! {
+    leave(STATUS_PARTITION)
+}
+
+fn leave(partition: u32) -> ! {
     irq::disable();
-    mmio::write(STATUS, PASSWORD | status() & !STATUS_PARTITION);
+    mmio::write(STATUS, PASSWORD | status() & !STATUS_PARTITION | partition);
     restart_in(NOW_TICKS);
     loop {
         spin_loop();

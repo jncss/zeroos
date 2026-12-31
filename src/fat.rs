@@ -53,6 +53,8 @@ pub enum Error {
     NotWritable,
     BadName,
     Full,
+    NotEmpty,
+    Exists,
 }
 
 impl From<sd::Error> for Error {
@@ -77,6 +79,8 @@ impl fmt::Display for Error {
             Error::NotWritable => "this file system cannot be written",
             Error::BadName => "the name is not valid",
             Error::Full => "there is no space left",
+            Error::NotEmpty => "the directory is not empty",
+            Error::Exists => "there is already something with that name",
         })
     }
 }
@@ -190,6 +194,22 @@ pub fn append(path: &str, content: &[u8], time: Option<u64>) -> Result<(), Error
 /// Removes a file. If the power is cut, it may still be there.
 pub fn remove(path: &str) -> Result<(), Error> {
     with_volume(|volume| volume.remove_file(path))
+}
+
+/// Removes a directory, which must be empty.
+pub fn remove_directory(path: &str) -> Result<(), Error> {
+    with_volume(|volume| volume.remove_directory(path))
+}
+
+/// Changes the name of a file or a directory, or moves it. If `to` is a file that already exists,
+/// it is replaced only if `can_replace`. If the power is cut, it may be left with both names.
+pub fn rename(from: &str, to: &str, can_replace: bool) -> Result<(), Error> {
+    with_volume(|volume| volume.rename(from, to, can_replace))
+}
+
+/// Bytes of the file system, and how many are free. It takes a moment: it has to be counted.
+pub fn usage() -> Result<(u64, u64), Error> {
+    with_volume(Volume::usage)
 }
 
 /// Creates a directory. Returns `false` if it already existed.

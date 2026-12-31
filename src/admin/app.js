@@ -1,0 +1,1215 @@
+// Administration page of ZeroOS. It talks to src/admin.rs: both have to change together.
+//
+// Everything that comes from the board (names of networks and files, messages) is put in the page
+// as text, never as HTML.
+'use strict';
+
+/* ---------- SHA-256, because browsers only offer theirs with HTTPS ---------- */
+
+const ROUND_CONSTANTS = new Int32Array(64);
+const FIRST_STATE = new Int32Array(8);
+{
+  // First bits of the decimals of the square and cube roots of the first prime numbers.
+  const fraction = (value) => ((value - Math.floor(value)) * 2 ** 32) | 0;
+  let count = 0;
+  for (let n = 2; count < 64; n++) {
+    let isPrime = true;
+    for (let i = 2; i * i <= n; i++) if (n % i === 0) isPrime = false;
+    if (!isPrime) continue;
+    if (count < 8) FIRST_STATE[count] = fraction(Math.sqrt(n));
+    ROUND_CONSTANTS[count++] = fraction(Math.cbrt(n));
+  }
+}
+const WORDS = new Int32Array(64);
+
+function compress(state, data, offset) {
+  const w = WORDS;
+  for (let i = 0; i < 16; i++, offset += 4) {
+    w[i] = data[offset] << 24 | data[offset + 1] << 16 | data[offset + 2] << 8 | data[offset + 3];
+  }
+  for (let i = 16; i < 64; i++) {
+    const x = w[i - 15], y = w[i - 2];
+    const s0 = (x >>> 7 | x << 25) ^ (x >>> 18 | x << 14) ^ x >>> 3;
+    const s1 = (y >>> 17 | y << 15) ^ (y >>> 19 | y << 13) ^ y >>> 10;
+    w[i] = w[i - 16] + s0 + w[i - 7] + s1 | 0;
+  }
+  let a = state[0], b = state[1], c = state[2], d = state[3];
+  let e = state[4], f = state[5], g = state[6], h = state[7];
+  for (let i = 0; i < 64; i++) {
+    const s1 = (e >>> 6 | e << 26) ^ (e >>> 11 | e << 21) ^ (e >>> 25 | e << 7);
+    const first = h + s1 + (e & f ^ ~e & g) + ROUND_CONSTANTS[i] + w[i] | 0;
+    const s0 = (a >>> 2 | a << 30) ^ (a >>> 13 | a << 19) ^ (a >>> 22 | a << 10);
+    const second = s0 + (a & b ^ a & c ^ b & c) | 0;
+    h = g; g = f; f = e; e = d + first | 0;
+    d = c; c = b; b = a; a = first + second | 0;
+  }
+  state[0] += a; state[1] += b; state[2] += c; state[3] += d;
+  state[4] += e; state[5] += f; state[6] += g; state[7] += h;
+}
+
+const toBytes = (state) => {
+  const bytes = new Uint8Array(32);
+  const view = new DataView(bytes.buffer);
+  state.forEach((word, i) => view.setInt32(i * 4, word));
+  return bytes;
+};
+
+/** Goes on from `state`, which has already taken `before` bytes, and ends. */
+function finish(state, before, parts) {
+  const block = new Uint8Array(64);
+  let used = 0, total = before;
+  for (const part of parts) {
+    total += part.length;
+    let at = 0;
+    if (used > 0) {
+      at = Math.min(64 - used, part.length);
+      block.set(part.subarray(0, at), used);
+      used += at;
+      if (used === 64) { compress(state, block, 0); used = 0; }
+    }
+    if (used === 0) {
+      for (; at + 64 <= part.length; at += 64) compress(state, part, at);
+      block.set(part.subarray(at));
+      used = part.length - at;
+    }
+  }
+  block.fill(0, used);
+  block[used] = 0x80;
+  if (used >= 56) { compress(state, block, 0); block.fill(0); }
+  const view = new DataView(block.buffer);
+  view.setUint32(56, Math.floor(total / 2 ** 29));
+  view.setUint32(60, total * 8 >>> 0);
+  compress(state, block, 0);
+  return toBytes(state);
+}
+
+const sha256 = (...parts) => finish(FIRST_STATE.slice(), 0, parts);
+
+function hmacKey(key) {
+  const block = new Uint8Array(64);
+  block.set(key.length > 64 ? sha256(key) : key);
+  const start = (mask) => {
+    const state = FIRST_STATE.slice();
+    compress(state, block.map((byte) => byte ^ mask), 0);
+    return state;
+  };
+  const inner = start(0x36), outer = start(0x5C);
+  return (...parts) => finish(outer.slice(), 64, [finish(inner.slice(), 64, parts)]);
+}
+const hmac = (key, ...parts) => hmacKey(key)(...parts);
+
+/** PBKDF2 */
+async function slowKey(password, salt, rounds) {
+  const sign = hmacKey(utf8(password));
+  let last = sign(salt, Uint8Array.of(0, 0, 0, 1));
+  const key = last.slice();
+  for (let i = 1; i < rounds; i++) {
+    last = sign(last);
+    for (let j = 0; j < 32; j++) key[j] ^= last[j];
+    if (i % 5000 === 0) await sleep(0); // so that the page does not freeze
+  }
+  return key;
+}
+
+const encoder = new TextEncoder(), decoder = new TextDecoder();
+const utf8 = (text) => encoder.encode(text);
+const hex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+const fromHex = (text) => Uint8Array.from(text.match(/../g) ?? [], (pair) => parseInt(pair, 16));
+const concat = (...parts) => {
+  const all = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
+  let at = 0;
+  for (const part of parts) { all.set(part, at); at += part.length; }
+  return all;
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Encrypts something or, the second time, leaves it as it was. */
+function applyMask(key, direction, count, content) {
+  // The key, the direction, the count and the number of the block: all of it is a single block.
+  const block = new Uint8Array(64);
+  const view = new DataView(block.buffer);
+  block.set(key);
+  block[32] = direction;
+  view.setBigUint64(33, BigInt(count), true);
+  block[45] = 0x80;
+  view.setUint32(60, 45 * 8);
+  const state = new Int32Array(8);
+  for (let start = 0, index = 0; start < content.length; start += 32, index++) {
+    view.setUint32(41, index, true);
+    state.set(FIRST_STATE);
+    compress(state, block, 0);
+    const end = Math.min(start + 32, content.length);
+    for (let i = start; i < end; i++) {
+      content[i] ^= state[i - start >> 2] >>> 24 - (i - start & 3) * 8;
+    }
+  }
+}
+
+/* ---------- Talking to the board ---------- */
+
+class Failure extends Error {
+  constructor(kind, message) { super(message); this.kind = kind; }
+}
+const explain = (error) => error instanceof Error ? error.message : String(error);
+
+async function request(path, options = {}, limit = 15000) {
+  try {
+    const answer = await fetch(path, { cache: 'no-store', signal: AbortSignal.timeout(limit), ...options });
+    return { code: answer.status, headers: answer.headers, content: new Uint8Array(await answer.arrayBuffer()) };
+  } catch {
+    throw new Failure('offline', 'The board does not answer');
+  }
+}
+
+const board = {
+  /** User and key, which only last as long as this tab, to sign in again after a restart. */
+  identity: null,
+  session: null,
+  start: null,
+
+  async hello(limit) {
+    const { code, content } = await request('/api/hello', {}, limit);
+    if (code !== 200) throw new Failure('offline', 'The board does not answer');
+    return JSON.parse(decoder.decode(content));
+  },
+
+  async signInWith(user, password) {
+    const { salt, rounds } = await this.hello();
+    await this.signIn({ user, key: hex(await slowKey(password, fromHex(salt), rounds)) });
+  },
+
+  async signIn(identity) {
+    const { nonce, start } = await this.hello();
+    const own = crypto.getRandomValues(new Uint8Array(16));
+    const both = concat(fromHex(nonce), own);
+    const key = fromHex(identity.key);
+    const proof = hmac(key, utf8(`login\n${identity.user}\n`), both);
+    const body = [identity.user, nonce, hex(own), hex(proof)].join('\n');
+    const { code, content } = await request('/api/login', { method: 'POST', body });
+    const text = decoder.decode(content);
+    if (code !== 200) throw new Failure(code === 403 ? 'rejected' : 'error', sentence(text));
+    const answer = JSON.parse(text);
+    const sessionKey = hmac(key, utf8('session\n'), both);
+    if (hex(hmac(sessionKey, utf8('board'))) !== answer.proof) {
+      throw new Failure('error', 'This is not the board: somebody is answering in its place');
+    }
+    this.session = {
+      number: answer.session,
+      sign: hmacKey(hmac(sessionKey, utf8('signature'))),
+      mask: hmac(sessionKey, utf8('encryption')),
+      count: 0,
+    };
+    this.start = start;
+    this.identity = identity;
+    sessionStorage.setItem('identity', JSON.stringify(identity));
+  },
+
+  forget() {
+    this.identity = this.session = null;
+    sessionStorage.removeItem('identity');
+  },
+
+  /** Asks for something. The answer is made of bytes. */
+  async ask(action, parameters = [], content = new Uint8Array(0), isRetry = false) {
+    const session = this.session;
+    if (!session) throw new Failure('signed-out', 'You have to sign in');
+    const count = ++session.count;
+    const body = concat(utf8(parameters.join('\t') + '\n'), content);
+    applyMask(session.mask, 0, count, body);
+    const signature = hex(session.sign(utf8(`request\n${action}\n${count}\n`), body));
+    const headers = { 'X-Session': session.number, 'X-Count': count, 'X-Signature': signature };
+    const answer = await request(`/api/${action}`, { method: 'POST', headers, body }, 60000);
+    if (answer.code === 401 && !isRetry && this.identity) {
+      // The board has restarted, or the session has not been used for some time.
+      if (this.session === session) await this.signInAgain();
+      return this.ask(action, parameters, content, true);
+    }
+    if (answer.code === 401) throw new Failure('signed-out', 'The session has ended');
+    const expected = hex(session.sign(utf8(`answer\n${answer.code}\n${count}\n`), answer.content));
+    if (answer.headers.get('X-Signature') !== expected) {
+      throw new Failure('error', 'The answer of the board has been changed on the way');
+    }
+    applyMask(session.mask, 1, count, answer.content);
+    if (answer.code !== 200) throw new Failure('refused', sentence(decoder.decode(answer.content)));
+    return answer.content;
+  },
+
+  /** Only once, even if several requests need it. */
+  signInAgain() {
+    this.signingIn ??= this.signIn(this.identity).finally(() => { this.signingIn = null; });
+    return this.signingIn;
+  },
+
+  async json(action, ...parameters) {
+    return JSON.parse(decoder.decode(await this.ask(action, parameters)));
+  },
+};
+
+/* ---------- Building the page ---------- */
+
+const ICONS = {
+  overview: 'M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z',
+  programs: 'M5 5h14v14H5zM9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3',
+  files: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  file: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5',
+  wifi: 'M2.5 9a14 14 0 0 1 19 0M5.8 12.6a9 9 0 0 1 12.4 0M9 16.1a4.4 4.4 0 0 1 6 0M12 19.5h.01',
+  settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z',
+  update: 'M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3',
+  logs: 'M4 6h16M4 12h16M4 18h10',
+  power: 'M12 3v9M6.600 6.600a8 8 0 1 0 10.800 0',
+  restart: 'M20 11a8 8 0 1 0-2.300 6.300M20 5v6h-6',
+  theme: 'M20 14.500A8 8 0 0 1 9.500 4a8 8 0 1 0 10.500 10.500z',
+  leave: 'M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3M15 8l4 4-4 4M19 12H9',
+  play: 'M7 4.500v15l12-7.500z',
+  stop: 'M6 6h12v12H6z',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
+  rename: 'M4 7V5h12v2M10 5v14M7.500 19h5M19 4v16',
+  download: 'M12 4v12M7 11l5 5 5-5M4 20h16',
+  plus: 'M12 5v14M5 12h14',
+  menu: 'M4 6h16M4 12h16M4 18h16',
+  eye: 'M2 12s3.600-6.500 10-6.500S22 12 22 12s-3.600 6.500-10 6.500S2 12 2 12zM12 14.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z',
+  lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3',
+  cpu: 'M6 6h12v12H6zM10 10h4v4h-4zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3',
+  memory: 'M3 8h18v8H3zM7 16v3M12 16v3M17 16v3M7 11v2M12 11v2M17 11v2',
+  heat: 'M14 14.500V5a2 2 0 0 0-4 0v9.500a4 4 0 1 0 4 0zM12 10v7',
+  card: 'M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM10 6v3M13 6v3',
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
+  up: 'M12 19V6M6 11l6-6 6 6',
+};
+
+/** Creates an element. In `attributes`, those that start with `on` are functions. */
+function h(tag, attributes = {}, ...children) {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value === null || value === undefined) continue;
+    // These need the words.
+    if (name.startsWith('aria-')) element.setAttribute(name, value);
+    else if (value === false) continue;
+    else if (name.startsWith('on')) element.addEventListener(name.slice(2), value);
+    else if (name === 'value') element.value = value;
+    else element.setAttribute(name, value === true ? '' : value);
+  }
+  element.append(...children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false));
+  return element;
+}
+/** Marks the chosen element of a list. */
+function mark(element, isCurrent) {
+  if (isCurrent) element.setAttribute('aria-current', 'true');
+  else element.removeAttribute('aria-current');
+}
+function svg(tag, attributes, ...children) {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  element.append(...children);
+  return element;
+}
+const icon = (name) => svg('svg', { class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: ICONS[name] }));
+
+const sentence = (text) => text ? text[0].toUpperCase() + text.slice(1) : text;
+const button = (text, name, onclick, kind = '') => h('button', { type: 'button', class: kind, onclick }, name && icon(name), text);
+const iconButton = (title, name, onclick, kind = '') =>
+  h('button', { type: 'button', class: `plain ${kind}`, title, 'aria-label': title, onclick }, icon(name));
+const badge = (text, kind = '', hasDot = false) => h('span', { class: `badge ${kind}` }, hasDot && h('i', { class: 'dot' }), text);
+const card = (title, actions, ...content) =>
+  h('section', { class: 'card' }, title && h('header', {}, h('h2', { class: 'grow' }, title), actions), content);
+const body = (...content) => h('div', { class: 'body' }, content);
+const empty = (text) => h('p', { class: 'empty' }, text);
+const pairs = (rows) => h('dl', {}, rows.map(([name, value]) => [h('dt', {}, name), h('dd', {}, value || '—')]));
+const table = (heads, rows) => h('div', { class: 'scroll' }, h('table', {},
+  h('thead', {}, h('tr', {}, heads.map((head) => {
+    const [text, kind = ''] = [head].flat();
+    return h('th', { class: kind }, text);
+  }))), h('tbody', {}, rows)));
+
+function bar(share, limits = [2, 2]) {
+  const fill = h('i');
+  const percent = Math.max(0, Math.min(1, share || 0));
+  fill.style.width = `${percent * 100}%`;
+  return h('div', { class: `bar ${percent >= limits[1] ? 'bad' : percent >= limits[0] ? 'warn' : ''}` }, fill);
+}
+function signalBars(dbm) {
+  const level = dbm >= -55 ? 4 : dbm >= -67 ? 3 : dbm >= -78 ? 2 : 1;
+  return h('span', { class: 'signal', title: `${dbm} dBm` }, [1, 2, 3, 4].map((n) => h('i', { class: n <= level ? 'on' : '' })));
+}
+/** `values` go from 0 to `max`. */
+function chart(values, max = 1) {
+  const WIDTH = 100, HEIGHT = 40, MAX = 60;
+  const points = values.slice(-MAX).map((value, i, { length }) => {
+    const x = WIDTH - (length - 1 - i) * WIDTH / (MAX - 1);
+    return `${x.toFixed(2)},${(HEIGHT - 2 - Math.min(1, value / max) * (HEIGHT - 6)).toFixed(2)}`;
+  });
+  const picture = svg('svg', { class: 'chart', viewBox: `0 0 ${WIDTH} ${HEIGHT}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  if (points.length > 1) {
+    const line = `M${points.join('L')}`;
+    const start = points[0].split(',')[0];
+    picture.append(svg('path', { class: 'fill', d: `${line}L${WIDTH},${HEIGHT}L${start},${HEIGHT}Z` }), svg('path', { class: 'line', d: line }));
+  }
+  return picture;
+}
+
+function size(bytes) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let unit = 0;
+  while (bytes >= 1024 && unit < units.length - 1) { bytes /= 1024; unit++; }
+  return `${unit && bytes < 100 ? bytes.toFixed(1) : Math.round(bytes)} ${units[unit]}`;
+}
+function duration(seconds) {
+  seconds = Math.floor(seconds);
+  const parts = [[86400, 'd'], [3600, 'h'], [60, 'min'], [1, 's']];
+  const first = parts.findIndex(([unit]) => seconds >= unit);
+  if (first < 0) return '0 s';
+  return parts.slice(first, first + 2).map(([unit, name], i) => {
+    const count = Math.floor((i ? seconds % parts[first][0] : seconds) / unit);
+    return i && !count ? '' : `${count} ${name}`;
+  }).join(' ').trim();
+}
+const percent = (share) => `${Math.round(share * 100)}%`;
+
+/* ---------- Messages and questions ---------- */
+
+function toast(text, kind = '') {
+  const message = h('div', { class: `toast ${kind}` }, h('div', { class: 'grow' }, text));
+  document.getElementById('toasts').append(message);
+  setTimeout(() => message.remove(), kind === 'bad' ? 9000 : 4500);
+}
+/** Message with a bar, for something that takes a while. */
+function progress(text) {
+  const holder = h('div', {}, bar(0));
+  const message = h('div', { class: 'toast' }, h('div', { class: 'grow' }, text, holder));
+  document.getElementById('toasts').append(message);
+  return {
+    set(share) { holder.firstChild.firstChild.style.width = `${share * 100}%`; },
+    end() { message.remove(); },
+  };
+}
+
+/** Shows a dialog. `onsubmit` can return an error to keep it open. */
+function dialog({ title, content = [], accept = 'Accept', kind = '', isWide = false, onsubmit = () => null }) {
+  return new Promise((resolve) => {
+    let result = null;
+    const problem = h('p', { class: 'banner bad hidden' });
+    const confirm = h('button', { class: `primary ${kind}`, type: 'submit' }, accept);
+    const form = h('form', {
+      async onsubmit(event) {
+        event.preventDefault();
+        confirm.disabled = true;
+        try {
+          result = await onsubmit() ?? true;
+          box.close();
+        } catch (error) {
+          problem.textContent = explain(error);
+          problem.classList.remove('hidden');
+          confirm.disabled = false;
+        }
+      },
+    }, h('h2', {}, title), content, problem,
+      h('footer', {}, h('button', { type: 'button', onclick: () => box.close() }, 'Cancel'), confirm));
+    const box = h('dialog', { class: isWide ? 'wide' : '', onclose() { box.remove(); resolve(result); } }, form);
+    document.body.append(box);
+    box.showModal();
+  });
+}
+const ask = (title, text, accept, kind = '') => dialog({ title, content: [h('p', { class: 'muted' }, text)], accept, kind });
+async function askText(title, label, value, accept, action) {
+  const input = h('input', { value, required: true, autocomplete: 'off', spellcheck: 'false' });
+  const answer = dialog({ title, content: [h('label', { class: 'field' }, label, input)], accept, onsubmit: () => action(input.value.trim()) });
+  input.focus();
+  const dot = value.lastIndexOf('.');
+  input.setSelectionRange(0, dot > 0 ? dot : value.length);
+  return answer;
+}
+
+/** Runs something from a button, and tells if it goes wrong. */
+async function attempt(action, done) {
+  try {
+    const result = await action();
+    if (done) toast(done);
+    return result ?? true;
+  } catch (error) {
+    if (error.kind === 'signed-out') return showLogin(explain(error)), null;
+    toast(explain(error), 'bad');
+    return null;
+  }
+}
+
+/* ---------- Restarting ---------- */
+
+let cover = null;
+function showCover(title, text, hasSpinner = true, ...more) {
+  cover?.remove();
+  cover = h('div', { class: 'cover', role: 'alert' }, h('div', {}, hasSpinner && h('div', { class: 'spinner' }), h('h1', {}, title), h('p', { class: 'muted' }, text), more));
+  document.body.append(cover);
+}
+const hideCover = () => { cover?.remove(); cover = null; };
+
+/** Waits until the board has started again, and signs in. */
+async function waitForRestart(title, text, password = null) {
+  const old = board.start, { identity } = board;
+  showCover(title, text);
+  board.isLeaving = true;
+  try {
+    for (;;) {
+      await sleep(1000);
+      const hello = await board.hello(3000).catch(() => null);
+      if (!hello || hello.start === old) continue;
+      try {
+        await board.signIn(identity);
+      } catch (error) {
+        if (error.kind === 'offline') continue;
+        if (!password || error.kind !== 'rejected') throw error;
+        await board.signInWith(password.user, password.password);
+      }
+      return await board.json('status');
+    }
+  } finally {
+    board.isLeaving = false;
+    hideCover();
+  }
+}
+
+/** The same, if there is something to try out: being here again proves that it works. */
+async function waitForTrial(subject, password) {
+  const back = `If something goes wrong, the board goes back to the previous ${subject} by itself: it can take up to 4 minutes.`;
+  const status = await waitForRestart(`Trying out the new ${subject}`, `The board is restarting. ${back}`, password);
+  if (!status.trial.active) {
+    const reason = status.trial.error ? `: ${status.trial.error}` : '';
+    throw new Failure('refused', `The new ${subject} did not work, and the board has gone back to the previous one${reason}`);
+  }
+  await board.json('confirm');
+}
+
+async function restartBoard() {
+  if (!await ask('Restart the board?', 'The programs stop, and those of the start begin again. It takes about 15 seconds.', 'Restart')) return;
+  await attempt(async () => {
+    await board.json('restart');
+    await waitForRestart('Restarting', 'This page comes back by itself.');
+  }, 'The board has restarted');
+  show();
+}
+async function powerOff() {
+  if (!await ask('Turn off the board?', 'To start it again, you have to unplug it and plug it in.', 'Turn off', 'danger')) return;
+  if (!await attempt(() => board.json('power-off'))) return;
+  board.isLeaving = true;
+  showCover('Turning off', 'Wait a moment before unplugging the board.');
+  await sleep(8000);
+  showCover('The board is off', 'You can unplug it. To start it again, plug it in.', false,
+    button('Try to connect', 'restart', () => location.reload()));
+}
+
+/* ---------- Files ---------- */
+
+const PIECE = 256 * 1024;
+/** Up to this size, a file is written in one go: either the old one or the new one is left. */
+const WHOLE = 1024 * 1024;
+
+async function readFile(path, total = 0, onprogress = () => {}) {
+  const parts = [];
+  for (let position = 0; ;) {
+    const part = await board.ask('read', [path, position]);
+    parts.push(part);
+    position += part.length;
+    onprogress(total ? position / total : 1);
+    if (part.length < PIECE) return concat(...parts);
+  }
+}
+async function writeFile(path, content, onprogress = () => {}) {
+  if (content.length <= WHOLE) return void await board.ask('write', [path], content);
+  // Under another name until it is complete.
+  const part = `${path}.part`;
+  try {
+    for (let start = 0; start < content.length; start += PIECE) {
+      const piece = content.subarray(start, start + PIECE);
+      await (start ? board.ask('append', [part, start], piece) : board.ask('write', [part], piece));
+      onprogress(Math.min(1, (start + PIECE) / content.length));
+    }
+    await board.ask('rename', [part, path, 'replace']);
+  } catch (error) {
+    await board.ask('remove', [part]).catch(() => {});
+    throw error;
+  }
+}
+function save(name, content) {
+  const url = URL.createObjectURL(new Blob([content]));
+  h('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+const download = (path, total) => attempt(async () => {
+  const name = path.split('/').pop();
+  const message = progress(`Downloading ${name}`);
+  try { save(name, await readFile(path, total, message.set)); } finally { message.end(); }
+});
+/** Sends some files to a directory. Returns how many have arrived. */
+async function upload(directory, files) {
+  let count = 0;
+  for (const file of files) {
+    const message = progress(`Sending ${file.name}`);
+    const isDone = await attempt(async () => {
+      const content = new Uint8Array(await file.arrayBuffer());
+      await writeFile(`${directory}/${file.name}`, content, message.set);
+    });
+    message.end();
+    if (isDone) count++;
+  }
+  if (count) toast(count === 1 ? `${files[0].name} is on the card` : `${count} files are on the card`);
+  return count;
+}
+function chooseFiles(accept, isMultiple, action) {
+  const input = h('input', { type: 'file', accept, multiple: isMultiple, onchange: () => input.files.length && action([...input.files]) });
+  input.click();
+}
+/** Lets files be dropped on an element. */
+function droppable(element, action) {
+  let depth = 0;
+  const move = (change) => { depth = Math.max(0, depth + change); element.classList.toggle('dragging', depth > 0); };
+  element.addEventListener('dragenter', (event) => { event.preventDefault(); move(1); });
+  element.addEventListener('dragover', (event) => event.preventDefault());
+  element.addEventListener('dragleave', () => move(-1));
+  element.addEventListener('drop', (event) => {
+    event.preventDefault();
+    move(-depth);
+    const files = [...event.dataTransfer.files];
+    if (files.length) action(files);
+  });
+  return element;
+}
+/** Text of a file, or nothing if it is not text. */
+function asText(content) {
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(content);
+    return /[\u0000-\u0008\u000e-\u001f]/.test(text) ? null : text;
+  } catch { return null; }
+}
+
+/* ---------- The settings file ---------- */
+
+// As in src/settings/lines.rs.
+const isComment = (line) => line.trimStart().startsWith('#');
+function getSetting(text, name) {
+  for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const equals = line.indexOf('=');
+    if (!isComment(line) && equals >= 0 && line.slice(0, equals).trim() === name) return line.slice(equals + 1).trim();
+  }
+  return null;
+}
+/** Without a value, the line is left as a comment. */
+function setSetting(text, name, value) {
+  if ((getSetting(text, name) ?? null) === value) return text;
+  const lines = text.split('\n');
+  const isLine = (line) => line.split('=')[0].trim() === name && line.includes('=');
+  let index = lines.findIndex((line) => !isComment(line) && isLine(line));
+  if (index < 0 && value !== null) index = lines.findIndex((line) => isComment(line) && isLine(line.trimStart().slice(1)));
+  const line = value === null ? `#${name}=` : `${name}=${value}`;
+  if (index >= 0) lines[index] = line;
+  else if (value !== null) {
+    while (lines.length && !lines.at(-1).trim()) lines.pop();
+    lines.push(line, '');
+  }
+  return lines.join('\n');
+}
+
+async function saveSettings(old, text) {
+  const names = ['admin.port', 'net.address'];
+  const moves = names.some((name) => (getSetting(old, name) || '') !== (getSetting(text, name) || ''));
+  const isRisky = SETTINGS.flatMap(({ fields }) => fields).some(({ name }) => !name.startsWith('programs.') && getSetting(old, name) !== getSetting(text, name));
+  if (isRisky && !await ask('Try out the new settings?', 'The board restarts with them. If this page can sign in again, they are kept. Otherwise, the board goes back to the previous ones by itself after 3 minutes.', 'Restart and try')) return false;
+  const answer = JSON.parse(decoder.decode(await board.ask('save-settings', [], utf8(text))));
+  if (answer.result === 'same') return toast('There is nothing to change'), true;
+  if (answer.result === 'saved') return toast('Settings saved'), true;
+  if (moves) {
+    const address = (getSetting(text, 'net.address') || '').split('/')[0] || location.hostname;
+    const url = `http://${address}:${getSetting(text, 'admin.port') || 88}/`;
+    board.isLeaving = true;
+    showCover('This page moves', 'The board is restarting at another address. Sign in there within 3 minutes and press “Keep”; otherwise, it goes back to this one.', true, h('a', { href: url }, url));
+    return false;
+  }
+  await waitForTrial('settings', { user: getSetting(text, 'admin.user'), password: getSetting(text, 'admin.password') });
+  toast('The new settings work, and are now the usual ones');
+  return true;
+}
+
+const SETTINGS = [
+  { title: 'Wi-Fi', fields: [
+    { name: 'wifi.ssid', label: 'Network name' },
+    { name: 'wifi.password', label: 'Password', isSecret: true, hint: 'From 8 to 63 characters. WPA2.' },
+    { name: 'wifi.country', label: 'Country', hint: 'Two letters, such as ES.' },
+  ] },
+  { title: 'Network', note: 'Without a fixed address, the router gives one.', fields: [
+    { name: 'net.address', label: 'Fixed address', hint: 'Such as 192.168.1.50/24.' },
+    { name: 'net.gateway', label: 'Gateway', hint: 'Normally, the router.' },
+    { name: 'net.dns', label: 'Name server (DNS)', hint: 'Without it, the gateway.' },
+  ] },
+  { title: 'Time', fields: [
+    { name: 'time.zone', label: 'Time zone', hint: 'Such as Europe/Madrid.' },
+    { name: 'time.ntp', label: 'Time server', hint: 'Without it, pool.ntp.org.' },
+  ] },
+  { title: 'Programs', fields: [
+    { name: 'programs.startup', label: 'Start with the board', canBeEmpty: true, hint: 'Names separated by commas. Empty: none. It is also in Programs.' },
+  ] },
+  { title: 'Administration', note: 'This page.', fields: [
+    { name: 'admin.user', label: 'User' },
+    { name: 'admin.password', label: 'Password', isSecret: true, hint: 'From 8 to 64 characters.' },
+    { name: 'admin.port', label: 'Port', hint: 'Without it, 88.' },
+  ] },
+  { title: 'Updates from the computer', fields: [
+    { name: 'update.key', label: 'Key', isSecret: true, hint: 'The one of “make key”. Without it, “make update” does not work.' },
+  ] },
+];
+
+/* ---------- Views ---------- */
+
+const history = { cpu: [], memory: [], heat: [] };
+let about = null, status = null, storage = null, lastCores = null;
+
+async function refreshStatus() {
+  const now = await board.json('status');
+  if (lastCores && now.uptime > lastCores.uptime) {
+    const elapsed = (now.uptime - lastCores.uptime) * 1000;
+    now.load = now.cores.map((busy, i) => Math.max(0, Math.min(1, (busy - lastCores.cores[i]) / elapsed)));
+    history.cpu.push(now.load.reduce((sum, load) => sum + load, 0) / now.load.length);
+  } else if (lastCores) {
+    // It has restarted.
+    for (const list of Object.values(history)) list.length = 0;
+    about = null;
+  }
+  lastCores = now;
+  history.memory.push(1 - now.memory_free / now.memory_total);
+  if (now.temperature) history.heat.push(now.temperature / 1000);
+  for (const list of Object.values(history)) if (list.length > 60) list.shift();
+  status = now;
+}
+
+const VIEWS = {
+  overview: { title: 'Overview', icon: 'overview', build: overview },
+  programs: { title: 'Programs', icon: 'programs', build: programs },
+  files: { title: 'Files', icon: 'files', build: files },
+  wifi: { title: 'Wi-Fi', icon: 'wifi', build: wifi },
+  settings: { title: 'Settings', icon: 'settings', build: settings },
+  update: { title: 'Update', icon: 'update', build: update },
+  logs: { title: 'Logs', icon: 'logs', build: logs },
+};
+
+function overview(view) {
+  const content = h('div', { class: 'grid' });
+  view.main.append(content);
+  view.actions.append(button('Restart', 'restart', restartBoard), button('Turn off', 'power', powerOff, 'danger'));
+  const stat = (name, title, value, unit, note, picture) => h('section', { class: 'card third' }, h('div', { class: 'stat' },
+    h('div', { class: 'label' }, icon(name), title), h('div', { class: 'value' }, value, unit && h('small', {}, unit)),
+    h('div', { class: 'note muted small' }, note), picture));
+  const draw = () => {
+    if (!status) return;
+    const { trial, network, wifi: link } = status;
+    const used = status.memory_total - status.memory_free;
+    const load = history.cpu.at(-1);
+    const problems = [[0, 'the voltage is too low'], [1, 'the clock is limited'], [2, 'the clock is lowered'], [3, 'it is too hot']]
+      .filter(([bit]) => status.throttling >> bit & 1).map(([, text]) => text);
+    const before = [[16, 'low voltage'], [18, 'lowered clock'], [19, 'too hot']].filter(([bit]) => status.throttling >> bit & 1).map(([, text]) => text);
+    content.replaceChildren(...[
+      stat('cpu', 'Processor', load === undefined ? '…' : Math.round(load * 100), '%', status.clock ? `${Math.round(status.clock / 1e6)} MHz` : '', chart(history.cpu)),
+      stat('memory', 'Memory', size(used).split(' ')[0], size(used).split(' ')[1], `of ${size(status.memory_total)}`, chart(history.memory)),
+      stat('heat', 'Temperature', status.temperature ? (status.temperature / 1000).toFixed(1) : '—', '°C', problems.length ? sentence(problems.join(', ')) : before.length ? `Since the start: ${before.join(', ')}` : 'No problems', chart(history.heat.map((value) => value - 20), 65)),
+      stat('card', 'microSD card', storage ? size(storage.size - storage.free).split(' ')[0] : '…', storage && size(storage.size - storage.free).split(' ')[1], storage && `of ${size(storage.size)}`, storage && bar(1 - storage.free / storage.size, [.85, .95])),
+      card('System', null, body(pairs([
+        ['Board', about?.model], ['Serial number', about && h('span', { class: 'mono' }, about.serial)],
+        ['ZeroOS', about && `version ${about.version}`],
+        ['Kernel and settings', trial.active ? badge(`new ${trial.subject} on trial`, 'warn') : badge('usual', 'good')],
+        ['Running for', duration(status.uptime / 1000)], ['Last start', about && (about.restarted ? 'restarted' : 'plugged in')],
+        ['Date and time', status.local || 'not known yet'], ['Firmware', about?.firmware?.split(' ')[0]],
+      ]))),
+      h('div', { class: 'grid' }, card('Network', null, body(pairs([
+        ['Wi-Fi', link && h('span', {}, link.name, ' ', signalBars(link.signal))],
+        ['Channel and security', link && `${link.channel}, ${link.security}`],
+        ['Connected for', link && duration(link.seconds)],
+        ['Address', network && `${network.address}/${network.prefix}`],
+        ['Gateway', network?.gateway], ['MAC', link && h('span', { class: 'mono' }, link.mac)],
+      ]))), card('Cores', null, body(h('div', { class: 'cores' }, (status.load ?? status.cores.map(() => 0)).map((share, i) =>
+        h('div', {}, h('span', { class: 'muted' }, `Core ${i}`), bar(share), h('span', {}, percent(share)))))))),
+    ].filter(Boolean));
+    for (const element of content.lastChild.children) element.style.gridColumn = 'span 12';
+  };
+  view.onstatus = draw;
+  draw();
+  view.load(async () => { about = await board.json('about'); draw(); });
+  view.load(async () => { storage = await board.json('storage'); draw(); });
+}
+
+function programs(view) {
+  view.subtitle('What runs on the board');
+  const send = (chosen) => attempt(async () => {
+    const wrong = chosen.find(({ name }) => !/^[\w-]{1,32}\.elf$/i.test(name));
+    if (wrong) throw new Error(`${wrong.name}: programs end in .elf, and only have letters, digits, - and _`);
+    await upload('/programs', chosen);
+    await refresh();
+  });
+  view.actions.append(button('Add program', 'plus', () => chooseFiles('.elf', true, send), 'primary'));
+  const list = h('section', { class: 'card' }), tasks = h('div', {});
+  const system = card('Tasks of the kernel', h('span', { class: 'muted small' }, 'They cannot be stopped'), tasks);
+  view.main.append(droppable(list, send), system);
+
+  let last = null;
+  const STATES = { running: 'good', waiting: 'warn', stopping: 'warn' };
+  const act = (action, name, done) => attempt(async () => { await board.json(action, name); await sleep(400); await refresh(); }, done);
+  /** A program takes a moment to stop. */
+  const stop = async (name) => {
+    await board.json('stop', name);
+    for (let i = 0; i < 50; i++) {
+      await sleep(100);
+      const program = (await board.json('programs')).programs.find((other) => other.name === name);
+      if (!program || !['running', 'waiting', 'stopping'].includes(program.state) && !program.children) return;
+    }
+    throw new Error(`${name} does not stop`);
+  };
+  const setStartup = (all, name, isOn) => attempt(async () => {
+    const text = decoder.decode(await board.ask('settings'));
+    const names = all.filter((program) => program.name === name ? isOn : program.startup).map((program) => program.name);
+    await board.ask('save-settings', [], utf8(setSetting(text, 'programs.startup', names.join(','))));
+    await refresh();
+  }, isOn ? `${name} will start with the board` : `${name} will not start with the board`);
+
+  const refresh = async () => {
+    const now = await board.json('programs');
+    const elapsed = last && now.now > last.now ? (now.now - last.now) * 1000 : 0;
+    const load = (kind, key, item) => {
+      const before = last?.[kind].find((other) => other[key] === item[key]);
+      return elapsed && before ? percent(Math.max(0, item.busy - before.busy) / elapsed) : '…';
+    };
+    list.replaceChildren(now.programs.length ? table(['Program', 'State', ['Processor', 'right wide-only'], ['Memory', 'right wide-only'], ['Starts with the board', 'wide-only'], ''], now.programs.map((program) => {
+      const { name, state } = program;
+      const isActive = ['running', 'waiting', 'stopping'].includes(state) || program.children > 0;
+      const since = { running: `for ${duration(program.seconds)}`, idle: '' }[state] ?? `${duration(program.seconds)} ago`;
+      const details = [since, program.end, program.failures && `failed ${program.failures} ${program.failures === 1 ? 'time' : 'times'}`, program.children && `with ${program.children} more`];
+      return h('tr', {},
+        h('td', {}, h('span', { class: 'name' }, name)),
+        h('td', {}, badge(state === 'idle' ? 'not started' : state === 'waiting' ? 'starting again' : state, STATES[state] ?? '', state === 'running'),
+          h('div', { class: 'muted small' }, details.filter(Boolean).join(' · '))),
+        h('td', { class: 'right wide-only' }, isActive ? load('programs', 'name', program) : '—'),
+        h('td', { class: 'right wide-only' }, isActive ? size(program.memory) : '—'),
+        h('td', { class: 'wide-only' }, h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': program.startup, 'aria-label': `${name} starts with the board`, onclick: () => setStartup(now.programs, name, !program.startup) })),
+        h('td', {}, h('div', { class: 'row end' }, isActive ? [
+          iconButton('Restart', 'restart', () => attempt(async () => { await stop(name); await board.json('start', name); await sleep(300); await refresh(); }, `${name} has started again`)),
+          iconButton('Stop', 'stop', () => attempt(async () => { await stop(name); await refresh(); }, `${name} has stopped`)),
+        ] : [
+          iconButton('Start', 'play', () => act('start', name, `${name} has started`)),
+          iconButton('Remove', 'trash', async () => {
+            if (await ask(`Remove ${name}?`, 'The program is removed from the card. What it has saved stays.', 'Remove', 'danger')) {
+              attempt(async () => { await board.json('remove', `/programs/${name}.elf`); await refresh(); }, `${name} has been removed`);
+            }
+          }, 'danger'),
+        ])));
+    })) : empty('There are no programs on the card.'));
+    tasks.replaceChildren(table([['', 'wide-only'], 'Task', 'State', ['Processor', 'right'], ['In total', 'right wide-only']], now.tasks.map((task) => h('tr', {},
+      h('td', { class: 'muted wide-only' }, task.number), h('td', {}, h('span', { class: 'name' }, task.name), task.program && h('span', { class: 'muted' }, ` ${task.program}`)),
+      h('td', {}, badge(task.state === 'running' ? `running on core ${task.core}` : task.state, task.state === 'running' ? 'good' : '')),
+      h('td', { class: 'right' }, load('tasks', 'number', task)), h('td', { class: 'right muted wide-only' }, duration(task.busy / 1e6))))));
+    last = now;
+  };
+  view.every(2000, refresh);
+}
+
+function files(view, start) {
+  let path = start ?? '';
+  const crumbs = h('div', { class: 'crumbs grow' }), list = h('div', {});
+  const room = h('span', { class: 'muted small' });
+  const send = async (chosen) => { await upload(path, chosen); refresh(); };
+  view.subtitle('What is on the microSD card');
+  view.actions.append(
+    button('New folder', 'plus', async () => { if (await askText('New folder', 'Name', '', 'Create', (name) => board.json('mkdir', `${path}/${name}`))) refresh(); }),
+    button('Upload', 'update', () => chooseFiles('', true, send), 'primary'));
+  view.main.append(droppable(h('section', { class: 'card' }, h('header', {}, crumbs, room), list), send));
+
+  const go = (to) => { path = to; window.history.replaceState(null, '', `#files${path}`); refresh(); };
+  const edit = (entry) => attempt(async () => {
+    const full = `${path}/${entry.name}`;
+    const text = entry.size > WHOLE ? null : asText(await readFile(full));
+    if (text === null) return void download(full, entry.size);
+    const area = h('textarea', { rows: 24, spellcheck: 'false', readonly: entry.protected });
+    area.value = text;
+    if (entry.protected) {
+      return void await dialog({ title: entry.name, isWide: true, accept: 'Download', content: [h('p', { class: 'muted' }, 'Protected: it can only be read.'), area], onsubmit: () => save(entry.name, utf8(text)) });
+    }
+    // Browsers change the ends of the lines.
+    const ends = text.includes('\r\n') ? '\r\n' : '\n';
+    if (await dialog({ title: entry.name, isWide: true, accept: 'Save', content: [area], onsubmit: () => writeFile(full, utf8(area.value.replace(/\r?\n/g, ends))) })) {
+      toast(`${entry.name} saved`);
+      refresh();
+    }
+  });
+
+  let turn = 0;
+  const refresh = () => attempt(async () => {
+    const own = ++turn;
+    const entries = await board.json('files', path || '/');
+    if (own !== turn) return;
+    const names = path.split('/').filter(Boolean);
+    crumbs.replaceChildren(button('microSD', null, () => go('')), ...names.flatMap((name, i) =>
+      [h('span', { class: 'muted' }, '/'), button(name, null, () => go(`/${names.slice(0, i + 1).join('/')}`))]));
+    entries.sort((a, b) => b.directory - a.directory || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const rows = entries.map((entry) => {
+      const full = `${path}/${entry.name}`;
+      return h('tr', {},
+        h('td', {}, h('div', { class: 'row' }, h('span', { class: 'muted row' }, icon(entry.directory ? 'files' : 'file')),
+          h('button', { class: 'link', type: 'button', onclick: () => entry.directory ? go(full) : edit(entry) }, entry.name),
+          entry.protected && h('span', { class: 'muted row', title: 'The board needs it: it cannot be changed from here' }, icon('lock')))),
+        h('td', { class: 'right' }, entry.directory ? '—' : size(entry.size)),
+        h('td', { class: 'muted wide-only' }, entry.date.slice(0, 16) || '—'),
+        h('td', {}, h('div', { class: 'row end' },
+          !entry.directory && iconButton('Download', 'download', () => download(full, entry.size)),
+          !entry.protected && iconButton('Rename', 'rename', async () => { if (await askText('Rename', 'New name', entry.name, 'Rename', (name) => board.json('rename', full, `${path}/${name}`))) refresh(); }),
+          !entry.protected && iconButton('Remove', 'trash', async () => {
+            const text = entry.directory ? 'The folder is removed with everything it has.' : 'It cannot be undone.';
+            if (await ask(`Remove ${entry.name}?`, text, 'Remove', 'danger') && await attempt(() => board.json('remove', full), `${entry.name} has been removed`)) refresh();
+          }, 'danger'))));
+    });
+    if (path) {
+      const up = `/${names.slice(0, -1).join('/')}`.replace(/\/$/, '');
+      rows.unshift(h('tr', {}, h('td', { colspan: 4 }, h('div', { class: 'row' }, h('span', { class: 'muted row' }, icon('up')), h('button', { class: 'link', type: 'button', onclick: () => go(up) }, 'Up one level')))));
+    }
+    list.replaceChildren(table(['Name', ['Size', 'right'], ['Modified', 'wide-only'], ''], rows), ...(entries.length ? [] : [empty('This folder is empty. Drop files here to send them.')]));
+    storage = await board.json('storage');
+    room.textContent = `${size(storage.free)} free of ${size(storage.size)}`;
+  });
+  refresh();
+}
+
+function wifi(view) {
+  view.subtitle('The network of the board and those nearby');
+  const current = h('div', {}), list = h('div', {}), age = h('span', { class: 'muted small' });
+  const scan = button('Scan', 'search', () => attempt(async () => { await board.json('networks', 'scan'); await refresh(); }), 'primary');
+  view.actions.append(scan);
+  view.main.append(card('Connection', null, body(current)), card('Networks nearby', age, list));
+  view.onstatus = () => {
+    const { wifi: link, network } = status;
+    current.replaceChildren(link ? pairs([
+      ['Network', link.name], ['Signal', h('span', {}, `${link.signal} dBm `, signalBars(link.signal))], ['Channel', link.channel], ['Security', link.security],
+      ['Access point', h('span', { class: 'mono' }, link.access_point)], ['Connected for', duration(link.seconds)],
+      ['Address', network && `${network.address}/${network.prefix}`], ['Gateway', network?.gateway], ['Name server', network?.dns],
+    ]) : 'Not connected');
+  };
+  if (status) view.onstatus();
+  const use = async (network) => {
+    const input = h('input', { type: 'password', required: true, minlength: 8, maxlength: 63, autocomplete: 'off' });
+    let password = null;
+    const isChosen = await dialog({ title: `Use ${network.name}`, accept: 'Next', content: [h('label', { class: 'field' }, 'Password of the network', input)], onsubmit: () => { password = input.value; } });
+    if (!isChosen) return;
+    await attempt(async () => {
+      const old = decoder.decode(await board.ask('settings'));
+      await saveSettings(old, setSetting(setSetting(old, 'wifi.ssid', network.name), 'wifi.password', password));
+    });
+    show();
+  };
+  const refresh = async () => {
+    const result = await board.json('networks');
+    scan.disabled = result.running;
+    scan.replaceChildren(...(result.running ? [h('span', { class: 'spinner' }), 'Scanning…'] : [icon('search'), 'Scan']));
+    age.textContent = result.error ? sentence(result.error) : result.age === null ? '' : `${duration(result.age)} ago`;
+    const rows = result.networks.map((network) => h('tr', {},
+      h('td', {}, h('div', { class: 'row' }, signalBars(network.signal), h('span', { class: network.name ? 'name' : 'muted' }, network.name || 'hidden name'),
+        status?.wifi?.access_point === network.access_point && badge('connected', 'good'))),
+      h('td', { class: 'right wide-only nowrap' }, `${network.signal} dBm`), h('td', { class: 'right wide-only' }, network.channel),
+      h('td', {}, network.security), h('td', { class: 'mono muted wide-only' }, network.access_point),
+      h('td', { class: 'right' }, network.name && network.security === 'WPA2/3' && network.name !== status?.wifi?.name && button('Use', null, () => use(network)))));
+    list.replaceChildren(rows.length ? table(['Network', ['Signal', 'right wide-only'], ['Channel', 'right wide-only'], 'Security', ['Access point', 'wide-only'], ''], rows)
+      : empty(result.running ? 'Listening to every channel…' : result.age === null ? 'Press “Scan” to look for networks. It does not cut the connection.' : 'There are no networks.'));
+  };
+  view.every(1000, refresh);
+}
+
+function settings(view) {
+  view.subtitle('settings.txt, on the microSD card');
+  const holder = h('div', {});
+  let old = null, text = '', isRaw = false;
+  const inputs = new Map();
+  const collect = () => {
+    if (isRaw) { text = holder.querySelector('textarea').value; return; }
+    for (const [field, input] of inputs) {
+      const value = input.value.trim();
+      const before = getSetting(text, field.name);
+      // An empty line means something only in some of them.
+      if (value || field.canBeEmpty && before !== null) text = setSetting(text, field.name, value);
+      else if (before) text = setSetting(text, field.name, null);
+    }
+  };
+  const draw = () => {
+    inputs.clear();
+    if (isRaw) {
+      const area = h('textarea', { rows: 28, spellcheck: 'false', 'aria-label': 'settings.txt' });
+      area.value = text;
+      holder.replaceChildren(h('section', { class: 'card' }, body(h('p', { class: 'muted' }, 'It has the passwords and the key: be careful with who sees the screen.'), h('br'), area)));
+      return;
+    }
+    const onsubmit = (event) => { event.preventDefault(); saving.click(); };
+    holder.replaceChildren(h('div', { class: 'grid' }, SETTINGS.map(({ title, note, fields }) => card(title, note && h('span', { class: 'muted small' }, note), body(h('form', { class: 'form', novalidate: true, onsubmit }, fields.map((field) => {
+      const input = h('input', { type: field.isSecret ? 'password' : 'text', value: getSetting(text, field.name) ?? '', autocomplete: field.isSecret ? 'new-password' : 'off', spellcheck: 'false' });
+      inputs.set(field, input);
+      const eye = field.isSecret && iconButton('Show or hide', 'eye', () => { input.type = input.type === 'password' ? 'text' : 'password'; });
+      const isAll = field.name === 'programs.startup' && getSetting(text, field.name) === null;
+      return h('label', { class: 'field' }, field.label, eye ? h('span', { class: 'secret' }, input, eye) : input,
+        field.hint && h('span', { class: 'hint' }, isAll ? 'Not chosen: all of them start.' : field.hint));
+    })))))));
+  };
+  const tab = (name, raw) => h('button', { type: 'button', role: 'tab', 'aria-selected': raw === isRaw, onclick(event) {
+    if (old === null || isRaw === raw) return;
+    collect();
+    isRaw = raw;
+    for (const other of event.currentTarget.parentElement.children) other.setAttribute('aria-selected', other === event.currentTarget);
+    draw();
+  } }, name);
+  const saving = button('Save', null, () => attempt(async () => {
+    if (old === null) return;
+    collect();
+    saving.disabled = true;
+    try { if (await saveSettings(old, text)) load(); } finally { saving.disabled = false; }
+  }), 'primary');
+  const load = () => attempt(async () => { old = text = decoder.decode(await board.ask('settings')); draw(); });
+  view.actions.append(h('div', { class: 'tabs', role: 'tablist' }, tab('Form', false), tab('Text', true)), saving);
+  view.main.append(holder);
+  load();
+}
+
+function update(view) {
+  view.subtitle('The kernel and the programs');
+  const state = h('div', {});
+  const list = h('div', {});
+  const send = async (chosen) => {
+    const kernel = chosen.find(({ name }) => /\.img$/i.test(name));
+    const own = chosen.filter(({ name }) => /^[\w-]{1,32}\.elf$/i.test(name));
+    if (!kernel && !own.length) return toast('Choose kernel8.img, programs that end in .elf, or both', 'bad');
+    const what = [kernel && `the kernel (${size(kernel.size)})`, own.length && `${own.length} ${own.length === 1 ? 'program' : 'programs'}`].filter(Boolean).join(' and ');
+    if (!await ask('Update the board?', `This installs ${what}. ${kernel ? 'The board restarts to try out the new kernel and, if this page cannot connect again, goes back to the previous one after 3 minutes.' : 'Those that are running start again.'}`, 'Update')) return;
+    await attempt(async () => {
+      if (kernel) {
+        if (kernel.size > WHOLE) throw new Error('A kernel cannot take up more than 1 MB');
+        const message = progress('Sending the kernel');
+        message.set(.4);
+        let answer;
+        try { answer = JSON.parse(decoder.decode(await board.ask('install', [], new Uint8Array(await kernel.arrayBuffer())))); } finally { message.end(); }
+        if (answer.new) await waitForTrial('kernel');
+        toast(answer.new ? 'The new kernel works, and is now the usual one' : 'The board already had this kernel');
+      }
+      if (own.length && await upload('/programs', own)) {
+        const { programs: all } = await board.json('programs');
+        for (const { name, state: how } of all) {
+          if (how !== 'running' || !own.some((file) => file.name.toLowerCase() === `${name}.elf`.toLowerCase())) continue;
+          await board.json('stop', name);
+          for (let i = 0; i < 30 && !await board.json('start', name).then(() => true, () => false); i++) await sleep(200);
+        }
+      }
+    });
+    show();
+  };
+  const zone = droppable(h('div', { class: 'drop' }, icon('update'), h('strong', {}, 'Drop kernel8.img and programs here'),
+    h('span', {}, '“make” leaves them in build/ and build/programs/'), button('Choose files', null, () => chooseFiles('.img,.elf', true, send), 'primary')), send);
+  view.main.append(card('Install', null, body(zone)), h('div', { class: 'grid' }, card('Kernel', null, body(state)), card('How it works', null, body(list))));
+  list.append(h('p', { class: 'muted' }, 'The card has room for two kernels. The new one takes the place of the one that is not used, and the board tries it out only once. If it hangs, fails or cannot be reached, the board goes back to the previous one by itself. The firmware of the Raspberry Pi has to be copied to the card by hand.'));
+  view.onstatus = () => state.replaceChildren(pairs([
+    ['Version', about?.version], ['State', status.trial.active ? badge(`new ${status.trial.subject} on trial`, 'warn') : badge('usual', 'good')],
+    ['Last error', status.trial.error || 'none'],
+  ]));
+  view.load(async () => { about ??= await board.json('about'); if (status) view.onstatus(); });
+}
+
+function logs(view) {
+  view.subtitle('The messages of the board');
+  const output = h('pre', { class: 'console', tabindex: 0 });
+  const filter = h('input', { type: 'search', placeholder: 'Filter', 'aria-label': 'Filter', oninput: () => draw() });
+  const list = h('aside', {});
+  let text = '', chosen = null, position = null, isAtEnd = true;
+  output.addEventListener('scroll', () => { isAtEnd = output.scrollHeight - output.scrollTop - output.clientHeight < 40; });
+
+  const draw = () => {
+    const wanted = filter.value.toLowerCase();
+    const lines = text.split('\n').filter((line) => !wanted || line.toLowerCase().includes(wanted));
+    output.replaceChildren(...lines.map((line, i) => {
+      const [, time = '', rest = ''] = /^(\[ *[\d.]+\] )?(.*)$/s.exec(line) ?? [];
+      const isAlert = /\*\*\*|\b(error|failed|panicked|lost)\b/i.test(rest);
+      const at = wanted ? rest.toLowerCase().indexOf(wanted) : -1;
+      const content = at < 0 ? [rest] : [rest.slice(0, at), h('mark', {}, rest.slice(at, at + wanted.length)), rest.slice(at + wanted.length)];
+      return h('span', { class: isAlert ? 'alert' : '' }, h('span', { class: 'time' }, time), content, i < lines.length - 1 ? '\n' : '');
+    }));
+    if (chosen === null && isAtEnd) output.scrollTop = output.scrollHeight;
+  };
+  const choose = async (number) => {
+    chosen = number;
+    for (const item of list.children) mark(item, item.dataset.number === String(number));
+    [text, position, isAtEnd] = ['', null, true];
+    draw();
+    if (number === null) return live();
+    await attempt(async () => {
+      const content = decoder.decode(await board.ask('log', [number]));
+      if (chosen !== number) return;
+      text = content;
+      draw();
+      output.scrollTop = output.scrollHeight;
+    });
+  };
+  let isBusy = false;
+  /** The first line of the answer has the next position and how many bytes are lost. */
+  const live = async () => {
+    if (chosen !== null || isBusy) return;
+    isBusy = true;
+    try {
+      for (;;) {
+        const isFirst = position === null;
+        const answer = decoder.decode(await board.ask('messages', [position ?? 0]));
+        if (chosen !== null) return;
+        const end = answer.indexOf('\n');
+        const [next, lost] = answer.slice(0, end).split(' ').map(Number);
+        // If it goes back, the board has restarted.
+        if (!isFirst && next < position) { [text, position] = ['', null]; continue; }
+        const more = answer.slice(end + 1);
+        if (lost && !isFirst) text += `(${lost} bytes lost)\n`;
+        position = next;
+        if (!more) return;
+        text = (text + more).slice(-300000);
+        draw();
+      }
+    } finally { isBusy = false; }
+  };
+  view.actions.append(button('Download', 'download', () => save(chosen === null ? 'messages.txt' : `log-${String(chosen).padStart(4, '0')}.txt`, utf8(text))));
+  view.main.append(h('section', { class: 'card' }, h('header', {}, h('h2', { class: 'grow' }, 'Messages'), h('div', {}, filter)), h('div', { class: 'logs' }, list, output)));
+  const item = (number, name, note) => {
+    const element = h('button', { type: 'button', onclick: () => choose(number) }, h('span', {}, name), h('span', { class: 'muted small' }, note));
+    element.dataset.number = number;
+    return element;
+  };
+  view.load(async () => {
+    const all = (await board.json('logs')).reverse();
+    list.replaceChildren(item(null, 'Live', 'now'), ...all.map(({ number, size: bytes }) => item(number, `Log ${number}`, size(bytes))));
+    mark(list.firstChild, true);
+  });
+  view.every(1000, live);
+}
+
+/* ---------- The page itself ---------- */
+
+let view = null;
+let shell = null;
+
+function closeView() {
+  for (const timer of view?.timers ?? []) clearInterval(timer);
+  if (view) view.isOver = true;
+}
+
+function show() {
+  if (!board.session) return;
+  if (!shell) buildShell();
+  closeView();
+  const [name, ...rest] = decodeURIComponent(location.hash.slice(1)).split('/');
+  const chosen = VIEWS[name] ? name : 'overview';
+  const { title, build } = VIEWS[chosen];
+  const main = h('main', {}), actions = h('div', { class: 'actions' }), subtitle = h('p', { class: 'muted' });
+  main.append(
+    h('div', { class: 'top' }, h('button', { class: 'menu plain', type: 'button', 'aria-label': 'Menu', onclick: (event) => { event.stopPropagation(); shell.side.classList.toggle('open'); } }, icon('menu')),
+      h('div', {}, h('h1', {}, title), subtitle), actions),
+    h('div', { class: 'banner bad hidden', id: 'offline' }, 'The board does not answer. Trying again…'),
+    h('div', { class: 'banner hidden', id: 'trial' }));
+  const own = view = {
+    main, actions, timers: [], isOver: false, onstatus: null,
+    subtitle: (text) => { subtitle.textContent = text; },
+    /** Runs something for the view, which may be over when it ends. */
+    load: (action) => action().catch((error) => own.isOver || report(error)),
+    every(ms, action) {
+      let isRunning = false;
+      const run = async () => {
+        if (isRunning || own.isOver || board.isLeaving || document.hidden) return;
+        isRunning = true;
+        try { await action(); } catch (error) { if (!own.isOver) report(error, true); } finally { isRunning = false; }
+      };
+      own.timers.push(setInterval(run, ms));
+      run();
+    },
+  };
+  for (const [other, link] of shell.links) mark(link, other === chosen);
+  shell.side.classList.remove('open');
+  shell.holder.replaceChildren(main);
+  document.title = `${title} · ZeroOS`;
+  build(own, rest.length ? `/${rest.join('/')}`.replace(/\/$/, '') : undefined);
+  own.every(2000, async () => {
+    await refreshStatus();
+    document.getElementById('offline')?.classList.add('hidden');
+    if (own.isOver) return;
+    showTrial();
+    own.onstatus?.();
+  });
+}
+
+/** `isRepeated`: it will be tried again soon. */
+function report(error, isRepeated = false) {
+  if (board.isLeaving) return;
+  if (error.kind === 'signed-out' || error.kind === 'rejected') return showLogin(explain(error));
+  if (error.kind === 'offline') return void document.getElementById('offline')?.classList.remove('hidden');
+  if (!isRepeated) toast(explain(error), 'bad');
+  else console.warn(error);
+}
+
+/** If somebody else is trying something out, or this page has moved. */
+function showTrial() {
+  const banner = document.getElementById('trial');
+  if (!banner) return;
+  const { active, subject, seconds } = status.trial;
+  banner.classList.toggle('hidden', !active);
+  if (active) {
+    banner.replaceChildren(h('span', { class: 'grow' }, `The new ${subject} on trial: the board goes back to the previous one in ${duration(seconds)}.`),
+      button('Keep', null, () => attempt(async () => { await board.json('confirm'); await refreshStatus(); showTrial(); }, `The new ${subject} ${subject === 'settings' ? 'are' : 'is'} now the usual one`), 'primary'));
+  }
+}
+
+function buildShell() {
+  const links = new Map(Object.entries(VIEWS).map(([name, { title, icon: picture }]) => [name, h('a', { href: `#${name}` }, icon(picture), title)]));
+  const side = h('aside', { class: 'side' }, h('div', { class: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), 'ZeroOS'), h('nav', {}, [...links.values()]),
+    h('footer', {}, button('Theme', 'theme', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')),
+      button('Restart', 'restart', restartBoard), button('Turn off', 'power', powerOff),
+      button('Sign out', 'leave', async () => { await board.ask('logout').catch(() => {}); showLogin(); })));
+  const holder = h('div', {});
+  holder.addEventListener('click', () => side.classList.remove('open'));
+  shell = { side, holder, links };
+  document.getElementById('app').replaceChildren(h('div', { class: 'shell' }, side, holder));
+}
+
+function showLogin(message = '') {
+  closeView();
+  view = shell = null;
+  board.forget();
+  document.title = 'ZeroOS';
+  const user = h('input', { name: 'username', autocomplete: 'username', required: true, autocapitalize: 'none', spellcheck: 'false' });
+  const password = h('input', { name: 'password', type: 'password', autocomplete: 'current-password', required: true });
+  const problem = h('p', { class: `banner bad ${message ? '' : 'hidden'}` }, message);
+  const enter = h('button', { class: 'primary', type: 'submit' }, 'Sign in');
+  document.getElementById('app').replaceChildren(h('div', { class: 'login' }, h('form', {
+    async onsubmit(event) {
+      event.preventDefault();
+      enter.disabled = true;
+      enter.replaceChildren(h('span', { class: 'spinner' }), 'Signing in…');
+      try {
+        await board.signInWith(user.value.trim(), password.value);
+        show();
+      } catch (error) {
+        problem.textContent = explain(error);
+        problem.classList.remove('hidden');
+        enter.disabled = false;
+        enter.replaceChildren('Sign in');
+        password.select();
+      }
+    },
+  }, h('header', {}, h('img', { src: '/icon.svg', alt: '' }), h('h1', {}, 'ZeroOS'), h('p', { class: 'muted' }, 'Manage your board')),
+    h('label', { class: 'field' }, 'User', user), h('label', { class: 'field' }, 'Password', password), problem, enter)));
+  user.focus();
+}
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem('theme', theme);
+}
+
+document.documentElement.dataset.theme = localStorage.getItem('theme') ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+window.addEventListener('hashchange', show);
+(async () => {
+  const saved = sessionStorage.getItem('identity');
+  if (!saved) return showLogin();
+  try {
+    await board.signIn(JSON.parse(saved));
+    show();
+  } catch (error) {
+    showLogin(error.kind === 'rejected' ? '' : explain(error));
+  }
+})();

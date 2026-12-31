@@ -219,6 +219,8 @@ pub struct Wifi {
     pending: VecDeque<Incoming>,
     own_address: [u8; 6],
     connection: Option<Connection>,
+    /// Scan going on while connected.
+    search: Option<Search>,
 }
 
 /// Packet that is not the response to a command.
@@ -226,6 +228,14 @@ enum Incoming {
     Event(Event),
     /// Ethernet frame.
     Frame(Vec<u8>),
+}
+
+/// Scan that does not hold up the connection.
+struct Search {
+    networks: Vec<Network>,
+    deadline: u64,
+    /// Once it is over, how it went.
+    end: Option<Result<(), Cause>>,
 }
 
 struct Connection {
@@ -255,6 +265,7 @@ impl Wifi {
             pending: VecDeque::new(),
             own_address: [0; 6],
             connection: None,
+            search: None,
         };
         let result = wifi.prepare(&regulations, country);
         if result.is_err() {
@@ -299,6 +310,7 @@ impl Wifi {
     /// It only listens: this way it can be done without knowing the country, which
     /// determines the channels and the power allowed for transmitting.
     pub fn scan(&mut self) -> Result<Vec<Network>, Error> {
+        self.pending.clear(); // from a previous scan
         self.start_scan().step("network scan")?;
         let mut networks = Vec::new();
         let deadline = timer::uptime_ms() + SCAN_TIMEOUT_MS;
@@ -320,6 +332,39 @@ impl Wifi {
         Ok(networks)
     }
 
+    /// Starts a scan that does not hold up the connection: it goes on while `receive_frame` is
+    /// called, and `take_networks` gives the result.
+    pub fn begin_scan(&mut self) {
+        let end = self.start_scan().err().map(Err);
+        self.search = Some(Search {
+            networks: Vec::new(),
+            deadline: timer::uptime_ms() + SCAN_TIMEOUT_MS,
+            end,
+        });
+    }
+
+    /// The networks found by `begin_scan`, from strongest to weakest, once it is over.
+    pub fn take_networks(&mut self) -> Option<Result<Vec<Network>, Error>> {
+        let is_over = self
+            .search
+            .as_ref()
+            .is_some_and(|search| search.end.is_some() || timer::uptime_ms() >= search.deadline);
+        let search = self.search.take_if(|_| is_over)?;
+        let result = search.end.unwrap_or(Err(Cause::NotReady));
+        let mut networks = search.networks;
+        networks.sort_by_key(|network| Reverse(network.signal));
+        Some(result.map(|()| networks).step("network scan"))
+    }
+
+    /// Strength of the signal of the network it is connected to, in dBm.
+    pub fn signal(&mut self) -> Option<i16> {
+        const GET_SIGNAL: u32 = 127;
+        // The answer goes in the place of the first number.
+        let value = self.command(GET_SIGNAL, false, &[0; 12]).ok()?;
+        let signal = i32::from_le_bytes(*value.first_chunk()?);
+        i16::try_from(signal).ok().filter(|signal| *signal < 0)
+    }
+
     fn start_scan(&mut self) -> Result<(), Cause> {
         const VERSION: u32 = 1;
         const START: u16 = 1;
@@ -331,7 +376,6 @@ impl Wifi {
         const CHANNEL_MS: u32 = 150;
 
         self.command(SET_PASSIVE_SCAN, true, &1u32.to_le_bytes())?;
-        self.pending.clear(); // from a previous scan
         let mut request = Vec::new();
         request.extend(VERSION.to_le_bytes());
         request.extend(START.to_le_bytes());
@@ -553,6 +597,7 @@ impl Wifi {
     fn disconnect(&mut self) {
         const LEAVING: u32 = 3;
         let address = self.connection.take().map(|c| c.access_address);
+        self.search = None;
         let mut request = Vec::from(LEAVING.to_le_bytes());
         request.extend(address.unwrap_or_default());
         request.extend([0; 2]);
@@ -580,6 +625,16 @@ impl Wifi {
                 | EVENT_DISASSOCIATED
                 | EVENT_DISASSOCIATED_BY_NETWORK
                 | EVENT_LINK => Err(Cause::Disconnected(event.reason)),
+                EVENT_SCAN_RESULT => {
+                    if let Some(search) = &mut self.search {
+                        match event.status {
+                            SCAN_PARTIAL => scan::add_results(&mut search.networks, &event.data),
+                            SCAN_DONE => search.end = Some(Ok(())),
+                            status => search.end = Some(Err(Cause::Refused(status as i32))),
+                        }
+                    }
+                    Ok(None)
+                }
                 _ => Ok(None),
             },
             Incoming::Frame(frame) => match frame.split_at_checked(ETHERNET_HEADER) {

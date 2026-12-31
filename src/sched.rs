@@ -13,6 +13,7 @@ use alloc::{
     alloc::{alloc, dealloc},
     boxed::Box,
     collections::{BinaryHeap, VecDeque},
+    vec::Vec,
 };
 use core::{
     alloc::Layout,
@@ -29,7 +30,11 @@ const SAVED_REGISTERS: usize = 14;
 const SAVED_X30: usize = 11;
 
 struct Task {
+    /// It is never repeated.
+    number: u64,
     name: &'static str,
+    /// How long it has been running, in units of `timer::now`.
+    busy: u64,
     /// What it has to run. `None` once it has started.
     entry: Option<Box<dyn FnOnce() + Send>>,
     /// Where its registers are saved while it is not running.
@@ -61,6 +66,8 @@ struct Scheduler {
     /// Live tasks. Both queues always have capacity for all of them, so that switching
     /// tasks never allocates memory.
     count: usize,
+    /// Number of the next task.
+    next_number: u64,
     cores: [Core; smp::CORES],
 }
 
@@ -72,6 +79,10 @@ struct Core {
     current: *mut Task,
     /// Saved registers of the idle loop in `run`.
     idle_stack_pointer: usize,
+    /// When `current` was chosen, and how long there has been any task before that, in units of
+    /// `timer::now`.
+    since: u64,
+    busy: u64,
 }
 
 struct Sleeper {
@@ -113,10 +124,13 @@ static SCHEDULER: Global = Global(UnsafeCell::new(Scheduler {
     sleeping: BinaryHeap::new(),
     finished: ptr::null_mut(),
     count: 0,
+    next_number: 1,
     cores: [Core {
         scheduling: false,
         current: ptr::null_mut(),
         idle_stack_pointer: 0,
+        since: 0,
+        busy: 0,
     }; smp::CORES],
 }));
 
@@ -179,7 +193,9 @@ pub fn spawn(name: &'static str, entry: impl FnOnce() + Send + 'static) -> bool 
     unsafe { (stack_pointer as *mut [usize; SAVED_REGISTERS]).write(registers) };
 
     let task = Box::new(Task {
+        number: 0,
         name,
+        busy: 0,
         entry: Some(Box::new(entry)),
         stack_pointer,
         tables: mmu::kernel_tables(),
@@ -302,6 +318,71 @@ pub fn must_leave() -> bool {
     })
 }
 
+/// What is known about a task, for whoever manages the board.
+pub struct TaskInfo {
+    pub number: u64,
+    pub name: &'static str,
+    pub state: TaskState,
+    /// How long it has been running, in units of `timer::now`.
+    pub busy: u64,
+    /// Address of the `must_leave` of `with_space`, or 0 if it is not running a program.
+    pub program: usize,
+}
+
+pub enum TaskState {
+    /// On this core.
+    Running(usize),
+    Ready,
+    Sleeping,
+}
+
+/// All the tasks, in the order they were created.
+pub fn tasks() -> Vec<TaskInfo> {
+    // Memory cannot be allocated inside: whatever is created in between is left out.
+    let count = with_scheduler(|scheduler| scheduler.count);
+    let mut tasks = Vec::with_capacity(count + 4);
+    with_scheduler(|scheduler| {
+        let now = timer::now();
+        let mut add = |task: *mut Task, state, extra| {
+            // SAFETY: those in the queues and the running ones are alive while it holds the lock.
+            if let Some(task) = unsafe { task.as_ref() }
+                && tasks.len() < tasks.capacity()
+            {
+                tasks.push(TaskInfo {
+                    number: task.number,
+                    name: task.name,
+                    state,
+                    busy: task.busy + extra,
+                    program: task.must_leave as usize,
+                });
+            }
+        };
+        for (number, core) in scheduler.cores.iter().enumerate() {
+            let elapsed = now.saturating_sub(core.since);
+            add(core.current, TaskState::Running(number), elapsed);
+        }
+        for &task in &scheduler.ready {
+            add(task, TaskState::Ready, 0);
+        }
+        for sleeper in &scheduler.sleeping {
+            add(sleeper.task, TaskState::Sleeping, 0);
+        }
+    });
+    tasks.sort_unstable_by_key(|task| task.number);
+    tasks
+}
+
+/// How long each core has been running tasks, in units of `timer::now`.
+pub fn busy() -> [u64; smp::CORES] {
+    with_scheduler(|scheduler| {
+        let now = timer::now();
+        scheduler.cores.map(|core| match core.current.is_null() {
+            true => core.busy,
+            false => core.busy + now.saturating_sub(core.since),
+        })
+    })
+}
+
 /// Called by the timer interrupt: the time slice of the current task is over. Returns when it
 /// is its turn again, and whether it has to leave the program it is running.
 pub fn on_tick() -> bool {
@@ -352,7 +433,7 @@ unsafe fn free_tasks(mut task: *mut Task) {
 
 impl Scheduler {
     /// Queues a new task. If there is no memory to make room for it, gives it back.
-    fn add(&mut self, task: Box<Task>) -> Option<Box<Task>> {
+    fn add(&mut self, mut task: Box<Task>) -> Option<Box<Task>> {
         let count = self.count + 1;
         if self.ready.try_reserve(count - self.ready.len()).is_err()
             || self
@@ -363,6 +444,8 @@ impl Scheduler {
             return Some(task);
         }
         self.count = count;
+        task.number = self.next_number;
+        self.next_number += 1;
         self.ready.push_back(Box::into_raw(task));
         None
     }
@@ -373,7 +456,13 @@ impl Scheduler {
     fn switch_to_next(&mut self, fate: Fate) -> Option<(*mut usize, usize)> {
         let core = smp::core_id();
         let previous = self.cores[core].current;
+        let now = timer::now();
+        let elapsed = now - self.cores[core].since;
+        self.cores[core].since = now;
         if !previous.is_null() {
+            self.cores[core].busy += elapsed;
+            // SAFETY: it is the running task.
+            unsafe { (*previous).busy += elapsed };
             match fate {
                 Fate::Ready => self.ready.push_back(previous),
                 Fate::Sleeping(deadline) => self.sleeping.push(Sleeper {
@@ -389,7 +478,7 @@ impl Scheduler {
             }
         }
 
-        self.wake_sleepers();
+        self.wake_sleepers(now);
         let next = self.ready.pop_front().unwrap_or(ptr::null_mut());
         self.cores[core].current = next;
         if next == previous {
@@ -416,8 +505,7 @@ impl Scheduler {
     }
 
     /// Moves to the queue the sleeping tasks that have to wake up.
-    fn wake_sleepers(&mut self) {
-        let now = timer::now();
+    fn wake_sleepers(&mut self, now: u64) {
         while self.sleeping.peek().is_some_and(|s| s.deadline <= now) {
             if let Some(sleeper) = self.sleeping.pop() {
                 self.ready.push_back(sleeper.task);

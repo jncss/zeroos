@@ -5,6 +5,7 @@ extern crate alloc;
 
 #[path = "../programs/src/abi.rs"]
 mod abi;
+mod admin;
 #[path = "../programs/src/calendar.rs"]
 mod calendar;
 mod chip;
@@ -23,6 +24,7 @@ mod hang;
 mod heap;
 mod i2c;
 mod irq;
+mod link;
 mod lock;
 mod log;
 mod mailbox;
@@ -97,7 +99,7 @@ extern "C" fn kernel_main() -> ! {
     let wifi_clock = mailbox::wifi_clock();
 
     println!();
-    println!("zeroos {}", env!("CARGO_PKG_VERSION"));
+    println!("ZeroOS {}", env!("CARGO_PKG_VERSION"));
     let cause = match (is_trial, restart::was_restarted()) {
         (true, _) => "restarted to try out this kernel",
         (false, true) => "restarted by itself",
@@ -134,6 +136,7 @@ extern "C" fn kernel_main() -> ! {
             // First of all: the log needs to know whether there is something on trial.
             trial::take_settings();
             assert!(sched::spawn("log", move || log::run(sd_clock)));
+            admin::start();
         }
         // In a separate task: programs must not wait for it.
         assert!(sched::spawn("wifi", move || start_wifi(wifi_clock)));
@@ -271,7 +274,10 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
                     network.name, network.channel, network.signal
                 );
                 (wait, rejections) = (MIN_WAIT_MS, 0);
-                match serve_network(&mut wifi, settings, &mut server) {
+                link::connected(&network, wifi.mac_address());
+                let result = serve_network(&mut wifi, settings, &mut server);
+                link::disconnected();
+                match result {
                     Ok(()) => return,
                     Err(error) => error,
                 }
@@ -358,15 +364,33 @@ fn attend_network(
                 Notice::BootTime(boot_time) => show_time(boot_time, zone),
                 Notice::Address(config) | Notice::FixedAddress(config) => {
                     println!("net: {notice}\nweb: http://{}/", config.address);
+                    if let Some(port) = admin::port() {
+                        println!("admin: http://{}:{port}/", config.address);
+                    }
                 }
                 notice => println!("net: {notice}"),
             }
         }
+        attend_link(wifi);
         if let Some(frame) = wifi.receive_frame(deadline.min(now + CHECK_MS))? {
             socket::with_host(|host| host.receive(&frame, timer::uptime_ms()));
         }
     }
     Ok(())
+}
+
+/// Does what is asked for in `link`.
+fn attend_link(wifi: &mut Wifi) {
+    let (is_scan_wanted, is_signal_wanted) = link::take_requests();
+    if is_scan_wanted {
+        wifi.begin_scan();
+    }
+    if let Some(result) = wifi.take_networks() {
+        link::scanned(result.map_err(|error| format!("{error}")));
+    }
+    if is_signal_wanted && let Some(signal) = wifi.signal() {
+        link::set_signal(signal);
+    }
 }
 
 /// What the web server shows and does.
@@ -418,11 +442,7 @@ impl Site for Board {
         if file == current {
             return Ok(None);
         }
-        let new = Settings::parse(file).map_err(|error| format!("{error}"))?;
-        let unknown = settings::unknown_lines(file);
-        if !unknown.is_empty() {
-            return Err(format!("these lines are not settings: {unknown:?}"));
-        }
+        let new = settings::check(file)?;
         // Whoever sends it would not be able to confirm it, nor to update the board any more.
         let key = Settings::parse(&current)
             .ok()

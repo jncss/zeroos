@@ -1,4 +1,4 @@
-//! Library for zeroos programs: `println!`, date and time, files, other programs, network, web
+//! Library for ZeroOS programs: `println!`, date and time, files, other programs, network, web
 //! pages, pins, I2C devices and dynamic memory.
 
 #![no_std]

@@ -221,6 +221,15 @@ impl<S: State> Hmac<S> {
 }
 
 /// The data is that of all the parts, one after another.
+pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
+    let mut hash = Hash::<Sha256>::new();
+    for part in parts {
+        hash.update(part);
+    }
+    hash.finish()
+}
+
+/// The data is that of all the parts, one after another.
 pub fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     Hmac::<Sha256>::new(key).digest(parts)
 }
@@ -244,6 +253,21 @@ pub fn password_key(password: &[u8], salt: &[u8]) -> [u8; 32] {
             }
         }
         part.copy_from_slice(&result[..part.len()]);
+    }
+    key
+}
+
+/// 32-byte key derived from a password (PBKDF2 with SHA-256). The more rounds, the longer it takes
+/// to try out passwords.
+pub fn slow_key(password: &[u8], salt: &[u8], rounds: u32) -> [u8; 32] {
+    let hmac = Hmac::<Sha256>::new(password);
+    let mut last = hmac.digest(&[salt, &1u32.to_be_bytes()]);
+    let mut key = last;
+    for _ in 1..rounds {
+        last = hmac.digest(&[&last]);
+        for (byte, other) in key.iter_mut().zip(last) {
+            *byte ^= other;
+        }
     }
     key
 }

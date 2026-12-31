@@ -21,7 +21,7 @@ use core::{
     net::Ipv4Addr,
     sync::atomic::{
         AtomicBool, AtomicUsize,
-        Ordering::{Acquire, Release},
+        Ordering::{AcqRel, Acquire, Release},
     },
 };
 
@@ -119,6 +119,8 @@ impl From<fat::Error> for abi::Error {
             | fat::Error::NotWritten
             | fat::Error::NotWritable => Self::Card,
             fat::Error::BadName => Self::Invalid,
+            // Programs cannot do anything that ends like this.
+            fat::Error::NotEmpty | fat::Error::Exists => Self::Forbidden,
             fat::Error::Full => Self::Full,
         }
     }
@@ -201,6 +203,7 @@ fn exception_class(syndrome: u64) -> u64 {
 pub struct Group {
     is_stopping: AtomicBool,
     running: AtomicUsize,
+    memory: AtomicUsize,
 }
 
 impl Group {
@@ -208,6 +211,7 @@ impl Group {
         Self {
             is_stopping: AtomicBool::new(false),
             running: AtomicUsize::new(0),
+            memory: AtomicUsize::new(0),
         }
     }
 
@@ -223,6 +227,16 @@ impl Group {
     /// How many programs it has now.
     pub fn running(&self) -> usize {
         self.running.load(Acquire)
+    }
+
+    /// Bytes that all of them take up.
+    pub fn memory(&self) -> usize {
+        self.memory.load(Acquire)
+    }
+
+    /// `sched::TaskInfo::program` of its tasks.
+    pub fn mark(&self) -> usize {
+        &raw const self.is_stopping as usize
     }
 
     /// Sleeps, unless it has to stop.
@@ -331,7 +345,10 @@ impl Process {
         // SAFETY: `run_until_exit` does not replace the address space.
         unsafe {
             sched::with_space(&mut self.space, &group.is_stopping, |space| {
-                running.run_until_exit(space)
+                group.memory.fetch_add(space.size(), AcqRel);
+                let exit = running.run_until_exit(space);
+                group.memory.fetch_sub(space.size(), AcqRel);
+                exit
             })
         }
     }
@@ -377,6 +394,19 @@ impl Running<'_> {
         Exit::Stopped
     }
 
+    /// Runs something that may change how much memory the program has, and takes note of it.
+    fn change_memory<R>(
+        &self,
+        space: &mut AddressSpace,
+        change: impl FnOnce(&mut AddressSpace) -> R,
+    ) -> R {
+        let before = space.size();
+        let result = change(space);
+        let memory = &self.group.memory;
+        memory.fetch_add(space.size().wrapping_sub(before), AcqRel);
+        result
+    }
+
     fn system_call(
         &mut self,
         space: &mut AddressSpace,
@@ -402,11 +432,13 @@ impl Running<'_> {
                 Ok(text.len())
             }
 
-            abi::ALLOCATE => space.allocate(a).map_err(|error| match error {
-                space::Error::NoMemory | space::Error::TooMany => abi::Error::NoMemory,
-                space::Error::BadAddress => abi::Error::Invalid,
+            abi::ALLOCATE => self.change_memory(space, |space| {
+                space.allocate(a).map_err(|error| match error {
+                    space::Error::NoMemory | space::Error::TooMany => abi::Error::NoMemory,
+                    space::Error::BadAddress => abi::Error::Invalid,
+                })
             }),
-            abi::FREE => check(space.free(a)),
+            abi::FREE => self.change_memory(space, |space| check(space.free(a))),
 
             abi::OPEN_FILE => {
                 let path = self.folder.to_read(&read_text(space, a, b)?)?;

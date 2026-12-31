@@ -196,7 +196,12 @@ impl Socket {
     /// Waits until at least a part of `data` can be queued. Returns how much.
     pub fn send(&self, data: &[u8]) -> Result<usize, Error> {
         // If the other end stops answering, the connection ends by itself.
-        wait(u64::MAX / 2, || {
+        self.send_within(data, u64::MAX / 2)
+    }
+
+    /// The same, for `limit_ms` at most.
+    pub fn send_within(&self, data: &[u8], limit_ms: u64) -> Result<usize, Error> {
+        wait(limit_ms, || {
             self.check(|connection| {
                 if !connection.is_open() {
                     return Some(Err(Error::Lost));

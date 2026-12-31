@@ -5,7 +5,7 @@ mod lines;
 use crate::{
     dns,
     net::{self, Config},
-    ntp,
+    ntp, tcp, web,
     zone::Zone,
 };
 use alloc::{format, string::String, vec::Vec};
@@ -19,7 +19,7 @@ pub const OLD_FILE: &str = "wifi.txt";
 pub const MISPLACED_FILE: &str = "system/settings.txt";
 
 /// Names of all the settings.
-const NAMES: [&str; 10] = [
+const NAMES: [&str; 13] = [
     "wifi.country",
     "wifi.ssid",
     "wifi.password",
@@ -30,6 +30,9 @@ const NAMES: [&str; 10] = [
     "time.zone",
     "programs.startup",
     "update.key",
+    "admin.port",
+    "admin.user",
+    "admin.password",
 ];
 
 /// Settings of the network, the time and the updates.
@@ -49,6 +52,14 @@ pub struct Settings {
     pub update_key: Option<String>,
 }
 
+/// Access to the administration page.
+// Without `Debug`, for the same reason.
+pub struct Admin {
+    pub port: u16,
+    pub user: String,
+    pub password: String,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Error {
     NotText,
@@ -61,6 +72,9 @@ pub enum Error {
     TimeServer,
     Zone,
     UpdateKey,
+    AdminPort,
+    AdminUser,
+    AdminPassword,
 }
 
 impl fmt::Display for Error {
@@ -78,6 +92,9 @@ impl fmt::Display for Error {
             Error::TimeServer => "\"time.ntp\" is not valid: it must be like pool.ntp.org",
             Error::Zone => "\"time.zone\" is unknown: it must be like Europe/Madrid",
             Error::UpdateKey => "\"update.key\" must be from 16 to 64 characters",
+            Error::AdminPort => "\"admin.port\" must be a number from 1 to 49151, and not 80",
+            Error::AdminUser => "\"admin.user\" must be from 1 to 32 characters",
+            Error::AdminPassword => "\"admin.password\" must be from 8 to 64 characters",
         })
     }
 }
@@ -126,6 +143,7 @@ impl Settings {
         if update_key.is_some_and(|key| !(16..=64).contains(&key.len())) {
             return Err(Error::UpdateKey);
         }
+        admin(file)?;
         Ok(Self {
             country,
             ssid: ssid.into(),
@@ -143,6 +161,48 @@ impl Settings {
 pub fn startup(file: &[u8]) -> Option<impl Iterator<Item = &str>> {
     let names = find(str::from_utf8(file).ok()?, "programs.startup")?.split(',');
     Some(names.map(str::trim).filter(|name| !name.is_empty()))
+}
+
+/// Access to the administration page, or `None` if there is no user or password: then there is no
+/// page. It does not depend on whether the rest is correct.
+pub fn admin(file: &[u8]) -> Result<Option<Admin>, Error> {
+    const DEFAULT_PORT: u16 = 88;
+    let text = str::from_utf8(file).map_err(|_| Error::NotText)?;
+    let optional = |key| find(text, key).filter(|value| !value.is_empty());
+    let port = match optional("admin.port") {
+        Some(port) => port.parse().map_err(|_| Error::AdminPort)?,
+        None => DEFAULT_PORT,
+    };
+    if !(1..tcp::FIRST_FREE_PORT).contains(&port) || port == web::PORT {
+        return Err(Error::AdminPort);
+    }
+    let (user, password) = match (optional("admin.user"), optional("admin.password")) {
+        (None, None) => return Ok(None),
+        (None, _) => return Err(Error::AdminUser),
+        (_, None) => return Err(Error::AdminPassword),
+        (Some(user), Some(password)) => (user, password),
+    };
+    if user.chars().count() > 32 {
+        return Err(Error::AdminUser);
+    }
+    if !(8..=64).contains(&password.chars().count()) {
+        return Err(Error::AdminPassword);
+    }
+    Ok(Some(Admin {
+        port,
+        user: user.into(),
+        password: password.into(),
+    }))
+}
+
+/// Whether the board can use a file, and every line of it. Otherwise, returns the reason.
+pub fn check(file: &[u8]) -> Result<Settings, String> {
+    let settings = Settings::parse(file).map_err(|error| format!("{error}"))?;
+    let unknown = unknown_lines(file);
+    match unknown.is_empty() {
+        true => Ok(settings),
+        false => Err(format!("these lines are not settings: {unknown:?}")),
+    }
 }
 
 /// Tells which settings are different in another file, one per line, without their values.

@@ -10,7 +10,7 @@
 
 use super::{
     ATTRIBUTE_DIRECTORY, ATTRIBUTE_LONG_NAME, ENTRY_SIZE, Entry, Error, FIRST_YEAR,
-    MAX_DIRECTORY_SIZE, Release, Run, Volume, lowercase, parse_entries, u32_at,
+    MAX_DIRECTORY_SIZE, Release, Run, Volume, lowercase, names, parse_entries, u32_at,
 };
 use crate::{
     calendar::{DAY, Date, days_until},
@@ -83,6 +83,111 @@ impl Volume {
         self.forget_free_count()?;
         directory.remove(self, old.position)?;
         self.free(&runs)
+    }
+
+    pub(super) fn remove_directory(&mut self, path: &str) -> Result<(), Error> {
+        let (mut directory, _, old) = self.find_to_change(path)?;
+        let old = old.ok_or(Error::NotFound)?;
+        if !old.is_directory {
+            return Err(Error::NotADirectory);
+        }
+        if !self.entries(old.first_cluster)?.is_empty() {
+            return Err(Error::NotEmpty);
+        }
+        let runs = self.runs(old.first_cluster, self.cluster_limit as usize)?;
+        self.forget_free_count()?;
+        directory.remove(self, old.position)?;
+        self.free(&runs)
+    }
+
+    /// First the new name is written, and then the old one is removed: at no time is it without
+    /// a name.
+    pub(super) fn rename(&mut self, from: &str, to: &str, can_replace: bool) -> Result<(), Error> {
+        // A directory cannot be moved inside itself.
+        let (from_names, to_names) = (names(from), names(to));
+        if from_names.zip(to_names).all(|(from, to)| from == to)
+            && names(to).count() > names(from).count()
+        {
+            return Err(Error::BadName);
+        }
+        let (mut source, _, old) = self.find_to_change(from)?;
+        let old = old.ok_or(Error::NotFound)?;
+        let (mut target, name, existing) = self.find_to_change(to)?;
+        let is_same_directory = source.first_cluster() == target.first_cluster();
+        // Only the capital letters change.
+        let is_itself = is_same_directory
+            && existing
+                .as_ref()
+                .is_some_and(|existing| existing.position == old.position);
+        let existing = existing.filter(|_| !is_itself);
+        let mut replaced = Vec::new();
+        if let Some(existing) = &existing {
+            if !can_replace || existing.is_directory || old.is_directory {
+                return Err(Error::Exists);
+            }
+            if existing.first_cluster != 0 {
+                replaced = self.runs(existing.first_cluster, self.cluster_limit as usize)?;
+            }
+        } else if !is_name(name) {
+            return Err(Error::BadName);
+        }
+
+        // Everything but the name: attributes, dates, where it is and size.
+        let mut raw = [0; ENTRY_SIZE];
+        raw.copy_from_slice(&source.data[old.position..][..ENTRY_SIZE]);
+        let position = match &existing {
+            Some(existing) => existing.position,
+            None => target.insert(self, name)?,
+        };
+        let entry = &mut target.data[position..][..ENTRY_SIZE];
+        entry[11] = raw[11];
+        entry[13..].copy_from_slice(&raw[13..]);
+        target.write(self)?;
+        if old.is_directory && !is_same_directory {
+            self.set_parent(old.first_cluster, target.first_cluster())?;
+        }
+        if is_same_directory {
+            source = target;
+        }
+        source.old.clone_from(&source.data);
+        source.remove(self, old.position)?;
+        if !replaced.is_empty() {
+            self.forget_free_count()?;
+            self.free(&replaced)?;
+        }
+        Ok(())
+    }
+
+    /// Changes the directory that contains another one, as noted in its second entry.
+    fn set_parent(&mut self, directory: u32, parent: u32) -> Result<(), Error> {
+        let runs = self.runs(directory, 1)?;
+        let mut data = self.read_runs(&runs, 0, 1)?;
+        let entry = &mut data[ENTRY_SIZE..][..ENTRY_SIZE];
+        if !entry.starts_with(b".. ") {
+            return Err(Error::Corrupt);
+        }
+        let parent = if parent == self.root { 0 } else { parent };
+        set_content(entry, parent, 0);
+        self.write_runs(&runs, 0, &data)
+    }
+
+    /// See `fat::usage`.
+    pub(super) fn usage(&mut self) -> Result<(u64, u64), Error> {
+        const BLOCKS: u32 = 64;
+        const ENTRIES: u32 = BLOCKS * BLOCK as u32 / 4;
+        let mut free = 0;
+        let mut table = vec![0; BLOCKS as usize * BLOCK];
+        for start in (0..self.cluster_limit).step_by(ENTRIES as usize) {
+            let entries = ENTRIES.min(self.cluster_limit - start) as usize;
+            let part = &mut table[..(entries * 4).next_multiple_of(BLOCK)];
+            self.card
+                .read(self.table_start + start / (BLOCK as u32 / 4), part)?;
+            let part = part.as_chunks::<4>().0.iter().take(entries);
+            let is_free = |entry: &&[u8; 4]| u32::from_le_bytes(**entry) & CLUSTER_BITS == 0;
+            free += part.filter(is_free).count() as u64;
+        }
+        let size = self.cluster_size() as u64;
+        Ok((u64::from(self.cluster_limit - 2) * size, free * size))
     }
 
     /// Frees all the clusters of a file, which must no longer be in any directory.
@@ -191,9 +296,6 @@ impl Volume {
         path: &'a str,
     ) -> Result<(Directory, &'a str, Option<Entry>), Error> {
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
-        if !is_name(name) {
-            return Err(Error::BadName);
-        }
         if !self.is_mirrored {
             return Err(Error::NotWritable);
         }
@@ -205,6 +307,10 @@ impl Volume {
         let old = parse_entries(&directory.data)?
             .into_iter()
             .find(|entry| lowercase(&entry.name) == lowercase(name));
+        // One created by another system may have any name.
+        if old.is_none() && !is_name(name) {
+            return Err(Error::BadName);
+        }
         Ok((directory, name, old))
     }
 
@@ -374,6 +480,10 @@ impl Directory {
         })
     }
 
+    fn first_cluster(&self) -> u32 {
+        self.runs.first().map_or(0, |run| run.first)
+    }
+
     /// Adds an entry for a file that did not exist, without content yet. Returns its
     /// position.
     fn insert(&mut self, volume: &mut Volume, name: &str) -> Result<usize, Error> {
@@ -477,14 +587,19 @@ fn end(directory: &[u8]) -> usize {
     count * ENTRY_SIZE
 }
 
-/// Only the characters that have no problems in any system. In particular, a name cannot
-/// lead to another directory.
+/// Whether the file system allows it for something new. In particular, a name cannot lead to
+/// another directory.
 fn is_name(name: &str) -> bool {
-    let is_valid = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte);
-    (1..=255).contains(&name.len())
-        && name.bytes().all(is_valid)
-        && !name.starts_with('.')
-        && !name.ends_with('.')
+    let is_valid = |letter: char| !letter.is_control() && !"\"*/:<>?\\|".contains(letter);
+    (1..=255).contains(&name.encode_utf16().count())
+        && name.chars().all(is_valid)
+        && !name.starts_with(['.', ' '])
+        && !name.ends_with(['.', ' '])
+}
+
+/// Characters that a short name can have without problems in any system.
+fn is_simple(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"-_".contains(&byte)
 }
 
 /// Entries for a new name: the pieces of the long name, if needed, and the file itself.
@@ -543,7 +658,7 @@ fn short_name(name: &str) -> Option<([u8; 11], u8)> {
     for (part, max, lowercase) in [(base, 8, 0x08), (extension, 3, 0x10)] {
         let has = |test: fn(&u8) -> bool| part.as_bytes().iter().any(test);
         let is_mixed = has(u8::is_ascii_lowercase) && has(u8::is_ascii_uppercase);
-        if part.len() > max || part.contains('.') || is_mixed {
+        if part.len() > max || !part.bytes().all(is_simple) || is_mixed {
             return None;
         }
         if has(u8::is_ascii_lowercase) {
@@ -557,7 +672,15 @@ fn short_name(name: &str) -> Option<([u8; 11], u8)> {
 fn numbered_name(name: &str, number: u32) -> [u8; 11] {
     let (base, extension) = name.rsplit_once('.').unwrap_or((name, ""));
     let number = format!("~{number}");
-    let base: String = base.chars().filter(|&letter| letter != '.').collect();
+    let simple = |part: &str| -> String {
+        let letters = part.chars().filter(|letter| !". ".contains(*letter));
+        let simple = letters.map(|letter| match u8::try_from(letter) {
+            Ok(byte) if is_simple(byte) => letter,
+            _ => '_',
+        });
+        simple.collect()
+    };
+    let (base, extension) = (simple(base), simple(extension));
     let base = &base[..base.len().min(8 - number.len())];
     pack(
         &format!("{base}{number}"),

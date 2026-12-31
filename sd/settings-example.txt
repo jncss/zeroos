@@ -26,3 +26,10 @@ wifi.password=your-password
 # Optional: key to update the board over the network. "make key" creates it. Without this
 # line, the board does not accept updates.
 #update.key=
+
+# Optional: web page to manage the board, at http://<address of the board>:88/. It needs a user and
+# a password, from 8 to 64 characters. Without them, there is no page.
+#admin.user=admin
+#admin.password=
+# Also optional: another port, from 1 to 49151 except 80.
+#admin.port=88

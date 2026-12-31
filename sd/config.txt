@@ -1,4 +1,4 @@
-# Bare-metal boot of zeroos on the Raspberry Pi Zero 2 W
+# Bare-metal boot of ZeroOS on the Raspberry Pi Zero 2 W
 #
 # `make` also creates tryboot.txt from this file, with the other kernel (see src/trial.rs).
 # "kernel" must be within the first 512 bytes.

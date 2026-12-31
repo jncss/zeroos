@@ -1,4 +1,4 @@
-# zeroos
+# ZeroOS
 
 **English** · [Català](README.ca.md) · [Español](README.es.md)
 
@@ -33,7 +33,7 @@ Everything is laid out like this:
     programs/                                        your programs
     system/                                          the kernel and its files
 
-To update zeroos, replace the `system` directory. Now and then, `config.txt` or the example
+To update ZeroOS, replace the `system` directory. Now and then, `config.txt` or the example
 programs may also change.
 
 The text should show up on the screen, with the list of files on the microSD card, and the
@@ -71,6 +71,9 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/tcp.rs`       | TCP connections                                              |
 | `src/socket.rs`    | Network connections of the programs                          |
 | `src/web.rs`       | Web server: state, updates, programs, files and log          |
+| `src/admin.rs`     | Web page to manage the board                                 |
+| `src/admin/`       | The page, what it can ask for, and its files                 |
+| `src/link.rs`      | State of the Wi-Fi connection and scans                      |
 | `src/dns.rs`       | Looking up the address of an internet name                   |
 | `src/ntp.rs`       | Asking an internet server for the time                       |
 | `src/clock.rs`     | Date and time                                                |
@@ -460,6 +463,50 @@ not find it and the change is undone.
 
 The file is sent encrypted with the key, as it has the password of the network. The command
 shows which settings change, but not their values.
+
+## Administration page
+
+The board has a web page to manage it from any browser. To turn it on, add a user and a password,
+from 8 to 64 characters, to `settings.txt`:
+
+    admin.user=admin
+    admin.password=...
+
+Then open `http://192.168.1.42:88/`, with the address of the board: it shows it on the screen when
+it starts. For another port, from 1 to 49151 except 80, there is `admin.port`. Without a user and a
+password there is no page.
+
+| Section  | What it is for                                                                  |
+| -------- | ------------------------------------------------------------------------------- |
+| Overview | State of the board: load, memory, temperature, card, network                    |
+| Programs | Starting, stopping, adding and removing them, and which start by themselves    |
+| Files    | Uploading, downloading, editing, renaming and removing what is on the card      |
+| Wi-Fi    | The current connection, and the networks nearby                                 |
+| Settings | `settings.txt`, as a form or as text                                            |
+| Update   | Installing a kernel and programs                                                |
+| Logs     | The messages as they come out, and the logs on the card                         |
+
+It can also restart the board and turn it off; to start it again, unplug it and plug it in.
+
+A new kernel and new settings are on trial, as with `make update`: the board restarts, and the page
+confirms them by itself if it can sign in again. Otherwise, the board goes back to the previous ones
+after 3 minutes. If the address or the port changes, the page gives the link to the new one, where
+you have to sign in and press "Keep". Which programs start by themselves is saved without a restart.
+
+What the board needs to start can be read but not changed in "Files": the `system` directory, the
+files of the firmware and `settings.txt`, which is changed in "Settings".
+If the power goes out just while something is being renamed, it may be left with both names. Nothing
+is lost, but check the card on a computer (`fsck.fat` or `chkdsk`) before removing either of them.
+
+The page is part of the kernel, and does not use HTTPS. Instead, the password never goes over the
+network: the browser only proves that it knows it, and both ends get a key from it to encrypt and
+sign everything they ask and answer. After 5 wrong passwords from the same address, it has to wait
+for 30 seconds, and a session ends after 10 minutes without use. Even so:
+
+- Whoever records a sign-in can try out passwords on their own computer. Choose a long one.
+- Without HTTPS, the browser cannot know whether somebody on the network has changed the page before
+  it arrives. Use it only on a network that you trust, and do not open the port to the internet.
+- Whoever has the card can read the password, like the one of the Wi-Fi.
 
 ## Log
 

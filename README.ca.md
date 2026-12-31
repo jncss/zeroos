@@ -1,4 +1,4 @@
-# zeroos
+# ZeroOS
 
 [English](README.md) · **Català** · [Español](README.es.md)
 
@@ -35,7 +35,7 @@ Tot queda ordenat així:
     programs/                                        els teus programes
     system/                                          el kernel i els seus fitxers
 
-Per actualitzar zeroos, substitueix la carpeta `system`. De tant en tant també poden canviar
+Per actualitzar ZeroOS, substitueix la carpeta `system`. De tant en tant també poden canviar
 el `config.txt` o els programes d'exemple.
 
 Ha de sortir el text a la pantalla, amb la llista de fitxers de la microSD, i el LED
@@ -73,6 +73,9 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/tcp.rs`       | Connexions TCP                                                |
 | `src/socket.rs`    | Connexions de xarxa dels programes                            |
 | `src/web.rs`       | Servidor web: estat, programes, fitxers i registre            |
+| `src/admin.rs`     | Pàgina web per administrar la placa                          |
+| `src/admin/`       | La pàgina, el que pot demanar i els seus fitxers             |
+| `src/link.rs`      | Estat de la connexió Wi-Fi i cerques de xarxes               |
 | `src/dns.rs`       | Cerca de l'adreça d'un nom d'internet                         |
 | `src/ntp.rs`       | Petició de l'hora a un servidor d'internet                    |
 | `src/clock.rs`     | Data i hora                                                   |
@@ -463,6 +466,51 @@ canvi es desfà.
 
 El fitxer s'envia xifrat amb la clau, perquè conté la contrasenya de la xarxa. L'ordre mostra
 quins paràmetres canvien, però no els valors.
+
+## Pàgina d'administració
+
+La placa té una pàgina web per administrar-la des de qualsevol navegador. Per activar-la, afegeix un
+usuari i una contrasenya, de 8 a 64 caràcters, a `settings.txt`:
+
+    admin.user=admin
+    admin.password=...
+
+Després obre `http://192.168.1.42:88/`, amb l'adreça de la placa: la mostra a la pantalla quan
+arrenca. Per a un altre port, de l'1 al 49151 excepte el 80, hi ha `admin.port`. Sense usuari i
+contrasenya no hi ha pàgina.
+
+| Apartat  | Per a què serveix                                                               |
+| -------- | ------------------------------------------------------------------------------- |
+| Overview | Estat de la placa: càrrega, memòria, temperatura, targeta, xarxa                |
+| Programs | Engegar-los, aturar-los, afegir-ne, treure'n i triar quins arrenquen sols       |
+| Files    | Pujar, baixar, editar, canviar de nom i esborrar el que hi ha a la targeta      |
+| Wi-Fi    | La connexió actual i les xarxes properes                                        |
+| Settings | `settings.txt`, com a formulari o com a text                                    |
+| Update   | Instal·lar un kernel i programes                                                |
+| Logs     | Els missatges a mesura que surten, i els registres de la targeta                |
+
+També pot reiniciar la placa i apagar-la; per tornar-la a engegar, desendolla-la i endolla-la.
+
+Un kernel nou i una configuració nova queden a prova, com amb `make update`: la placa es reinicia, i
+la pàgina els confirma sola si pot tornar a entrar. Si no, la placa torna als anteriors al cap de 3
+minuts. Si canvia l'adreça o el port, la pàgina dona l'enllaç nou, on has d'entrar i prémer "Keep".
+Els programes que arrenquen sols es desen sense reiniciar.
+
+El que la placa necessita per arrencar es pot llegir però no canviar a "Files": la carpeta `system`,
+els fitxers del firmware i `settings.txt`, que es canvia a "Settings".
+Si se'n va el corrent just mentre es canvia un nom, el fitxer pot quedar amb tots dos. No es perd res,
+però revisa la targeta en un ordinador (`fsck.fat` o `chkdsk`) abans d'esborrar-ne cap.
+
+La pàgina forma part del kernel, i no fa servir HTTPS. En lloc d'això, la contrasenya no viatja mai
+per la xarxa: el navegador només demostra que la sap, i tots dos extrems en treuen una clau per xifrar
+i signar tot el que es demanen i es responen. Després de 5 contrasenyes dolentes des de la mateixa
+adreça, ha d'esperar 30 segons, i una sessió s'acaba al cap de 10 minuts sense fer-se servir. Tot i
+així:
+
+- Qui enregistri una entrada pot provar contrasenyes al seu ordinador. Tria'n una de llarga.
+- Sense HTTPS, el navegador no pot saber si algú de la xarxa ha canviat la pàgina abans d'arribar-hi.
+  Fes-la servir només en una xarxa de confiança, i no obris el port a internet.
+- Qui tingui la targeta pot llegir la contrasenya, com la de la Wi-Fi.
 
 ## Registre
 

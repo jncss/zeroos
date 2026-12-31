@@ -486,12 +486,12 @@ pub fn page(rows: &[(&str, String)]) -> String {
          <html lang=\"en\">\n\
          <meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width\">\n\
-         <title>zeroos</title>\n\
+         <title>ZeroOS</title>\n\
          <style>\n\
          body {{ font-family: sans-serif; margin: 2em; }}\n\
          th {{ text-align: left; padding-right: 2em; }}\n\
          </style>\n\
-         <h1>zeroos</h1>\n\
+         <h1>ZeroOS</h1>\n\
          <table>\n\
          {table}\
          </table>\n\

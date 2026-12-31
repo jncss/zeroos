@@ -87,10 +87,16 @@ impl Folder {
 
     fn to_write(&self, path: &str) -> Result<String, abi::Error> {
         let path = self.absolute(path);
-        match self.depth(&path) {
-            // Not in directories inside it, which are not counted in the limits.
-            Some(1) => Ok(path),
-            _ => Err(abi::Error::Forbidden),
+        // Not in directories inside it, which are not counted in the limits.
+        if self.depth(&path) != Some(1) {
+            return Err(abi::Error::Forbidden);
+        }
+        // Only the characters that have no problems anywhere.
+        let name = path.rsplit('/').next().unwrap_or_default();
+        let is_valid = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte);
+        match name.bytes().all(is_valid) {
+            true => Ok(path),
+            false => Err(fat::Error::BadName.into()),
         }
     }
 

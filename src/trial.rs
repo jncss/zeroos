@@ -17,7 +17,7 @@ use alloc::{format, string::String, vec::Vec};
 use core::{
     fmt,
     sync::atomic::{
-        AtomicU32,
+        AtomicU32, AtomicU64,
         Ordering::{AcqRel, Acquire, Release},
     },
 };
@@ -29,7 +29,7 @@ const TRIAL_CONFIG: &str = "tryboot.txt";
 const KERNELS: [&str; 2] = ["system/kernel-a.img", "system/kernel-b.img"];
 /// Text of `system/trial.txt`. The firmware gives it to the kernel on trial, which is how
 /// it knows that it is.
-const MARK: &str = "zeroos.trial";
+pub const MARK: &str = "zeroos.trial";
 
 const NEW_SETTINGS: &str = "system/settings-new.txt";
 
@@ -50,6 +50,9 @@ const CONFIRMING: u32 = 3;
 /// The trial has ended without being confirmed.
 const EXPIRED: u32 = 4;
 static STATE: AtomicU32 = AtomicU32::new(USUAL);
+
+/// When the trial ends, in milliseconds since the board started.
+static END: AtomicU64 = AtomicU64::new(0);
 
 /// Settings that this start is trying out.
 static TRIED_SETTINGS: Mutex<Option<Vec<u8>>> = Mutex::new(None);
@@ -208,8 +211,33 @@ pub fn restart() -> Result<(), Error> {
     })
 }
 
+/// Turns off the board, in another task.
+pub fn power_off() -> Result<(), Error> {
+    start_task(|| {
+        println!("update: turning off; to start again, unplug the board and plug it in");
+        prepare_to_leave();
+        restart::power_off()
+    })
+}
+
+/// Changes the settings file without trying it out. What it changes must have no risk.
+pub fn write_settings(file: &[u8], time: Option<u64>) -> Result<(), Error> {
+    if !is_idle() {
+        return Err(Error::Busy);
+    }
+    let result = fat::write(settings::FILE, file, time);
+    result
+        .map(|_| ())
+        .map_err(|error| Error::Card(settings::FILE, error))
+}
+
 /// Restarts the board, leaving time to read the screen and to say goodbye to the network.
 fn restart_board() -> ! {
+    prepare_to_leave();
+    restart::restart()
+}
+
+fn prepare_to_leave() {
     sched::sleep_ms(READING_MS);
     restart::announce();
     sched::sleep_ms(LEAVING_MS);
@@ -217,7 +245,6 @@ fn restart_board() -> ! {
         println!("log: {error}");
     }
     fatal::close();
-    restart::restart()
 }
 
 /// Starts a task that ends up restarting the board, unless there is an error.
@@ -328,8 +355,7 @@ pub fn status() -> String {
         INSTALLING => "installing",
         _ => "trial",
     };
-    let error = LAST_ERROR.with(|error| error.clone());
-    let error = error.map(|error| format!("error={error}\n"));
+    let error = last_error().map(|error| format!("error={error}\n"));
     format!("state={state}\n{}", error.unwrap_or_default())
 }
 
@@ -346,8 +372,24 @@ pub fn is_on_trial() -> bool {
     !matches!(STATE.load(Acquire), USUAL | INSTALLING)
 }
 
+/// Why the last kernel could not be installed.
+pub fn last_error() -> Option<String> {
+    LAST_ERROR.with(|error| error.clone())
+}
+
+/// Seconds left to confirm what is on trial.
+pub fn seconds_left() -> u64 {
+    END.load(Acquire).saturating_sub(timer::uptime_ms()) / 1000
+}
+
+/// Whether the board is about to restart or to be turned off.
+pub fn is_installing() -> bool {
+    STATE.load(Acquire) == INSTALLING
+}
+
 /// Notes that there is something on trial. `watch` must run from then on.
 pub fn begin() {
+    END.store(timer::uptime_ms() + TRIAL_MS, Release);
     STATE.store(ON_TRIAL, Release);
 }
 
@@ -362,7 +404,6 @@ pub fn watch() {
         "trial: new {subject}; unless confirmed, in {} s the board goes back to the usual {subject}",
         TRIAL_MS / 1000
     );
-    let end = timer::uptime_ms() + TRIAL_MS;
     loop {
         if !is_on_trial() {
             // From now on, only if the restarts can be counted.
@@ -372,7 +413,7 @@ pub fn watch() {
             return println!("trial: new {subject} confirmed");
         }
         // It does not leave it halfway through confirming.
-        if timer::uptime_ms() >= end && change_state(ON_TRIAL, EXPIRED) {
+        if timer::uptime_ms() >= END.load(Acquire) && change_state(ON_TRIAL, EXPIRED) {
             break;
         }
         sched::sleep_ms(1000);

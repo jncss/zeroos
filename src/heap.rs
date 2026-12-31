@@ -11,6 +11,7 @@ use core::{
     alloc::{GlobalAlloc, Layout},
     cell::UnsafeCell,
     ptr,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 
 /// Blocks go from 2^5 = 32 bytes to 2^27 = 128 MB.
@@ -24,6 +25,8 @@ const RESERVE: usize = 32 << 20;
 /// Blocks larger than this one (64 KB) never come from the reserve either. Only the content
 /// of files needs them, and whoever requests it knows what to do if there is none.
 const MAX_RESERVED_ORDER: usize = 16;
+
+static TOTAL: AtomicUsize = AtomicUsize::new(0);
 
 /// The first 2 MB belong to the kernel (linker.ld checks it).
 const START: usize = 2 << 20;
@@ -87,6 +90,12 @@ pub fn init(end: usize) {
             address += 1 << order;
         }
     });
+    TOTAL.store(free_bytes(), Relaxed);
+}
+
+/// Bytes there were at the beginning.
+pub fn total_bytes() -> usize {
+    TOTAL.load(Relaxed)
 }
 
 /// Bytes left free. They may be spread over many blocks.
