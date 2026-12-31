@@ -39,6 +39,7 @@ mod tcp;
 mod timer;
 mod trial;
 mod uart;
+mod update;
 mod web;
 mod wifi;
 mod wpa;
@@ -58,7 +59,9 @@ use core::{
 };
 use net::Notice;
 use process::Process;
-use settings::{Settings, TrialTest};
+use settings::Settings;
+use update::Guard;
+use web::Site;
 use wifi::Wifi;
 use zone::Zone;
 
@@ -125,6 +128,7 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     println!("cores running: {} of {}", smp::start(), smp::CORES);
 
     if is_trial {
+        trial::begin();
         assert!(sched::spawn("trial", trial::watch));
     }
     assert!(sched::spawn("led", blink));
@@ -138,7 +142,6 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
         if let Err(error) = card.and_then(|()| start_programs()) {
             println!("microSD: {error}");
         }
-        test_trial(is_trial);
     }));
     sched::run()
 }
@@ -242,63 +245,6 @@ fn show_card(clock: Option<u32>, is_trial: bool) -> Result<(), fat::Error> {
     Ok(())
 }
 
-/// Does the test of the kernel on trial that is asked for in the settings, if any. Only
-/// after plugging in the board: otherwise it would never end.
-fn test_trial(is_trial: bool) {
-    const WAIT_MS: u64 = 20_000;
-    let file = fat::read(settings::FILE).unwrap_or_default();
-    let test = match settings::trial_test(&file) {
-        Ok(Some(test)) => test,
-        Ok(None) => return,
-        Err(()) => return println!("trial: \"update.test\" must be wait, hang or copy"),
-    };
-    if is_trial {
-        sched::sleep_ms(WAIT_MS);
-        match test {
-            TrialTest::Wait => {}
-            TrialTest::Hang => {
-                panic!("stopped on purpose by update.test; the watchdog must restart the board")
-            }
-            TrialTest::Copy => {
-                if let Err(error) = trial::confirm() {
-                    println!("trial: {error}");
-                }
-            }
-        }
-    } else if restart::was_restarted() {
-        println!("trial: test finished; this is the usual kernel");
-    } else {
-        println!("trial: the test starts in {} s", WAIT_MS / 1000);
-        sched::sleep_ms(WAIT_MS);
-        if test == TrialTest::Copy
-            && let Err(error) = copy_kernel()
-        {
-            return println!("trial: {error}");
-        }
-        println!("trial: {}", trial::start());
-    }
-}
-
-/// Writes a copy of the usual kernel in the place of the other one.
-fn copy_kernel() -> Result<(), trial::Error> {
-    let (usual, spare) = (trial::kernel_path(false)?, trial::spare_kernel()?);
-    println!("trial: copying {usual} to {spare}; do not worry if the power is cut");
-    let image = fat::read(&usual).map_err(|error| trial::Error::Kernel(usual, error))?;
-    // Only what changes is written, and it may already be the same kernel: first, the
-    // opposite is written.
-    let opposite: Vec<u8> = image.iter().map(|byte| !byte).collect();
-    for content in [&opposite, &image] {
-        let start = timer::uptime_ms();
-        trial::install(content)?;
-        let elapsed = timer::uptime_ms() - start;
-        println!(
-            "trial: {} KB written and checked in {elapsed} ms",
-            content.len() >> 10
-        );
-    }
-    Ok(())
-}
-
 /// Task: starts the Wi-Fi and keeps the connection to the network in `settings.txt`.
 fn start_wifi(clock: Option<u32>) {
     let chip = match wifi::identify(clock) {
@@ -381,6 +327,12 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
     const MAX_REJECTIONS: usize = 3;
     let mut wait = MIN_WAIT_MS;
     let mut rejections = 0;
+    let key = settings.update_key.as_deref();
+    let guard = key.and_then(|key| Guard::new(key, random::bytes));
+    if key.is_some() && guard.is_none() {
+        println!("update: not available: there are no random numbers");
+    }
+    let mut server = web::Server::new(guard);
     loop {
         println!("wifi: connecting to {}...", settings.ssid);
         let error = match wifi.connect(settings) {
@@ -390,7 +342,7 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
                     network.name, network.channel, network.signal
                 );
                 (wait, rejections) = (MIN_WAIT_MS, 0);
-                let Err(error) = serve_network(&mut wifi, settings);
+                let Err(error) = serve_network(&mut wifi, settings, &mut server);
                 error
             }
             Err(error) => error,
@@ -407,9 +359,13 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
     }
 }
 
-/// Takes an IP address, or asks for one, answers pings, sets the clock and shows a web
-/// page. It only ends if the connection is lost.
-fn serve_network(wifi: &mut Wifi, settings: &Settings) -> Result<Infallible, wifi::Error> {
+/// Takes an IP address, or asks for one, answers pings, sets the clock, shows a web page and
+/// receives updates. It only ends if the connection is lost.
+fn serve_network(
+    wifi: &mut Wifi,
+    settings: &Settings,
+    server: &mut web::Server,
+) -> Result<Infallible, wifi::Error> {
     let mut host = net::Host::new(
         wifi.mac_address(),
         settings.address,
@@ -418,10 +374,11 @@ fn serve_network(wifi: &mut Wifi, settings: &Settings) -> Result<Infallible, wif
         random_number,
     );
     let zone = settings.zone;
+    let mut board = Board { zone };
     let mut has_visitors = false;
     loop {
         let now = timer::uptime_ms();
-        let visitor = web::serve(host.connections(), now, || status_page(zone));
+        let visitor = server.serve(host.connections(), now, &mut board);
         if let Some(visitor) = visitor
             && !has_visitors
         {
@@ -441,31 +398,55 @@ fn serve_network(wifi: &mut Wifi, settings: &Settings) -> Result<Infallible, wif
                 notice => println!("net: {notice}"),
             }
         }
-        let deadline = host.deadline().min(web::deadline(host.connections()));
+        let deadline = host.deadline().min(server.deadline(host.connections()));
         if let Some(frame) = wifi.receive_frame(deadline)? {
             host.receive(&frame, timer::uptime_ms());
         }
     }
 }
 
-/// Web page with the state of the board. Anybody on the network can see it.
-fn status_page(zone: Zone) -> String {
-    let uptime = timer::uptime_ms();
-    let seconds = uptime / 1000;
-    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
-    let time = match clock::at(uptime) {
-        Some(time) => format!("{}", Moment(time, zone)),
-        None => String::from("unknown"),
-    };
-    web::page(&[
-        ("Version", env!("CARGO_PKG_VERSION").into()),
-        (
-            "Running for",
-            format!("{hours} h {minutes} min {} s", seconds % 60),
-        ),
-        ("Time", time),
-        ("Free memory", format!("{} MB", heap::free_bytes() >> 20)),
-    ])
+/// What the web server shows and does.
+struct Board {
+    zone: Zone,
+}
+
+impl Site for Board {
+    /// State of the board. Anybody on the network can see it.
+    fn page(&self) -> String {
+        let uptime = timer::uptime_ms();
+        let seconds = uptime / 1000;
+        let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+        let time = match clock::at(uptime) {
+            Some(time) => format!("{}", Moment(time, self.zone)),
+            None => String::from("unknown"),
+        };
+        let kernel = match trial::is_on_trial() {
+            true => "on trial",
+            false => "usual",
+        };
+        web::page(&[
+            ("Version", env!("CARGO_PKG_VERSION").into()),
+            ("Kernel", kernel.into()),
+            (
+                "Running for",
+                format!("{hours} h {minutes} min {} s", seconds % 60),
+            ),
+            ("Time", time),
+            ("Free memory", format!("{} MB", heap::free_bytes() >> 20)),
+        ])
+    }
+
+    fn update_status(&self) -> String {
+        trial::status()
+    }
+
+    fn install(&mut self, kernel: Vec<u8>) -> bool {
+        trial::install(kernel)
+    }
+
+    fn confirm(&mut self) -> Result<(), String> {
+        trial::confirm().map_err(|error| format!("{error}"))
+    }
 }
 
 /// Sets the clock and shows the time.

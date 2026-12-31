@@ -1,0 +1,93 @@
+//! Who can update the board over the network: whoever knows the key in `settings.txt`.
+//!
+//! The key never travels. The board gives a number, and each request is signed with the key,
+//! that number and the content. A number is only valid for one request, so an old one cannot
+//! be repeated.
+//!
+//! The program that sends the updates (`tools/update.rs`) also uses this file.
+
+use crate::crypto;
+use alloc::{format, string::String};
+
+/// Largest kernel: what is set aside for it on the card.
+pub const MAX_SIZE: usize = 1 << 20;
+
+pub type Number = [u8; 16];
+pub type Signature = [u8; 32];
+
+/// What is asked for. It is part of the signature, so that one cannot be used as another.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Action {
+    Install,
+    Confirm,
+}
+
+pub fn sign(key: &str, action: Action, number: &Number, content: &[u8]) -> Signature {
+    let action: &[u8] = match action {
+        Action::Install => b"zeroos install\n",
+        Action::Confirm => b"zeroos confirm\n",
+    };
+    crypto::hmac_sha256(key.as_bytes(), &[action, number, content])
+}
+
+pub struct Guard {
+    key: String,
+    random: fn() -> Option<Number>,
+    /// Different each time the board starts, so that whoever is updating it can tell.
+    start: Number,
+    /// The one that the next request must use. Without it, no request is accepted.
+    number: Option<Number>,
+}
+
+impl Guard {
+    /// Returns `None` if there are no random numbers: without them it would not be secure.
+    pub fn new(key: &str, random: fn() -> Option<Number>) -> Option<Self> {
+        Some(Self {
+            key: key.into(),
+            random,
+            start: random()?,
+            number: random(),
+        })
+    }
+
+    /// Lines that tell how to make the next request.
+    pub fn status(&self) -> String {
+        let number = self.number.map(|number| to_hex(&number));
+        format!(
+            "start={}\nnumber={}\n",
+            to_hex(&self.start),
+            number.unwrap_or_default()
+        )
+    }
+
+    /// Checks a request. If it is correct, the number cannot be used again.
+    pub fn check(&mut self, action: Action, content: &[u8], signature: &Signature) -> bool {
+        let Some(number) = &self.number else {
+            return false;
+        };
+        let expected = sign(&self.key, action, number, content);
+        let is_valid = crypto::is_equal(&expected, signature);
+        if is_valid {
+            self.number = (self.random)();
+        }
+        is_valid
+    }
+}
+
+pub fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Returns `None` unless there are exactly `N` bytes.
+pub fn from_hex<const N: usize>(text: &[u8]) -> Option<[u8; N]> {
+    let (pairs, rest) = text.as_chunks::<2>();
+    if pairs.len() != N || !rest.is_empty() {
+        return None;
+    }
+    let mut bytes = [0; N];
+    for (byte, pair) in bytes.iter_mut().zip(pairs) {
+        let digit = |digit: u8| char::from(digit).to_digit(16);
+        *byte = (digit(pair[0])? << 4 | digit(pair[1])?) as u8;
+    }
+    Some(bytes)
+}

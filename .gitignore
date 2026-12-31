@@ -4,3 +4,5 @@
 # the old name.
 settings.txt
 wifi.txt
+# The key that signs the updates.
+update.key

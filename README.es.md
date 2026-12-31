@@ -71,14 +71,14 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/wifi.rs`     | Órdenes al firmware del chip Wi-Fi                          |
 | `src/net.rs`      | Red: ARP, IPv4 y respuesta a los pings                      |
 | `src/tcp.rs`      | Conexiones TCP                                              |
-| `src/web.rs`      | Página web con el estado de la placa                        |
+| `src/web.rs`      | Servidor web: estado de la placa y actualizaciones          |
 | `src/dns.rs`      | Búsqueda de la dirección de un nombre de internet           |
 | `src/ntp.rs`      | Petición de la hora a un servidor de internet               |
 | `src/clock.rs`    | Fecha y hora                                                |
 | `src/zone.rs`     | Zonas horarias y horario de verano                          |
 | `src/dhcp.rs`     | Petición y renovación de la dirección IP                    |
 | `src/wpa.rs`      | Negociación de claves con la red Wi-Fi (WPA2)               |
-| `src/crypto.rs`   | SHA-1, HMAC, PBKDF2 y AES, para WPA2                        |
+| `src/crypto.rs`   | SHA-1, SHA-256, HMAC, PBKDF2 y AES                          |
 | `src/random.rs`   | Generador de números aleatorios del chip                    |
 | `src/settings.rs` | Lectura de `settings.txt`                                   |
 | `src/scan.rs`     | Lectura de las redes Wi-Fi encontradas                      |
@@ -93,7 +93,9 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/console.rs`  | `println!`, hacia la pantalla y la UART                     |
 | `src/screen.rs`   | Pantalla de texto por HDMI                                  |
 | `src/restart.rs`  | Reinicio de la placa y su watchdog                          |
-| `src/trial.rs`    | Prueba de otro kernel                                       |
+| `src/trial.rs`    | Instalación y prueba de otro kernel                         |
+| `src/update.rs`   | Firma de las actualizaciones                                |
+| `tools/update.rs` | Programa del ordenador que envía las actualizaciones        |
 | `src/mailbox.rs`  | Peticiones al firmware de la GPU                            |
 | `src/uart.rs`     | Puerto serie PL011                                          |
 | `src/gpio.rs`     | Pines y LED                                                 |
@@ -219,32 +221,37 @@ mismo tamaño, y lo comprueba. No puede crear, borrar ni cambiar de tamaño los 
 modo que la estructura del sistema de archivos no se toca nunca, ni siquiera si se corta la
 corriente. Los programas solo pueden leer.
 
-## Probar otro kernel
+## Actualizar por red
 
-La microSD tiene dos kernels: `system/kernel-a.img`, el habitual, y `system/kernel-b.img`, el
-que se prueba. La placa puede arrancar una sola vez con el segundo. Al cabo de 3 minutos
-vuelve sola al habitual. Si el kernel de prueba se cuelga, el watchdog del chip reinicia la
-placa antes de 15 segundos, también con el habitual. Si se cuelga antes de activar el
-watchdog, desenchufa la placa y vuelve a enchufarla.
+Cuando la placa está conectada al Wi-Fi, el kernel se puede actualizar sin sacar la microSD.
+Primero crea una clave, una sola vez:
 
-Para comprobarlo, añade una de estas líneas a `settings.txt`:
+    make key
 
-    update.test=wait
-    update.test=hang
-    update.test=copy
+Muestra una línea como `update.key=...`, que hay que añadir al `settings.txt` de la tarjeta.
+El ordenador guarda la clave en el archivo `update.key`, que no forma parte del proyecto. A
+partir de ahí:
 
-La placa empieza la prueba 20 segundos después de enchufarla. Con `wait`, el kernel de
-prueba funciona con normalidad hasta que se acaba el tiempo; con `hang`, se cuelga a
-propósito. Con `copy`, la placa primero escribe una copia del habitual en el lugar del otro,
-la prueba y la confirma al cabo de 20 segundos. La prueba se hace una sola vez cada vez que
-se enchufa la placa. Quita la línea cuando acabes.
+    make update BOARD=192.168.1.42
 
-Si el kernel de prueba se confirma, pasa a ser el habitual, y el siguiente se escribirá
-encima del antiguo. El habitual no se sobrescribe nunca: si se corta la corriente a medias,
-la placa arranca con él. Cada kernel ocupa 1 MB en la tarjeta.
+Compila el kernel y lo envía. La placa lo comprueba, lo escribe en la tarjeta, se reinicia
+para probarlo y, si el ordenador puede volver a conectarse a ella, se lo queda. Tarda menos
+de un minuto.
 
-Por ahora, solo la prueba puede escribir y confirmar un kernel: son los primeros pasos para
-poder actualizar la placa por red.
+La tarjeta tiene dos kernels, `system/kernel-a.img` y `system/kernel-b.img`, de 1 MB cada
+uno. El nuevo se escribe siempre en el lugar del que no se usa, de modo que la placa puede
+arrancar aunque se corte la corriente. Si el kernel nuevo se cuelga, el watchdog del chip
+reinicia la placa antes de 15 segundos con el anterior; si no se confirma, la placa vuelve a
+él sola al cabo de 3 minutos. Si se cuelga antes de activar el watchdog, desenchufa la placa
+y vuelve a enchufarla.
+
+Solo puede actualizar la placa quien tenga la clave: cada actualización va firmada y no se
+puede repetir. No va cifrada, pero el kernel no tiene nada secreto. Como la contraseña, la
+clave la pueden leer quien tenga la tarjeta y los programas. Sin `update.key` en
+`settings.txt`, la placa no acepta actualizaciones.
+
+Solo se actualiza el kernel: los programas, la configuración y el firmware hay que seguir
+copiándolos a la tarjeta.
 
 ## Wi-Fi
 

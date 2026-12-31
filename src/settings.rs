@@ -26,22 +26,11 @@ const NAMES: [&str; 10] = [
     "time.ntp",
     "time.zone",
     "programs.startup",
-    "update.test",
+    "update.key",
 ];
 
-/// What the kernel on trial must do in a test.
-#[derive(Clone, Copy, PartialEq)]
-pub enum TrialTest {
-    /// Work normally until its time is over.
-    Wait,
-    /// Stop, so that the watchdog has to act.
-    Hang,
-    /// Be a copy of the usual one, written by the board itself, and take its place.
-    Copy,
-}
-
-/// Settings of the network and the time.
-// Without `Debug`, so that the password does not end up on the screen by mistake.
+/// Settings of the network, the time and the updates.
+// Without `Debug`, so that the password and the key do not end up on the screen by mistake.
 pub struct Settings {
     /// Two-letter code, such as ES. It determines the channels and power allowed.
     pub country: [u8; 2],
@@ -53,6 +42,8 @@ pub struct Settings {
     pub time_server: String,
     /// That of the country, if no other one is chosen.
     pub zone: Zone,
+    /// Shared with the computer that updates the board. Without it, it cannot be updated.
+    pub update_key: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -66,6 +57,7 @@ pub enum Error {
     NameServer,
     TimeServer,
     Zone,
+    UpdateKey,
 }
 
 impl fmt::Display for Error {
@@ -82,6 +74,7 @@ impl fmt::Display for Error {
             Error::NameServer => "\"net.dns\" must be an address like 192.168.1.1",
             Error::TimeServer => "\"time.ntp\" is not valid: it must be like pool.ntp.org",
             Error::Zone => "\"time.zone\" is unknown: it must be like Europe/Madrid",
+            Error::UpdateKey => "\"update.key\" must be from 16 to 64 characters",
         })
     }
 }
@@ -126,6 +119,10 @@ impl Settings {
             Some(name) => Zone::find(name).ok_or(Error::Zone)?,
             None => Zone::of_country(country),
         };
+        let update_key = optional("update.key");
+        if update_key.is_some_and(|key| !(16..=64).contains(&key.len())) {
+            return Err(Error::UpdateKey);
+        }
         Ok(Self {
             country,
             ssid: ssid.into(),
@@ -133,6 +130,7 @@ impl Settings {
             address,
             time_server: time_server.into(),
             zone,
+            update_key: update_key.map(String::from),
         })
     }
 }
@@ -142,18 +140,6 @@ impl Settings {
 pub fn startup(file: &[u8]) -> Option<impl Iterator<Item = &str>> {
     let names = find(str::from_utf8(file).ok()?, "programs.startup")?.split(',');
     Some(names.map(str::trim).filter(|name| !name.is_empty()))
-}
-
-/// Test of the kernel on trial, if there is one: `Err` if it is not a known one.
-pub fn trial_test(file: &[u8]) -> Result<Option<TrialTest>, ()> {
-    let text = str::from_utf8(file).unwrap_or_default();
-    match find(text, "update.test") {
-        None | Some("") => Ok(None),
-        Some("wait") => Ok(Some(TrialTest::Wait)),
-        Some("hang") => Ok(Some(TrialTest::Hang)),
-        Some("copy") => Ok(Some(TrialTest::Copy)),
-        Some(_) => Err(()),
-    }
 }
 
 /// Numbers of the lines that are not a setting nor a comment. The text is not returned,

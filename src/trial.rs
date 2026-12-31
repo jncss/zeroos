@@ -8,8 +8,8 @@
 //! it is confirmed, both files are swapped: it becomes the usual one, and the next one will
 //! be written over the old one.
 
-use crate::{fat, mailbox, println, restart, sched, timer};
-use alloc::{string::String, vec::Vec};
+use crate::{fat, lock::Mutex, mailbox, println, restart, sched, timer};
+use alloc::{format, string::String, vec::Vec};
 use core::{
     fmt,
     sync::atomic::{
@@ -32,12 +32,18 @@ const TRIAL_MS: u64 = 180_000;
 const READING_MS: u64 = 5_000;
 
 // Values of `STATE`.
-const PENDING: u32 = 0;
-const CONFIRMING: u32 = 1;
-const CONFIRMED: u32 = 2;
-const EXPIRED: u32 = 3;
-/// How the trial of this kernel is going.
-static STATE: AtomicU32 = AtomicU32::new(PENDING);
+/// This is the usual kernel, and there is nothing going on.
+const USUAL: u32 = 0;
+/// The usual kernel is writing another one, or about to restart with it.
+const INSTALLING: u32 = 1;
+const ON_TRIAL: u32 = 2;
+const CONFIRMING: u32 = 3;
+/// The trial has ended without being confirmed.
+const EXPIRED: u32 = 4;
+static STATE: AtomicU32 = AtomicU32::new(USUAL);
+
+/// Why the last kernel could not be installed.
+static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Debug)]
 pub enum Error {
@@ -48,6 +54,7 @@ pub enum Error {
     UnknownKernel(String),
     TooLarge(usize),
     NotOnTrial,
+    NoMemory,
 }
 
 impl fmt::Display for Error {
@@ -60,6 +67,7 @@ impl fmt::Display for Error {
             Error::UnknownKernel(path) => write!(f, "{path}: not one of the two kernels"),
             Error::TooLarge(size) => write!(f, "the kernel does not fit in {} KB", size >> 10),
             Error::NotOnTrial => f.write_str("this kernel is not on trial"),
+            Error::NoMemory => f.write_str("not enough memory"),
         }
     }
 }
@@ -102,7 +110,7 @@ fn set_kernel(file: &'static str, path: &str) -> Result<(), Error> {
 }
 
 /// The kernel that is not the usual one.
-pub fn spare_kernel() -> Result<&'static str, Error> {
+fn spare_kernel() -> Result<&'static str, Error> {
     other_kernel(&kernel_path(false)?)
 }
 
@@ -113,11 +121,34 @@ fn other_kernel(path: &str) -> Result<&'static str, Error> {
     }
 }
 
+/// Writes a kernel and restarts the board with it, in another task. Returns `false` if it is
+/// not possible now: a kernel on trial would overwrite itself.
+pub fn install(image: Vec<u8>) -> bool {
+    if !change_state(USUAL, INSTALLING) {
+        return false;
+    }
+    let is_started = sched::spawn("update", move || {
+        LAST_ERROR.with(|error| *error = None);
+        let error = match write(&image) {
+            Ok(()) => start(),
+            Err(error) => error,
+        };
+        println!("update: {error}");
+        LAST_ERROR.with(|last| *last = Some(format!("{error}")));
+        STATE.store(USUAL, Release);
+    });
+    if !is_started {
+        STATE.store(USUAL, Release);
+    }
+    is_started
+}
+
 /// Writes a kernel in the place of the one that is not used, ready for `start`. The usual one
-/// is not touched. It cannot be called from a kernel on trial, because it is the one that
-/// would be overwritten.
-pub fn install(image: &[u8]) -> Result<(), Error> {
+/// is not touched.
+fn write(image: &[u8]) -> Result<(), Error> {
+    let start = timer::uptime_ms();
     let path = spare_kernel()?;
+    println!("update: writing {} KB in {path}", image.len() >> 10);
     let card_error = |error| Error::Kernel(path.into(), error);
     let size = fat::open(path).map_err(card_error)?.size;
     if image.len() > size {
@@ -126,18 +157,21 @@ pub fn install(image: &[u8]) -> Result<(), Error> {
     let mut content = Vec::new();
     content
         .try_reserve_exact(size)
-        .map_err(|_| card_error(fat::Error::NoMemory))?;
+        .map_err(|_| Error::NoMemory)?;
     content.extend_from_slice(image);
     content.resize(size, 0);
     fat::replace(path, &content).map_err(card_error)?;
-    set_kernel(TRIAL_CONFIG, path)
+    set_kernel(TRIAL_CONFIG, path)?;
+    let elapsed = timer::uptime_ms() - start;
+    println!("update: written and checked in {elapsed} ms");
+    Ok(())
 }
 
 /// Makes the kernel on trial the usual one.
 pub fn confirm() -> Result<(), Error> {
-    STATE
-        .compare_exchange(PENDING, CONFIRMING, AcqRel, Acquire)
-        .map_err(|_| Error::NotOnTrial)?;
+    if !change_state(ON_TRIAL, CONFIRMING) {
+        return Err(Error::NotOnTrial);
+    }
     let result = kernel_path(true).and_then(|path| {
         let old = other_kernel(&path)?;
         set_kernel(CONFIG, &path)?;
@@ -147,14 +181,14 @@ pub fn confirm() -> Result<(), Error> {
         }
         Ok(())
     });
-    let state = if result.is_ok() { CONFIRMED } else { PENDING };
+    let state = if result.is_ok() { USUAL } else { ON_TRIAL };
     STATE.store(state, Release);
     result
 }
 
 /// Restarts the board with the kernel on trial. It only returns if that is not possible.
-pub fn start() -> Error {
-    // Without these files the board would not start until it was unplugged.
+fn start() -> Error {
+    // Without these files, the board would not start until it was unplugged.
     let path = match kernel_path(true) {
         Ok(path) => path,
         Err(error) => return error,
@@ -170,6 +204,32 @@ pub fn start() -> Error {
     restart::restart()
 }
 
+/// Lines that tell how the update is going.
+pub fn status() -> String {
+    let state = match STATE.load(Acquire) {
+        USUAL => "usual",
+        INSTALLING => "installing",
+        _ => "trial",
+    };
+    let error = LAST_ERROR.with(|error| error.clone());
+    let error = error.map(|error| format!("error={error}\n"));
+    format!("state={state}\n{}", error.unwrap_or_default())
+}
+
+/// Tells whether this kernel has not been confirmed yet.
+pub fn is_on_trial() -> bool {
+    !matches!(STATE.load(Acquire), USUAL | INSTALLING)
+}
+
+/// Marks this kernel as being on trial. `watch` must be running from then on.
+pub fn begin() {
+    STATE.store(ON_TRIAL, Release);
+}
+
+fn change_state(from: u32, to: u32) -> bool {
+    STATE.compare_exchange(from, to, AcqRel, Acquire).is_ok()
+}
+
 /// Task of the kernel on trial: attends to the watchdog and, when the time is over, goes
 /// back to the usual kernel, unless it has been confirmed.
 pub fn watch() {
@@ -180,16 +240,12 @@ pub fn watch() {
     let end = timer::uptime_ms() + TRIAL_MS;
     loop {
         restart::feed_watchdog();
-        if STATE.load(Acquire) == CONFIRMED {
+        if !is_on_trial() {
             restart::stop_watchdog();
             return println!("trial: confirmed; this is now the usual kernel");
         }
         // It does not leave it halfway through confirming.
-        if timer::uptime_ms() >= end
-            && STATE
-                .compare_exchange(PENDING, EXPIRED, AcqRel, Acquire)
-                .is_ok()
-        {
+        if timer::uptime_ms() >= end && change_state(ON_TRIAL, EXPIRED) {
             break;
         }
         sched::sleep_ms(1000);

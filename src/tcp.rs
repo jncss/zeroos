@@ -247,8 +247,9 @@ impl Connection {
         }
     }
 
-    pub fn remote(&self) -> Ipv4Addr {
-        self.remote.0
+    /// Address and port of the other end. No other active connection has the same ones.
+    pub fn remote(&self) -> (Ipv4Addr, u16) {
+        self.remote
     }
 
     pub fn opened_at(&self) -> u64 {
@@ -268,6 +269,11 @@ impl Connection {
     /// Data received and not read yet: at most `WINDOW` bytes.
     pub fn received(&self) -> &[u8] {
         &self.incoming
+    }
+
+    /// Takes the first `size` bytes received, which must be there, and makes room for more.
+    pub fn read(&mut self, size: usize) -> Vec<u8> {
+        self.incoming.drain(..size).collect()
     }
 
     /// Whether the other end will not send anything else.

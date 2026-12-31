@@ -68,14 +68,14 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/wifi.rs`     | Commands to the firmware of the Wi-Fi chip        |
 | `src/net.rs`      | Network: ARP, IPv4 and ping replies               |
 | `src/tcp.rs`      | TCP connections                                   |
-| `src/web.rs`      | Web page with the state of the board              |
+| `src/web.rs`      | Web server: state of the board and updates        |
 | `src/dns.rs`      | Looking up the address of an internet name        |
 | `src/ntp.rs`      | Asking an internet server for the time            |
 | `src/clock.rs`    | Date and time                                     |
 | `src/zone.rs`     | Time zones and daylight saving                    |
 | `src/dhcp.rs`     | Requesting and renewing the IP address            |
 | `src/wpa.rs`      | Key negotiation with the Wi-Fi network (WPA2)     |
-| `src/crypto.rs`   | SHA-1, HMAC, PBKDF2 and AES, for WPA2             |
+| `src/crypto.rs`   | SHA-1, SHA-256, HMAC, PBKDF2 and AES              |
 | `src/random.rs`   | Random number generator of the chip               |
 | `src/settings.rs` | Reading `settings.txt`                            |
 | `src/scan.rs`     | Parsing the Wi-Fi networks found                  |
@@ -90,7 +90,9 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/console.rs`  | `println!`, to the screen and the UART            |
 | `src/screen.rs`   | Text screen over HDMI                             |
 | `src/restart.rs`  | Restarting the board, and its watchdog            |
-| `src/trial.rs`    | Trying out another kernel                         |
+| `src/trial.rs`    | Installing another kernel and trying it out       |
+| `src/update.rs`   | Signature of the updates                          |
+| `tools/update.rs` | Program for the computer that sends the updates   |
 | `src/mailbox.rs`  | Requests to the GPU firmware                      |
 | `src/uart.rs`     | PL011 serial port                                 |
 | `src/gpio.rs`     | Pins and LED                                      |
@@ -214,32 +216,37 @@ whole file into memory; to read it in chunks there is `fat::open`.
 same size, and checks it. It cannot create, delete or resize files, so the structure of the
 file system is never touched, not even if the power is cut. Programs can only read.
 
-## Trying out another kernel
+## Updating over the network
 
-The microSD card has two kernels: `system/kernel-a.img`, the usual one, and
-`system/kernel-b.img`, the one on trial. The board can start once with the second one. After
-3 minutes, it goes back to the usual one by itself. If the kernel on trial stops, the
-watchdog of the chip restarts the board within 15 seconds, also with the usual one. If it
-stops before starting the watchdog, unplug the board and plug it in again.
+Once the board is connected to the Wi-Fi, the kernel can be updated without taking out the
+microSD card. First, create a key, only once:
 
-To check it, add one of these lines to `settings.txt`:
+    make key
 
-    update.test=wait
-    update.test=hang
-    update.test=copy
+It shows a line such as `update.key=...`, which must be added to `settings.txt` on the card.
+The computer keeps the key in the file `update.key`, which is not part of the project. From
+then on:
 
-The board starts the trial 20 seconds after it is plugged in. With `wait`, the kernel on
-trial works normally until its time is over; with `hang`, it stops on purpose. With `copy`,
-the board first writes a copy of the usual kernel in the place of the other one, tries it
-out and confirms it after 20 seconds. The test is done only once each time the board is
-plugged in. Remove the line when you finish.
+    make update BOARD=192.168.1.42
 
-If the kernel on trial is confirmed, it becomes the usual one, and the next one will be
-written over the old one. The usual kernel is never overwritten: if the power is cut in the
-middle, the board starts with it. Each kernel takes up 1 MB on the card.
+It builds the kernel and sends it. The board checks it, writes it to the card, restarts to
+try it out and, if the computer can connect to it again, keeps it. This takes less than a
+minute.
 
-For now, only the test can write and confirm a kernel: these are the first steps towards
-updating the board over the network.
+The card has two kernels, `system/kernel-a.img` and `system/kernel-b.img`, of 1 MB each. The
+new one is always written in the place of the one that is not used, so the board can still
+start if the power is cut. If the new kernel stops, the watchdog of the chip restarts the
+board within 15 seconds with the previous one; if it is not confirmed, the board goes back
+by itself after 3 minutes. If it stops before starting the watchdog, unplug the board and
+plug it in again.
+
+Only whoever has the key can update the board: each update is signed, and cannot be
+repeated. It is not encrypted, but the kernel has nothing secret. Like the password, the key
+can be read by anyone who has the card and by the programs. Without `update.key` in
+`settings.txt`, the board does not accept updates.
+
+Only the kernel is updated: the programs, the settings and the firmware still have to be
+copied to the card.
 
 ## Wi-Fi
 

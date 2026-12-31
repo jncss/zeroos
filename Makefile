@@ -22,7 +22,10 @@ LLVM    := $(shell rustc --print sysroot)/lib/rustlib/$(HOST)/bin
 # except for the firmware and the settings.
 SDIMG   := build/sd.img
 
-.PHONY: all qemu sdcard objdump timezones clean FORCE
+# The key that signs the updates. The board has the same one in settings.txt.
+KEY     := update.key
+
+.PHONY: all qemu sdcard update key objdump timezones clean FORCE
 
 all: $(IMG) $(PROGRAMS)
 
@@ -91,6 +94,22 @@ build/wifi/%:
 	@mkdir -p $(@D)
 	curl -fL --no-progress-meter -o $@.tmp $(WIFI_URL)/$*
 	mv $@.tmp $@
+
+# Sends the kernel to a board through the network: make update BOARD=192.168.1.50
+update: $(IMG) build/update
+	@test -n "$(BOARD)" || { echo "which board? make update BOARD=192.168.1.50"; exit 1; }
+	@test -f $(KEY) || { echo "there is no key: create it with \"make key\""; exit 1; }
+	@build/update $(BOARD) $(IMG) $(KEY)
+
+build/update: tools/update.rs src/update.rs src/crypto.rs
+	@mkdir -p $(@D)
+	rustc --edition 2024 -O -o $@ $<
+
+# Creates the key, if there is none, and shows the line that goes in settings.txt.
+key:
+	@test -f $(KEY) || (umask 077; od -An -N16 -tx1 /dev/urandom | tr -d ' ' > $(KEY))
+	@echo "Add this line to settings.txt on the microSD card:"
+	@echo "update.key=$$(cat $(KEY))"
 
 objdump: $(ELF)
 	$(LLVM)/llvm-objdump -d --demangle $<
