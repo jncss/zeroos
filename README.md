@@ -327,7 +327,8 @@ port, from 1 to 49151, there is `admin.port`. Without a user and a password ther
 | Wi-Fi    | The current connection, and the networks nearby                             |
 | Settings | `settings.txt`, as a form or as text                                        |
 | Update   | Installing a kernel and programs                                            |
-| Logs     | The messages as they come out, and the logs on the card: all, only the problems or those of one origin |
+| Console  | What the board says, as it comes out, like on its screen                    |
+| Logs     | The messages of each start: all, only the problems or those of one origin   |
 
 It can also restart the board and turn it off; to start it again, unplug it and plug it in.
 
@@ -570,7 +571,8 @@ if there are. After 30 seconds without network, it says so.
 The messages are also saved on the microSD card, in `system/logs`, so that what happened before unplugging the
 board is not lost. The board does not know the time until it arrives from the internet, a few seconds after the
 start: it is then added to the earlier messages too. Without internet, there are only the seconds since the start.
-They can be read in "Logs", on the [administration page](#administration-page), or brought to the computer with
+On the [administration page](#administration-page), "Console" shows them as they come out and "Logs", those of
+each start. They can also be brought to the computer with
 the same key as the updates:
 
     make logs

@@ -193,6 +193,13 @@ td .row.end { justify-content: flex-end; gap: 2px; flex-wrap: nowrap; }
 .console .program .text { color: #fff; border-left: 2px solid #3b4664; margin-left: -1ch; padding-left: calc(1ch - 2px); }
 .console .warn .text { color: #f5c35a; }
 .console .bad .text { color: #ff8b96; }
+.console .good .text { color: #5cd68a; }
+.console .flawed .text { color: #f5c35a; }
+.console.brief .detail { display: none; }
+.console.live { height: max(320px, calc(100dvh - 176px)); border-radius: inherit; }
+.console.live:fullscreen { height: 100%; border-radius: 0; font-size: 15px; }
+.terminal { position: relative; }
+.latest { position: absolute; right: 26px; bottom: 18px; }
 .console .text b { margin-right: 1ch; text-transform: uppercase; font-size: 11px; }
 .console mark { background: #f0b35755; color: inherit; border-radius: 3px; }
 .log-tools { flex-wrap: wrap; }
@@ -239,6 +246,7 @@ button .spinner { width: 15px; height: 15px; border-width: 2px; }
   .logs { grid-template-columns: minmax(0, 1fr); }
   .logs aside { border-right: 0; border-bottom: 1px solid var(--line); max-height: 150px; }
   .console { padding: 12px; }
+  .console.live { height: max(320px, calc(100dvh - 200px)); }
   .console .line { display: block; }
   .console .line > span { margin-right: 1ch; }
   .console .program .text { margin-left: 0; }

@@ -333,7 +333,8 @@ otro puerto, del 1 al 49151, está `admin.port`. Sin usuario y contraseña no ha
 | Wi-Fi    | La conexión actual y las redes cercanas                                                   |
 | Settings | `settings.txt`, como formulario o como texto                                              |
 | Update   | Instalar un kernel y programas                                                            |
-| Logs     | Los mensajes a medida que salen, y los registros de la tarjeta: todos, solo los problemas o los de un solo origen |
+| Console  | Lo que dice la placa, a medida que sale, como en su pantalla                              |
+| Logs     | Los mensajes de cada arranque: todos, solo los problemas o los de un solo origen          |
 
 También puede reiniciar la placa y apagarla; para volver a encenderla, desenchúfala y enchúfala.
 
@@ -578,9 +579,9 @@ si los hay. Después de 30 segundos sin red, lo dice.
 
 Los mensajes también se guardan en la microSD, en `system/logs`, y así no se pierde lo que ha pasado antes de
 desenchufar la placa. La placa no sabe la hora hasta que le llega de internet, unos segundos después de arrancar:
-entonces también la añade a los mensajes anteriores. Sin internet, solo están los segundos desde el arranque. Se
-pueden leer en «Logs», en la [página de administración](#página-de-administración), o descargarlos al ordenador con la
-misma clave que las actualizaciones:
+entonces también la añade a los mensajes anteriores. Sin internet, solo están los segundos desde el arranque. En
+la [página de administración](#página-de-administración), «Console» los muestra a medida que salen y «Logs», los de
+cada arranque. También se pueden descargar al ordenador con la misma clave que las actualizaciones:
 
     make logs
 

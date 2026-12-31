@@ -330,7 +330,8 @@ altre port, de l'1 al 49151, hi ha `admin.port`. Sense usuari i contrasenya no h
 | Wi-Fi    | La connexió actual i les xarxes properes                                                 |
 | Settings | `settings.txt`, com a formulari o com a text                                             |
 | Update   | Instal·lar un kernel i programes                                                         |
-| Logs     | Els missatges a mesura que surten, i els registres de la targeta: tots, només els problemes o els d'un sol origen |
+| Console  | El que diu la placa, a mesura que surt, com a la seva pantalla                           |
+| Logs     | Els missatges de cada arrencada: tots, només els problemes o els d'un sol origen         |
 
 També pot reiniciar la placa i apagar-la; per tornar-la a engegar, desendolla-la i endolla-la.
 
@@ -571,9 +572,9 @@ Després de 30 segons sense xarxa, ho diu.
 
 Els missatges també es desen a la microSD, a `system/logs`, i així no es perd el que ha passat abans de desendollar
 la placa. La placa no sap l'hora fins que li arriba d'internet, uns segons després d'arrencar: llavors també
-l'afegeix als missatges anteriors. Sense internet, només hi ha els segons des de l'arrencada. Es poden llegir a
-«Logs», a la [pàgina d'administració](#pàgina-dadministració), o baixar-los a l'ordinador amb la mateixa clau que les
-actualitzacions:
+l'afegeix als missatges anteriors. Sense internet, només hi ha els segons des de l'arrencada. A la
+[pàgina d'administració](#pàgina-dadministració), «Console» els mostra a mesura que surten i «Logs», els de cada
+arrencada. També es poden baixar a l'ordinador amb la mateixa clau que les actualitzacions:
 
     make logs
 

@@ -256,7 +256,9 @@ const ICONS = {
   wifi: 'M2.5 9a14 14 0 0 1 19 0M5.8 12.6a9 9 0 0 1 12.4 0M9 16.1a4.4 4.4 0 0 1 6 0M12 19.5h.01',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z',
   update: 'M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3',
+  console: 'M4 5h16v14H4zM7.500 9.500l2.500 2.500-2.500 2.500M12.500 14.500h4',
   logs: 'M4 6h16M4 12h16M4 18h10',
+  full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   power: 'M12 3v9M6.600 6.600a8 8 0 1 0 10.800 0',
   restart: 'M20 11a8 8 0 1 0-2.300 6.300M20 5v6h-6',
   theme: 'M20 14.500A8 8 0 0 1 9.500 4a8 8 0 1 0 10.500 10.500z',
@@ -814,6 +816,7 @@ const VIEWS = {
   wifi: { title: 'Wi-Fi', icon: 'wifi', build: wifi },
   settings: { title: 'Settings', icon: 'settings', build: settings },
   update: { title: 'Update', icon: 'update', build: update },
+  console: { title: 'Console', icon: 'console', build: terminal },
   logs: { title: 'Logs', icon: 'logs', build: logs },
 };
 
@@ -1566,24 +1569,100 @@ function logLine(line) {
   const isProgram = /^ *\|/.test(rest);
   // The names fill 8 characters.
   const text = isProgram ? rest.replace(/^ *\| ?/, '') : rest.slice(Math.max(1, 9 - origin.length));
-  return { time, origin, isProgram, text, level: LEVELS[mark.trim()] ?? '', label: mark.trim() };
+  // As on the screen: green, or yellow if something is not as it should be.
+  const isReady = origin === 'start' && !isProgram && text.startsWith('ready in ');
+  const ready = isReady && (/^ready in [\d.]+ s:/.test(text) ? 'good' : 'flawed');
+  return { time, origin, isProgram, text, level: LEVELS[mark.trim()] || ready || '', label: mark.trim() };
+}
+
+/** A line as the page shows it. `wanted`: what is being looked for, in lower case. */
+function logElement(line, wanted = '') {
+  if (line.day) return h('div', { class: 'day' }, line.day);
+  const at = wanted ? line.text.toLowerCase().indexOf(wanted) : -1;
+  const content = at < 0 ? [line.text] : [line.text.slice(0, at), h('mark', {}, line.text.slice(at, at + wanted.length)), line.text.slice(at + wanted.length)];
+  if (!line.origin) return h('div', { class: 'line plain' }, content);
+  const label = { ERROR: 'error', FATAL: 'fatal', WARN: 'warning' }[line.label];
+  return h('div', { class: `line ${line.isProgram ? 'program' : line.level}` }, h('span', { class: 'time' }, line.time), h('span', { class: 'origin', title: line.origin }, line.origin),
+    h('span', { class: 'text' }, label && h('b', {}, label), content));
+}
+
+const isPressed = (element) => element.getAttribute('aria-pressed') === 'true';
+
+/** A button that stays pressed. */
+function toggle(text, onchange) {
+  const element = button(text, null, () => { element.setAttribute('aria-pressed', !isPressed(element)); onchange(isPressed(element)); }, 'toggle');
+  element.setAttribute('aria-pressed', 'false');
+  return element;
+}
+
+/** The messages as they come out, like the screen of the board. */
+function terminal(view) {
+  const MAX_LINES = 3000;
+  view.subtitle('What the board says, as it comes out');
+  const output = h('div', { class: 'console live brief', tabindex: 0, role: 'log', 'aria-label': 'Messages' });
+  const toEnd = button('Latest messages', 'down', () => { output.scrollTop = output.scrollHeight; }, 'primary latest hidden');
+  let position = null, day = null, isAtEnd = true, unfinished = '', last = null;
+  const follow = () => { if (isAtEnd) output.scrollTop = output.scrollHeight; toEnd.classList.toggle('hidden', isAtEnd); };
+  output.addEventListener('scroll', () => {
+    isAtEnd = output.scrollHeight - output.scrollTop - output.clientHeight < 40;
+    toEnd.classList.toggle('hidden', isAtEnd);
+  });
+  new ResizeObserver(follow).observe(output);
+
+  const add = (more) => {
+    const lines = (unfinished + more).split('\n');
+    // It is written again, now with the rest.
+    if (unfinished) last?.remove();
+    unfinished = lines.pop();
+    const elements = [];
+    for (const text of unfinished ? [...lines, unfinished] : lines) {
+      const line = logLine(text);
+      // Each answer starts with its day.
+      if (line.day && line.day === day) continue;
+      day = line.day ?? day;
+      elements.push(logElement(line));
+    }
+    last = elements.at(-1) ?? null;
+    output.append(...elements);
+    // Whoever is reading the old ones keeps them.
+    while (isAtEnd && output.childElementCount > MAX_LINES) output.firstChild.remove();
+    follow();
+  };
+  const note = (text) => { unfinished = ''; output.append(h('div', { class: 'day' }, text)); };
+  /** The first line of the answer has the next position and how many bytes are lost. */
+  const read = async () => {
+    for (;;) {
+      const isFirst = position === null;
+      const answer = decoder.decode(await board.ask('messages', [position ?? 0]));
+      if (view.isOver) return;
+      const end = answer.indexOf('\n');
+      const [next, lost] = answer.slice(0, end).split(' ').map(Number);
+      if (!isFirst && next < position) {
+        note('The board has restarted');
+        [position, day] = [null, null];
+        continue;
+      }
+      if (lost && !isFirst) note(`${size(lost)} lost`);
+      position = next;
+      if (end + 1 === answer.length) return;
+      add(answer.slice(end + 1));
+    }
+  };
+  view.actions.append(toggle('Details', (isOn) => { output.classList.toggle('brief', !isOn); follow(); }),
+    button('Clear', null, () => { output.replaceChildren(); [unfinished, last, isAtEnd] = ['', null, true]; follow(); }));
+  if (document.fullscreenEnabled) view.actions.append(button('Full screen', 'full', () => attempt(() => output.requestFullscreen())));
+  view.main.append(h('section', { class: 'card terminal' }, output, toEnd));
+  view.every(300, read);
 }
 
 function logs(view) {
-  view.subtitle('The messages of the board');
+  view.subtitle('The messages of each start, saved on the card');
   const output = h('div', { class: 'console', tabindex: 0 });
   const filter = h('input', { type: 'search', placeholder: 'Filter', 'aria-label': 'Filter', oninput: () => draw() });
   const from = h('select', { 'aria-label': 'Who writes', onchange: () => draw() }, h('option', { value: '' }, 'Everybody'));
-  const isOn = (element) => element.getAttribute('aria-pressed') === 'true';
-  const toggle = (text) => {
-    const element = button(text, null, () => { element.setAttribute('aria-pressed', !isOn(element)); draw(); }, 'toggle');
-    element.setAttribute('aria-pressed', 'false');
-    return element;
-  };
-  const onlyProblems = toggle('Only problems'), withDetails = toggle('Details');
+  const onlyProblems = toggle('Only problems', () => draw()), withDetails = toggle('Details', () => draw());
   const list = h('aside', {});
-  let text = '', chosen = null, position = null, isAtEnd = true;
-  output.addEventListener('scroll', () => { isAtEnd = output.scrollHeight - output.scrollTop - output.clientHeight < 40; });
+  let text = '', chosen = null;
 
   /** The names in the messages, to choose one. */
   const fillFrom = (lines) => {
@@ -1601,8 +1680,9 @@ function logs(view) {
   };
   const draw = () => {
     const wanted = filter.value.toLowerCase(), who = from.value;
-    const isOnlyProblems = isOn(onlyProblems), hasDetails = isOn(withDetails);
-    const lines = text.replace(/\n$/, '').split('\n').map(logLine);
+    const isOnlyProblems = isPressed(onlyProblems), hasDetails = isPressed(withDetails);
+    // The first line only has the number.
+    const lines = text.replace(/^log \d+\n/, '').replace(/\n$/, '').split('\n').map(logLine);
     fillFrom(lines);
     const isWanted = (line) => (hasDetails || line.level !== 'detail') && (!isOnlyProblems || line.level === 'bad' || line.level === 'warn')
       && (!who || (who === '|' ? line.isProgram : line.origin === who))
@@ -1610,78 +1690,37 @@ function logs(view) {
     const shown = [];
     let day = null;
     for (const line of lines) {
-      if (line.day) { day = line.day; continue; }
+      if (line.day) { day = line; continue; }
       if (!isWanted(line)) continue;
       // Only the days that have something.
-      if (day) shown.push(h('div', { class: 'day' }, day));
+      if (day) shown.push(logElement(day));
       day = null;
-      const at = wanted ? line.text.toLowerCase().indexOf(wanted) : -1;
-      const content = at < 0 ? [line.text] : [line.text.slice(0, at), h('mark', {}, line.text.slice(at, at + wanted.length)), line.text.slice(at + wanted.length)];
-      if (!line.origin) { shown.push(h('div', { class: 'line plain' }, content)); continue; }
-      const label = { ERROR: 'error', FATAL: 'fatal', WARN: 'warning' }[line.label];
-      shown.push(h('div', { class: `line ${line.isProgram ? 'program' : line.level}` }, h('span', { class: 'time' }, line.time), h('span', { class: 'origin', title: line.origin }, line.origin),
-        h('span', { class: 'text' }, label && h('b', {}, label), content)));
+      shown.push(logElement(line, wanted));
     }
     output.replaceChildren(...shown.length ? shown : [h('div', { class: 'time' }, text ? 'There is nothing like that here' : '')]);
-    if (chosen === null && isAtEnd) output.scrollTop = output.scrollHeight;
   };
-  const choose = async (number) => {
+  const choose = (number) => attempt(async () => {
     chosen = number;
     for (const item of list.children) mark(item, item.dataset.number === String(number));
-    [text, position, isAtEnd] = ['', null, true];
+    const content = decoder.decode(await board.ask('log', [number]));
+    if (chosen !== number) return;
+    text = content;
     draw();
-    if (number === null) return live();
-    await attempt(async () => {
-      const content = decoder.decode(await board.ask('log', [number]));
-      if (chosen !== number) return;
-      text = content;
-      draw();
-      output.scrollTop = output.scrollHeight;
-    });
-  };
-  /** Each answer starts with its day, which may be there already. */
-  const withoutDay = (more) => {
-    const day = /^\d{4}-\d\d-\d\d\n/.exec(more)?.[0];
-    return day && text.match(/^\d{4}-\d\d-\d\d\n/gm)?.at(-1) === day ? more.slice(day.length) : more;
-  };
-  let isBusy = false;
-  /** The first line of the answer has the next position and how many bytes are lost. */
-  const live = async () => {
-    if (chosen !== null || isBusy) return;
-    isBusy = true;
-    try {
-      for (;;) {
-        const isFirst = position === null;
-        const answer = decoder.decode(await board.ask('messages', [position ?? 0]));
-        if (chosen !== null) return;
-        const end = answer.indexOf('\n');
-        const [next, lost] = answer.slice(0, end).split(' ').map(Number);
-        // If it goes back, the board has restarted.
-        if (!isFirst && next < position) { [text, position] = ['', null]; continue; }
-        const more = answer.slice(end + 1);
-        if (lost && !isFirst) text += `(${lost} bytes lost)\n`;
-        position = next;
-        if (!more) return;
-        text += withoutDay(more);
-        if (text.length > 300000) text = text.slice(text.indexOf('\n', text.length - 300000) + 1);
-        draw();
-      }
-    } finally { isBusy = false; }
-  };
-  view.actions.append(button('Download', 'download', () => save(chosen === null ? 'messages.txt' : `log-${String(chosen).padStart(4, '0')}.txt`, utf8(text))));
+    output.scrollTop = output.scrollHeight;
+  });
+  view.actions.append(button('Download', 'download', () => { if (text) save(`log-${String(chosen).padStart(4, '0')}.txt`, utf8(text)); }));
   view.main.append(h('section', { class: 'card' }, h('header', { class: 'log-tools' }, h('h2', { class: 'grow' }, 'Messages'), onlyProblems, withDetails, from, filter), h('div', { class: 'logs' }, list, output)));
-  const item = (number, name, note, marks = []) => {
-    const element = h('button', { type: 'button', onclick: () => choose(number) }, h('span', { class: 'grow' }, name, h('span', { class: 'muted small' }, note)), marks);
-    element.dataset.number = number;
-    return element;
-  };
   view.load(async () => {
     const all = (await board.json('logs')).reverse();
-    list.replaceChildren(item(null, 'Live', 'now'), ...all.map(({ number, size: bytes, date, errors, warnings }) => item(number, `Log ${number}`, date || size(bytes), [
-      errors ? h('span', { class: 'badge bad', title: plural(errors, 'error') }, errors) : '', warnings ? h('span', { class: 'badge warn', title: plural(warnings, 'warning') }, warnings) : ''])));
-    mark(list.firstChild, true);
+    list.replaceChildren(...all.map(({ number, size: bytes, date, errors, warnings }, i) => {
+      const element = h('button', { type: 'button', onclick: () => choose(number) }, h('span', { class: 'grow' }, `Log ${number}${i ? '' : ', the current one'}`, h('span', { class: 'muted small' }, date || size(bytes))),
+        errors ? h('span', { class: 'badge bad', title: plural(errors, 'error') }, errors) : '', warnings ? h('span', { class: 'badge warn', title: plural(warnings, 'warning') }, warnings) : '');
+      element.dataset.number = number;
+      return element;
+    }));
+    if (all.length) await choose(all[0].number);
+    else output.replaceChildren(h('div', { class: 'time' }, 'The board is not saving any log'));
   });
-  view.every(1000, live);
 }
 
 /* ---------- The page itself ---------- */
