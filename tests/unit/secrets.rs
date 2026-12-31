@@ -1,0 +1,114 @@
+//! Hashes and keys, with the examples of the standards, and what the computer sends to the board.
+
+use crate::{
+    crypto,
+    update::{self, Action, from_hex, to_hex},
+};
+
+#[test]
+fn hashes_are_those_of_the_standards() {
+    let sha256 = |parts: &[&[u8]]| to_hex(&crypto::sha256(parts));
+    // FIPS 180-4.
+    let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let million = "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0";
+    assert_eq!(sha256(&[]), empty);
+    assert_eq!(sha256(&[b"abc"]), abc);
+    assert_eq!(sha256(&[b"a", b"", b"bc"]), abc);
+    assert_eq!(sha256(&[&vec![b'a'; 1_000_000]]), million);
+    // RFC 4231 and RFC 2202, second case.
+    let question = b"what do ya want for nothing?";
+    let expected = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
+    assert_eq!(to_hex(&crypto::hmac_sha256(b"Jefe", &[question])), expected);
+    let expected = "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79";
+    assert_eq!(to_hex(&crypto::hmac_sha1(b"Jefe", question)), expected);
+}
+
+#[test]
+fn hashes_do_not_depend_on_the_pieces() {
+    let data = crate::Random::new(1).bytes(300);
+    for size in 0..data.len() {
+        let whole = crypto::sha256(&[&data[..size]]);
+        let half = size / 3;
+        assert_eq!(crypto::sha256(&[&data[..half], &data[half..size]]), whole);
+    }
+}
+
+#[test]
+fn keys_are_those_of_the_standards() {
+    // IEEE 802.11i, annex H.4: the key of a Wi-Fi network.
+    let expected = "f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e";
+    assert_eq!(
+        to_hex(&crypto::password_key(b"password", b"IEEE")),
+        expected
+    );
+    let once = "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b";
+    let many = "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a";
+    assert_eq!(to_hex(&crypto::slow_key(b"password", b"salt", 1)), once);
+    assert_eq!(to_hex(&crypto::slow_key(b"password", b"salt", 4096)), many);
+    // RFC 3394, 4.1: the key that the router sends wrapped.
+    let key: [u8; 16] = core::array::from_fn(|i| i as u8);
+    let wrapped = from_hex::<24>(b"1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5").unwrap();
+    let unwrapped = crypto::unwrap_keys(&key, &wrapped).unwrap();
+    assert_eq!(to_hex(&unwrapped), "00112233445566778899aabbccddeeff");
+    for index in 0..wrapped.len() {
+        let mut changed = wrapped;
+        changed[index] ^= 1;
+        assert_eq!(crypto::unwrap_keys(&key, &changed), None);
+    }
+}
+
+#[test]
+fn signatures_are_only_for_one_thing() {
+    let (key, number) = ("0123456789abcdef", [7; 16]);
+    let signature = update::sign(key, Action::Start("web"), &number, b"content");
+    let is_signed = |key, action, number: &_, content: &[u8]| {
+        update::is_signed(key, action, number, content, &signature)
+    };
+    assert!(is_signed(key, Action::Start("web"), &number, b"content"));
+    assert!(!is_signed(key, Action::Stop("web"), &number, b"content"));
+    assert!(!is_signed(key, Action::Start("we"), &number, b"content"));
+    assert!(!is_signed(key, Action::Start("web"), &[8; 16], b"content"));
+    assert!(!is_signed(key, Action::Start("web"), &number, b"contents"));
+    assert!(!is_signed(
+        "0123456789abcdeF",
+        Action::Start("web"),
+        &number,
+        b"content"
+    ));
+}
+
+#[test]
+fn encrypted_settings_come_back() {
+    for size in [0, 1, 31, 32, 33, 1000] {
+        let content = crate::Random::new(2).bytes(size);
+        let encrypted = update::encrypt("key", &content);
+        assert_eq!(update::decrypt("key", &encrypted), content);
+        assert!(size < 16 || !encrypted.windows(size).any(|part| part == content));
+        assert!(size < 16 || update::decrypt("another", &encrypted) != content);
+    }
+    assert!(update::decrypt("key", b"short").is_empty());
+}
+
+#[test]
+fn names_of_programs_cannot_leave_their_directory() {
+    assert!(update::is_program("web.elf") && update::is_program("a_B-9.elf"));
+    assert!(update::is_example("web.rs") && !update::is_program("web.rs"));
+    let long = format!("{}.elf", "a".repeat(33));
+    for name in [
+        "",
+        ".elf",
+        "web",
+        "../web.elf",
+        "a/b.elf",
+        "a b.elf",
+        "à.elf",
+        &long,
+    ] {
+        assert!(!update::is_program(name), "{name}");
+    }
+    assert_eq!(from_hex::<2>(b"0aFF"), Some([10, 255]));
+    for text in ["0a", "0aff00", "0afg", "0af", ""] {
+        assert_eq!(from_hex::<2>(text.as_bytes()), None, "{text}");
+    }
+}

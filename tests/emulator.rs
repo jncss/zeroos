@@ -1,0 +1,337 @@
+//! Starts the kernel in the emulator in several situations, and checks what it says and what it
+//! leaves on the card: "make test".
+//!
+//! QEMU does not have the Wi-Fi chip: here there is no network.
+
+use std::{
+    env, fs,
+    io::Read,
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+const KERNEL: &str = "build/kernel8.img";
+const CARD: &str = "build/sd.img";
+const DIRECTORY: &str = "build/test";
+/// Where the partition starts, as `mtools` wants it.
+const PARTITION: &str = "@@1M";
+
+type Check = Result<(), String>;
+
+/// A test: its name and what it does with a directory for its files.
+type Test = (&'static str, fn(&str) -> Check);
+
+const TESTS: [Test; 4] = [
+    ("programs run, fail alone and keep their files", programs),
+    (
+        "wrong settings are told and do not stop the board",
+        wrong_settings,
+    ),
+    ("the serial port has colours if they are asked for", colors),
+    ("without a card, the kernel starts", no_card),
+];
+
+fn main() {
+    let only = env::args().nth(1).unwrap_or_default();
+    let _ = fs::remove_dir_all(DIRECTORY);
+    // They mostly wait: they can all be done at once.
+    let tests: Vec<_> = TESTS
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (name, _))| name.contains(&only))
+        .map(|(number, (name, test))| {
+            let directory = format!("{DIRECTORY}/{number}");
+            fs::create_dir_all(&directory).unwrap();
+            (name, thread::spawn(move || test(&directory)))
+        })
+        .collect();
+    let mut failures = 0;
+    for (name, test) in tests {
+        match test
+            .join()
+            .unwrap_or(Err("the test itself has failed".into()))
+        {
+            Ok(()) => println!("emulator: {name} ... ok"),
+            Err(error) => {
+                failures += 1;
+                println!("emulator: {name} ... FAILED\n{error}\n");
+            }
+        }
+    }
+    if failures > 0 {
+        println!("emulator: {failures} failed; what the board said is in {DIRECTORY}");
+        std::process::exit(1);
+    }
+    let _ = fs::remove_dir_all(DIRECTORY);
+}
+
+fn programs(directory: &str) -> Check {
+    let card = new_card(
+        directory,
+        "programs.startup=hello,storage,intruder,broken,missing\n",
+    );
+    let intruder = format!("{directory}/intruder.elf");
+    fs::write(&intruder, make_intruder()).unwrap();
+    copy(&card, &intruder, "programs/intruder.elf");
+    copy(&card, "Makefile", "programs/broken.elf");
+    copy(&card, "build/examples/storage.elf", "programs/storage.elf");
+
+    let mut board = Board::start(directory, "first", Some(&card));
+    // It waits for the network for half a minute.
+    board.wait(60, "start", "without network")?;
+    board.expect("      ", "start", "4 of 4 cores")?;
+    board.expect("      ", "hello |", "Hello, world!")?;
+    board.expect("      ", "hello", "ended with code 0")?;
+    board.expect("      ", "storage |", "I have been started 1 times")?;
+    board.expect("ERROR ", "missing", "not found")?;
+    board.expect("ERROR ", "broken", "")?;
+    board.expect("WARN  ", "intruder", "starting it again in 1 s")?;
+    board.expect("WARN  ", "intruder", "starting it again in 8 s")?;
+    board.expect("ERROR ", "wifi", "the chip does not answer")?;
+    board.expect_not("FATAL ")?;
+    // The log is saved every second.
+    thread::sleep(Duration::from_secs(2));
+    // As if it was unplugged.
+    drop(board);
+    check_card(directory, &card)?;
+
+    let mut board = Board::start(directory, "second", Some(&card));
+    board.wait(20, "storage |", "I have been started 2 times")?;
+    board.wait(20, "log", "number 2")?;
+    drop(board);
+    check_card(directory, &card)?;
+    let log = read(&card, "system/logs/log-00.txt")?;
+    let parts = [
+        "log 1\n",
+        "hello  | Hello, world!\n",
+        "ERROR  missing  not found\n",
+        "without network\n",
+    ];
+    match parts.iter().find(|part| !log.contains(**part)) {
+        Some(part) => Err(format!("the log does not have {part:?}:\n{log}")),
+        None => Ok(()),
+    }
+}
+
+fn wrong_settings(directory: &str) -> Check {
+    let settings = "programs.startup=hello\nserial.colors=maybe\nwifi.pasword=secret\n";
+    let card = new_card(directory, settings);
+    let mut board = Board::start(directory, "board", Some(&card));
+    board.wait(20, "hello", "ended with code 0")?;
+    board.wait(20, "wifi", "")?;
+    board.expect("WARN  ", "start", "\"serial.colors\" must be yes or no")?;
+    board.expect("WARN  ", "start", "unknown lines")?;
+    board.expect_not("secret")
+}
+
+fn colors(directory: &str) -> Check {
+    let card = new_card(directory, "programs.startup=missing\nserial.colors=yes\n");
+    let mut board = Board::start(directory, "board", Some(&card));
+    board.wait(20, "missing", "not found")?;
+    let output = board.output();
+    let line = output.lines().find(|line| line.contains("not found"));
+    match line.is_some_and(|line| line.starts_with("\x1b[31m") && line.ends_with("\x1b[0m")) {
+        true => Ok(()),
+        false => Err(format!("it is not red: {line:?}")),
+    }
+}
+
+fn no_card(directory: &str) -> Check {
+    let mut board = Board::start(directory, "board", None);
+    board.wait(20, "card", "there is no card")?;
+    board.wait(20, "wifi", "")?;
+    board.expect("ERROR ", "card", "")?;
+    board.expect_not("FATAL ")
+}
+
+/// A board that is running.
+struct Board {
+    qemu: Child,
+    output: Arc<Mutex<Vec<u8>>>,
+    /// Where what it says is saved.
+    file: String,
+}
+
+impl Board {
+    fn start(directory: &str, name: &str, card: Option<&str>) -> Self {
+        let mut command = Command::new("qemu-system-aarch64");
+        command.args(["-M", "raspi3ap", "-no-reboot", "-display", "none"]);
+        command.args(["-serial", "stdio", "-monitor", "none", "-kernel", KERNEL]);
+        // That of QEMU does not wait: see src/restart.rs.
+        command.args(["-append", "zeroos.nowatchdog"]);
+        if let Some(card) = card {
+            command.args(["-drive", &format!("file={card},if=sd,format=raw")]);
+        }
+        let command = command.stdin(Stdio::null()).stdout(Stdio::piped());
+        let mut qemu = command.spawn().expect("qemu-system-aarch64");
+        let output = Arc::new(Mutex::new(vec![]));
+        let (mut pipe, copy) = (qemu.stdout.take().unwrap(), output.clone());
+        thread::spawn(move || {
+            let mut buffer = [0; 4096];
+            while let Ok(count @ 1..) = pipe.read(&mut buffer) {
+                copy.lock().unwrap().extend(&buffer[..count]);
+            }
+        });
+        Self {
+            qemu,
+            output,
+            file: format!("{directory}/{name}.txt"),
+        }
+    }
+
+    fn output(&self) -> String {
+        String::from_utf8_lossy(&self.output.lock().unwrap()).into()
+    }
+
+    /// Whether there is a line with a level (or any), from `origin` and with a text. The origin of
+    /// what programs write ends in ` |`.
+    fn has(&self, level: &str, origin: &str, text: &str) -> bool {
+        self.output().lines().any(|line| {
+            // Without the colour.
+            let line = match line.strip_prefix("\x1b[") {
+                Some(line) => line.split_once('m').map_or(line, |(_, line)| line),
+                None => line,
+            };
+            let Some((mark, rest)) = line.get(13..).and_then(|line| line.split_at_checked(7))
+            else {
+                return false;
+            };
+            let (name, is_program) = match origin.strip_suffix(" |") {
+                Some(name) => (name, true),
+                None => (origin, false),
+            };
+            let rest = rest
+                .strip_prefix(name)
+                .filter(|rest| rest.starts_with([' ', '|']));
+            mark.starts_with(level)
+                && rest.is_some_and(|rest| {
+                    rest.trim_start().starts_with('|') == is_program && rest.contains(text)
+                })
+        })
+    }
+
+    fn wait(&mut self, seconds: u64, origin: &str, text: &str) -> Check {
+        let end = Instant::now() + Duration::from_secs(seconds);
+        while !self.has("", origin, text) {
+            if Instant::now() > end || self.qemu.try_wait().is_ok_and(|state| state.is_some()) {
+                return self.fail(&format!("{origin}: {text}"));
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    }
+
+    fn expect(&self, level: &str, origin: &str, text: &str) -> Check {
+        match self.has(level, origin, text) {
+            true => Ok(()),
+            false => self.fail(&format!("{} {origin}: {text}", level.trim())),
+        }
+    }
+
+    fn expect_not(&self, text: &str) -> Check {
+        match self.output().contains(text) {
+            true => Err(format!("it has said {text:?}:\n{}", self.output())),
+            false => Ok(()),
+        }
+    }
+
+    fn fail(&self, missing: &str) -> Check {
+        Err(format!("it has not said {missing:?}:\n{}", self.output()))
+    }
+}
+
+impl Drop for Board {
+    fn drop(&mut self) {
+        let _ = self.qemu.kill();
+        let _ = self.qemu.wait();
+        let _ = fs::write(&self.file, self.output());
+    }
+}
+
+/// A copy of the card of "make qemu", with settings.
+fn new_card(directory: &str, settings: &str) -> String {
+    let (card, file) = (
+        format!("{directory}/sd.img"),
+        format!("{directory}/settings.txt"),
+    );
+    fs::copy(CARD, &card).expect(CARD);
+    let network = "wifi.country=ES\nwifi.ssid=my-network\nwifi.password=12345678\n";
+    fs::write(&file, format!("{network}{settings}")).unwrap();
+    copy(&card, &file, "settings.txt");
+    card
+}
+
+fn copy(card: &str, from: &str, to: &str) {
+    let mut command = Command::new("mcopy");
+    command.args([
+        "-o",
+        "-i",
+        &format!("{card}{PARTITION}"),
+        from,
+        &format!("::/{to}"),
+    ]);
+    assert!(command.status().expect("mcopy").success(), "{to}");
+}
+
+fn read(card: &str, path: &str) -> Result<String, String> {
+    let mut command = Command::new("mtype");
+    command.args(["-i", &format!("{card}{PARTITION}"), &format!("::/{path}")]);
+    let output = command.output().expect("mtype");
+    match output.status.success() {
+        true => Ok(String::from_utf8_lossy(&output.stdout).into()),
+        false => Err(format!(
+            "{path}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )),
+    }
+}
+
+/// What another system says about the card.
+fn check_card(directory: &str, card: &str) -> Check {
+    let partition = format!("{directory}/partition.img");
+    let image = fs::read(card).unwrap();
+    fs::write(&partition, &image[1 << 20..]).unwrap();
+    let output = Command::new("fsck.fat").args(["-n", &partition]).output();
+    let output = output.expect("fsck.fat");
+    let text = String::from_utf8_lossy(&output.stdout);
+    match output.status.success() {
+        true => Ok(()),
+        false => Err(format!("the card is damaged: {text}")),
+    }
+}
+
+/// A program that writes where the kernel is.
+fn make_intruder() -> Vec<u8> {
+    const START: u64 = 0xC000_0000;
+    let code: [u32; 3] = [
+        0xD2A0_0100, // mov x0, #0x80000
+        0xF900_0000, // str x0, [x0]
+        0x1400_0000, // b .
+    ];
+    let mut image = b"\x7FELF\x02\x01\x01".to_vec();
+    image.resize(16, 0);
+    let half = |image: &mut Vec<u8>, values: &[u16]| {
+        values
+            .iter()
+            .for_each(|value| image.extend(value.to_le_bytes()));
+    };
+    let long = |image: &mut Vec<u8>, values: &[u64]| {
+        values
+            .iter()
+            .for_each(|value| image.extend(value.to_le_bytes()));
+    };
+    // Executable, for AArch64, with one segment.
+    half(&mut image, &[2, 183, 1, 0]);
+    long(&mut image, &[START, 64, 0]);
+    half(&mut image, &[0, 0, 64, 56, 1, 0, 0, 0]);
+    // To be loaded, and executed.
+    half(&mut image, &[1, 0, 5, 0]);
+    let size = 4 * code.len() as u64;
+    long(&mut image, &[0x1000, START, START, size, size, 0x1000]);
+    image.resize(0x1000, 0);
+    code.iter()
+        .for_each(|word| image.extend(word.to_le_bytes()));
+    image
+}

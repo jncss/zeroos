@@ -730,6 +730,7 @@ El 43436S **encara no s'ha provat en cap placa**: els fitxers es trien com ho fa
 | `make`           | Compila el kernel, `build/kernel8.img`, els programes i els exemples       |
 | `make sdcard`    | Deixa a `build/sdcard` tot el que va a la targeta                          |
 | `make qemu`      | L'executa a l'emulador QEMU (per sortir: Ctrl-A i després X)               |
+| `make test`      | Prova el kernel a l'ordinador i a l'emulador                               |
 | `make key`       | Crea la clau de les actualitzacions, o la mostra                           |
 | `make update`    | Envia el kernel, els programes i els exemples a la placa                   |
 | `make settings`  | Envia la configuració                                                      |
@@ -745,6 +746,12 @@ El 43436S **encara no s'ha provat en cap placa**: els fitxers es trien com ho fa
 `make qemu` crea una targeta de prova, `build/sd.img`, i per això necessita `sfdisk`, `mkfs.fat`
 (paquet dosfstools) i `mcopy` (paquet mtools). Sense escriptori, afegeix-hi `QEMU_DISPLAY=none`.
 L'emulador no té el xip Wi-Fi, i hi surt `the chip does not answer`: allà no hi ha xarxa.
+
+`make test` necessita el mateix, i triga menys d'un minut. Primer prova a l'ordinador les parts del
+kernel que hi poden funcionar: dates, tasques programades, configuració, xifratge, actualitzacions, la
+targeta (també amb talls de corrent i targetes malmeses) i la xarxa, amb dues plaques unides per un
+cable que perd dades. Després engega el kernel sencer a l'emulador: amb programes que fallen, amb una
+configuració equivocada i sense targeta. Per fer només algunes proves: `make test ONLY=card`.
 
 ## El kernel per dins
 
@@ -783,6 +790,7 @@ Arrenca directament sobre el maquinari, sense cap altre sistema a sota, i no fa 
 | `src/data.rs`      | El que poden fer els programes amb la targeta                 |
 | `programs/`        | Els programes i la seva biblioteca                            |
 | `examples/`        | Programes d'exemple                                           |
+| `tests/`           | Proves del kernel: "make test"                                |
 
 **Targeta microSD**
 

@@ -3,6 +3,7 @@ name = "zeroos"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+autotests = false # tests/ is for the computer: "make test"
 autoexamples = false # examples/ is another package: its build.rs is not an example of this one
 
 [workspace]

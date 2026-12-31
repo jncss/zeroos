@@ -357,7 +357,7 @@ impl Connection {
     fn reset(&mut self) -> Option<Vec<u8>> {
         let had_answered = self.state != State::Requesting;
         self.state = State::Closed;
-        had_answered.then(|| self.segment(self.next, RESET | ACKNOWLEDGE, None, &[]))
+        had_answered.then(|| self.segment(self.last(), RESET | ACKNOWLEDGE, None, &[]))
     }
 
     fn deadline(&self) -> u64 {
@@ -655,7 +655,19 @@ impl Connection {
             }
         }
         self.must_answer
-            .then(|| self.segment(self.next, ACKNOWLEDGE, None, &[]))
+            .then(|| self.segment(self.last(), ACKNOWLEDGE, None, &[]))
+    }
+
+    /// Sequence number of the segments without content: the end of what has ever been sent, even
+    /// if it is being sent again. With an older one the other end would discard them if it already
+    /// has all that, and would never know what has arrived here. It cannot be outside its window.
+    fn last(&self) -> u32 {
+        let limit = self.acknowledged.wrapping_add(self.window as u32);
+        if is_before(limit, self.end) {
+            limit
+        } else {
+            self.end
+        }
     }
 
     /// Raises the limit told to the other end, unless it is by too little.

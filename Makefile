@@ -37,7 +37,7 @@ KEY     := update.key
 # The board to talk to, by name or address. For another one: make logs BOARD=192.168.1.50
 BOARD   ?= zeroos.local
 
-.PHONY: all qemu sdcard update settings programs files watch logs restart key objdump timezones clean FORCE
+.PHONY: all qemu test sdcard update settings programs files watch logs restart key objdump timezones clean FORCE
 
 all: $(IMG) $(PROGRAMS) $(ALL_EXAMPLES)
 
@@ -79,6 +79,14 @@ QEMU_DISPLAY ?= gtk
 # watchdog does not wait (see src/restart.rs).
 qemu: $(IMG) $(SDIMG)
 	qemu-system-aarch64 -M raspi3ap -no-reboot -kernel $< -append zeroos.nowatchdog -drive file=$(SDIMG),if=sd,format=raw -display $(QEMU_DISPLAY) -serial mon:stdio
+
+# Tests on the computer: first the parts of the kernel that can run on it (tests/unit), and then the
+# whole kernel in the emulator. Only some of them: make test ONLY=card
+test: $(IMG) $(SDIMG)
+	rustc --edition 2024 --test -O -C debug-assertions=on -C overflow-checks=on -o build/test-unit tests/unit/main.rs
+	rustc --edition 2024 -O -o build/test-emulator tests/emulator.rs
+	build/test-unit $(ONLY)
+	build/test-emulator $(ONLY)
 
 # Changes only when others are chosen, so that the card is made again.
 build/chosen.txt: FORCE

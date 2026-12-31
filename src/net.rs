@@ -598,13 +598,18 @@ impl Host {
         if message[..6] != ARP_HEADER {
             return;
         }
+        let is_request = message[6..8] == ARP_REQUEST;
+        // Somebody who is also finding out whether the address is free, such as another board that
+        // has started at the same time. Only one of the two goes on.
+        let is_probe = is_request && sender == [0; 4] && sender_mac < self.mac;
+        let claimed = Ipv4Addr::from(if is_probe { target } else { sender });
         if let Addressing::Fixed {
             config,
             probes: probes @ 1..,
             next,
             is_ready: false,
         } = &mut self.addressing
-            && config.address == Ipv4Addr::from(sender)
+            && config.address == claimed
             && sender_mac != self.mac
         {
             (*probes, *next) = (0, now + TAKEN_WAIT_MS);
@@ -614,7 +619,6 @@ impl Host {
                     .push_back(Notice::AddressTaken(config.address, sender_mac));
             }
         }
-        let is_request = message[6..8] == ARP_REQUEST;
         if is_request && self.address() == Some(target.into()) && is_unicast(sender_mac) {
             self.send_arp(sender_mac, ARP_REPLY, sender_mac, sender.into());
         }
