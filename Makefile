@@ -25,7 +25,7 @@ SDIMG   := build/sd.img
 # The key that signs the updates and the requests for the log. The board has the same one in settings.txt.
 KEY     := update.key
 
-.PHONY: all qemu sdcard update logs key objdump timezones clean FORCE
+.PHONY: all qemu sdcard update settings logs key objdump timezones clean FORCE
 
 all: $(IMG) $(PROGRAMS)
 
@@ -95,15 +95,20 @@ build/wifi/%:
 	curl -fL --no-progress-meter -o $@.tmp $(WIFI_URL)/$*
 	mv $@.tmp $@
 
+update_FILES   = $(IMG) $(PROGRAMS)
+settings_FILES = $(SDCARD)/settings.txt
+logs_FILES     = build/logs
+
 # Sends the kernel and the programs to a board through the network: make update BOARD=192.168.1.50
 update: $(IMG) $(PROGRAMS)
+# Sends the settings that are in build/sdcard: make settings BOARD=192.168.1.50
 # Brings the log of a board to build/logs: make logs BOARD=192.168.1.50
-update logs: build/board
+update settings logs: build/board
 	@test -n "$(BOARD)" || { echo "which board? make $@ BOARD=192.168.1.50"; exit 1; }
 	@test -f $(KEY) || { echo "there is no key: create it with \"make key\""; exit 1; }
-	@build/board $@ $(BOARD) $(KEY) $(if $(filter update,$@),$(IMG) $(PROGRAMS),build/logs)
+	@build/board $@ $(BOARD) $(KEY) $($@_FILES)
 
-build/board: tools/board.rs src/update.rs src/crypto.rs
+build/board: tools/board.rs src/settings/lines.rs src/update.rs src/crypto.rs
 	@mkdir -p $(@D)
 	rustc --edition 2024 -O -o $@ $<
 

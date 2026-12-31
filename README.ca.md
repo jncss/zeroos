@@ -94,9 +94,9 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/log.rs`       | Registre a la microSD, en diversos fitxers                    |
 | `src/screen.rs`    | Pantalla de text per HDMI                                     |
 | `src/restart.rs`   | Reinici de la placa i el seu watchdog                         |
-| `src/trial.rs`     | Instal·lació i prova d'un altre kernel                        |
-| `src/update.rs`    | Signatura de les actualitzacions i de la lectura del registre |
-| `tools/board.rs`   | Programa de l'ordinador: actualitzacions i registre           |
+| `src/trial.rs`     | Prova d'un altre kernel o d'una altra configuració            |
+| `src/update.rs`    | Signatura i xifratge de les actualitzacions                   |
+| `tools/board.rs`   | Ordinador: actualitzacions, configuració i registre           |
 | `src/mailbox.rs`   | Peticions al firmware de la GPU                               |
 | `src/uart.rs`      | Port sèrie PL011                                              |
 | `src/gpio.rs`      | Pins i LED                                                    |
@@ -254,8 +254,29 @@ repetir. No va xifrada, però ni el kernel ni els programes tenen res de secret.
 contrasenya, la clau la poden llegir qui tingui la targeta i els programes. Sense
 `update.key` al `settings.txt`, la placa no accepta actualitzacions.
 
-Els programes que ja no són al projecte no s'esborren de la targeta. La configuració i el
-firmware s'han de continuar copiant a mà.
+Els programes que ja no són al projecte no s'esborren de la targeta. El firmware s'ha de
+continuar copiant a mà.
+
+### Configuració
+
+La configuració també es pot canviar per la xarxa. Edita `build/sdcard/settings.txt`, a
+l'ordinador, i envia'l:
+
+    make settings BOARD=192.168.1.42
+
+El fitxer sencer substitueix el de la targeta. Per tant, hi ha de ser tota la configuració,
+inclosa la mateixa `update.key`: la clau només es pot canviar a la targeta. Si el fitxer té
+algun error, la placa el rebutja. Si no, es reinicia per provar-lo i, si l'ordinador s'hi pot
+tornar a connectar, se'l queda. Si no s'hi pot connectar, per exemple perquè la contrasenya
+no és bona, la placa torna sola a la configuració anterior al cap de 3 minuts, o quan es
+desendolla i es torna a endollar.
+
+Si canvia `net.address`, l'ordinador també busca la placa a l'adreça nova. Si la placa deixa
+de tenir una adreça fixa i el router n'hi dona una de diferent, l'ordinador no la troba i el
+canvi es desfà.
+
+El fitxer s'envia xifrat amb la clau, perquè conté la contrasenya de la xarxa. L'ordre mostra
+quins paràmetres canvien, però no els valors.
 
 ## Registre
 

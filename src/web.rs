@@ -27,6 +27,9 @@ pub trait Site {
     fn confirm(&mut self) -> Result<(), String>;
     /// Writes a program. Returns `false` if it was already there.
     fn write_program(&mut self, name: &str, content: &[u8]) -> Result<bool, String>;
+    /// Restarts the board to try out other settings. Returns which ones change, or `None` if
+    /// they are the same.
+    fn try_settings(&mut self, file: &[u8]) -> Result<Option<String>, String>;
     /// Restarts the board, after some time to send the answer.
     fn restart(&mut self) -> Result<(), String>;
     /// Number and size of each file of the log, from oldest to newest.
@@ -44,11 +47,17 @@ pub struct Server {
 /// File that is arriving through a connection.
 struct Upload {
     remote: (Ipv4Addr, u16),
-    /// Name of the program. If there is none, it is a kernel.
-    program: Option<String>,
+    kind: Kind,
     signature: Signature,
     size: usize,
     content: Vec<u8>,
+}
+
+enum Kind {
+    Kernel,
+    /// With its name.
+    Program(String),
+    Settings,
 }
 
 impl Server {
@@ -144,24 +153,33 @@ impl Server {
             return None;
         }
         let Upload {
-            program,
+            kind,
             signature,
             content,
             ..
         } = self.uploads.swap_remove(index);
-        let action = match &program {
-            Some(name) => Action::Program(name),
-            None => Action::Install,
+        let action = match &kind {
+            Kind::Kernel => Action::Install,
+            Kind::Program(name) => Action::Program(name),
+            Kind::Settings => Action::Settings,
         };
-        if !self.is_signed(action, &content, &signature) {
+        let guard = self.guard.as_mut()?;
+        if !guard.check(action, &content, &signature) {
             return Some(Answer::forbidden());
         }
-        let (result, done) = match &program {
-            Some(name) => (
-                site.write_program(name, &content),
+        let (result, done) = match kind {
+            Kind::Kernel => (site.install(content), ("202 Accepted", "installing\n")),
+            Kind::Program(name) => (
+                site.write_program(&name, &content),
                 ("201 Created", "written\n"),
             ),
-            None => (site.install(content), ("202 Accepted", "installing\n")),
+            Kind::Settings => {
+                return Some(match site.try_settings(&guard.decrypt(&content)) {
+                    Ok(Some(changes)) => Answer::text("202 Accepted", &changes),
+                    Ok(None) => Answer::text("200 OK", ""),
+                    Err(error) => Answer::conflict(error),
+                });
+            }
         };
         let unchanged = ("200 OK", "unchanged\n");
         let result = result.map(|is_new| if is_new { done } else { unchanged });
@@ -197,12 +215,13 @@ impl Server {
                 Answer::new("200 OK", "plain", status)
             }
             (b"PUT", _, Some(_)) => {
-                let program = match path.strip_prefix(b"/update/programs/") {
+                let kind = match path.strip_prefix(b"/update/programs/") {
                     Some(name) => match str::from_utf8(name) {
-                        Ok(name) if update::is_program(name) => Some(name.into()),
+                        Ok(name) if update::is_program(name) => Kind::Program(name.into()),
                         _ => return Err(bad_request()),
                     },
-                    None if path == b"/update" => None,
+                    None if path == b"/update" => Kind::Kernel,
+                    None if path == b"/update/settings" => Kind::Settings,
                     None => return Err(Answer::not_found()),
                 };
                 let size = header(request, "Content-Length")
@@ -218,7 +237,7 @@ impl Server {
                     .map_err(|_| Answer::text("503 Service Unavailable", "not enough memory\n"))?;
                 return Ok(Upload {
                     remote,
-                    program,
+                    kind,
                     signature,
                     size,
                     content,
@@ -272,13 +291,10 @@ impl Server {
         action: Action,
         signature: Option<Signature>,
     ) -> Result<(), Answer> {
-        let is_signed = signature.is_some_and(|signature| self.is_signed(action, &[], &signature));
+        let guard = self.guard.as_mut().zip(signature);
+        let is_signed =
+            guard.is_some_and(|(guard, signature)| guard.check(action, &[], &signature));
         is_signed.then_some(()).ok_or_else(Answer::forbidden)
-    }
-
-    fn is_signed(&mut self, action: Action, content: &[u8], signature: &Signature) -> bool {
-        let guard = self.guard.as_mut();
-        guard.is_some_and(|guard| guard.check(action, content, signature))
     }
 }
 

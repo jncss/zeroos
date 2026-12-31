@@ -1,13 +1,16 @@
 //! Settings of the board, which are written in a file on the microSD card.
 
+mod lines;
+
 use crate::{
     dns,
     net::{self, Config},
     ntp,
     zone::Zone,
 };
-use alloc::{string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use core::{fmt, net::Ipv4Addr};
+use lines::{find, is_comment, lines};
 
 pub const FILE: &str = "settings.txt";
 /// Name it had before.
@@ -142,6 +145,21 @@ pub fn startup(file: &[u8]) -> Option<impl Iterator<Item = &str>> {
     Some(names.map(str::trim).filter(|name| !name.is_empty()))
 }
 
+/// Tells which settings are different in another file, one per line, without their values.
+pub fn changes(old: &[u8], new: &[u8]) -> String {
+    let [old, new] = [old, new].map(|file| str::from_utf8(file).unwrap_or_default());
+    let changes = NAMES.iter().filter_map(|name| {
+        let change = match (find(old, name), find(new, name)) {
+            (None, Some(_)) => "added",
+            (Some(_), None) => "removed",
+            (old, new) if old != new => "changed",
+            _ => return None,
+        };
+        Some(format!("{name}: {change}\n"))
+    });
+    changes.collect()
+}
+
 /// Numbers of the lines that are not a setting nor a comment. The text is not returned,
 /// because it may be a password.
 pub fn unknown_lines(file: &[u8]) -> Vec<usize> {
@@ -153,26 +171,6 @@ pub fn unknown_lines(file: &[u8]) -> Vec<usize> {
             && !name.is_some_and(|name| NAMES.contains(&name))
     });
     unknown.map(|(_, number)| number).collect()
-}
-
-fn lines(text: &str) -> impl Iterator<Item = &str> {
-    // Some Windows editors put a mark at the beginning.
-    text.trim_start_matches('\u{FEFF}').lines()
-}
-
-fn is_comment(line: &str) -> bool {
-    line.trim_start().starts_with('#')
-}
-
-/// Value of a setting.
-fn find<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    // The password may contain "=" and "#": only the first "=" and the lines starting with
-    // "#" count.
-    lines(text)
-        .filter(|line| !is_comment(line))
-        .filter_map(|line| line.split_once('='))
-        .find(|(name, _)| name.trim() == key)
-        .map(|(_, value)| value.trim())
 }
 
 /// Parses an address such as `192.168.1.50/24`, and those of the gateway and the name

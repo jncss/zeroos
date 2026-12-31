@@ -2,6 +2,8 @@
 //!
 //! - `make update BOARD=192.168.1.50` sends the kernel and the programs. It confirms the kernel
 //!   when it works.
+//! - `make settings BOARD=192.168.1.50` sends `build/sdcard/settings.txt`, and confirms it when
+//!   the board connects with it.
 //! - `make logs BOARD=192.168.1.50` brings the log.
 //!
 //! See `src/update.rs`.
@@ -11,6 +13,9 @@ extern crate alloc;
 #[allow(dead_code)]
 #[path = "../src/crypto.rs"]
 mod crypto;
+#[allow(dead_code)]
+#[path = "../src/settings/lines.rs"]
+mod lines;
 #[allow(dead_code)]
 #[path = "../src/update.rs"]
 mod update;
@@ -36,6 +41,7 @@ const MAX_ANSWER: u64 = 1 << 20;
 
 const USAGE: &str = "usage:
   board update <board> <key file> <kernel file> [<program file>...]
+  board settings <board> <key file> <settings file>
   board logs <board> <key file> <directory>";
 
 type Result<T> = std::result::Result<T, String>;
@@ -76,6 +82,7 @@ fn run() -> Result<()> {
     };
     match (*command, files) {
         ("update", [kernel, programs @ ..]) => update(&board, kernel, programs),
+        ("settings", [file]) => send_settings(&board, file),
         ("logs", [directory]) => bring_logs(&board, Path::new(directory)),
         _ => Err(USAGE.into()),
     }
@@ -107,7 +114,7 @@ fn update(board: &Board, kernel: &str, programs: &[&str]) -> Result<()> {
     if must_restart {
         println!("restarting the board to run the new programs...");
         let (_, before) = board.request("POST /update/restart", Action::Restart, &[])?;
-        board.wait_restart(&before)?;
+        board.wait_restart(&before, None)?;
         has_changed = true;
     }
     println!(
@@ -118,6 +125,49 @@ fn update(board: &Board, kernel: &str, programs: &[&str]) -> Result<()> {
             "the board was already up to date"
         }
     );
+    Ok(())
+}
+
+fn send_settings(board: &Board, path: &str) -> Result<()> {
+    let file = fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+    if lines::find(&file, "update.key") != Some(board.key) {
+        return Err(format!(
+            "{path}: \"update.key\" is not the one on this computer, and the board could not be \
+             updated any more. \"make key\" shows the right line"
+        ));
+    }
+    board.check_idle()?;
+    // It has the password of the network and the key.
+    let content = update::encrypt(board.key, file.as_bytes());
+    let (answer, before) = board.request("PUT /update/settings", Action::Settings, &content)?;
+    if answer.code == 200 {
+        println!("the board already had these settings");
+        return Ok(());
+    }
+    match answer.content.trim() {
+        "" => println!("no setting changes, only the comments"),
+        changes => println!("{changes}"),
+    }
+    println!("the board is restarting to try them out...");
+    // With a fixed address, it may be another one from now on.
+    let address = lines::find(&file, "net.address").and_then(|address| {
+        let ip = address.split('/').next()?.trim().parse().ok()?;
+        Some(SocketAddr::new(ip, board.address.port()))
+    });
+    let (board, now) = board.wait_restart(&before, address)?;
+    if now.state != "trial" {
+        return Err(
+            "the board could not be reached with the new settings, and it has gone back to the \
+             usual ones"
+                .into(),
+        );
+    }
+    println!(
+        "the board answers at {}; confirming them...",
+        board.address.ip()
+    );
+    board.request("POST /update/confirm", Action::Confirm, &[])?;
+    println!("settings updated");
     Ok(())
 }
 
@@ -159,6 +209,7 @@ fn read(path: &str) -> Result<Vec<u8>> {
     Ok(content)
 }
 
+#[derive(Clone, Copy)]
 struct Board<'a> {
     address: SocketAddr,
     key: &'a str,
@@ -167,11 +218,7 @@ struct Board<'a> {
 impl Board<'_> {
     /// Returns `false` if the board already had this kernel.
     fn update_kernel(&self, image: &[u8]) -> Result<bool> {
-        match self.status()?.state.as_str() {
-            "usual" => {}
-            "trial" => return Err("the board is trying out another kernel: wait 3 minutes".into()),
-            _ => return Err("the board is already being updated".into()),
-        }
+        self.check_idle()?;
         println!("kernel: sending {} KB...", image.len() >> 10);
         let (answer, before) = self.request("PUT /update", Action::Install, image)?;
         if answer.code == 200 {
@@ -179,7 +226,7 @@ impl Board<'_> {
             return Ok(false);
         }
         println!("kernel: the board is writing it to the microSD card and restarting...");
-        if self.wait_restart(&before)?.state != "trial" {
+        if self.wait_restart(&before, None)?.1.state != "trial" {
             return Err(
                 "the new kernel does not work: the board has gone back to the usual one".into(),
             );
@@ -190,15 +237,33 @@ impl Board<'_> {
         Ok(true)
     }
 
-    /// Waits until the board answers after having restarted.
-    fn wait_restart(&self, before: &Status) -> Result<Status> {
+    fn check_idle(&self) -> Result<()> {
+        match self.status()?.state.as_str() {
+            "usual" => Ok(()),
+            "trial" => Err("the board is trying out another update: wait 3 minutes".into()),
+            _ => Err("the board is already being updated".into()),
+        }
+    }
+
+    /// Waits until the board answers after having restarted. It may do so at another address:
+    /// returns the board with the right one.
+    fn wait_restart(&self, before: &Status, other: Option<SocketAddr>) -> Result<(Self, Status)> {
+        let other = other.filter(|other| *other != self.address);
+        let boards = [Some(self.address), other].map(|address| {
+            address.map(|address| Board {
+                address,
+                key: self.key,
+            })
+        });
+        let mut boards = boards.iter().flatten().cycle();
         let start = Instant::now();
         while start.elapsed() < MAX_WAIT {
             thread::sleep(Duration::from_secs(1));
             // Until it connects to the Wi-Fi again, it does not answer.
-            let Ok(now) = self.status() else { continue };
+            let Some(board) = boards.next() else { break };
+            let Ok(now) = board.status() else { continue };
             if now.start != before.start {
-                return Ok(now);
+                return Ok((*board, now));
             }
             if now.state == "usual" {
                 let error = now.error.unwrap_or_else(|| "unknown error".into());
@@ -251,8 +316,8 @@ impl Board<'_> {
             .map_err(|error| format!("the connection was lost: {error}"))?;
         match answer.code {
             200..=202 => Ok((answer, status)),
-            404 if action == Action::Logs => {
-                Err("the kernel of the board does not have a log yet: see \"make update\"".into())
+            404 if matches!(action, Action::Logs | Action::Settings) => {
+                Err("the kernel of the board cannot do it yet: see \"make update\"".into())
             }
             403 => Err("the key is not the one in settings.txt on the board".into()),
             _ => Err(format!("the board refuses: {}", answer.content.trim())),

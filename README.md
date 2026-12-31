@@ -92,9 +92,9 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/log.rs`       | Log on the microSD card, in several files                    |
 | `src/screen.rs`    | Text screen over HDMI                                        |
 | `src/restart.rs`   | Restarting the board, and its watchdog                       |
-| `src/trial.rs`     | Installing another kernel and trying it out                  |
-| `src/update.rs`    | Signature of the updates and of reading the log              |
-| `tools/board.rs`   | Program for the computer: updates and log                    |
+| `src/trial.rs`     | Trying out another kernel or other settings                  |
+| `src/update.rs`    | Signature and encryption of the updates                      |
+| `tools/board.rs`   | Program for the computer: updates, settings and log          |
 | `src/mailbox.rs`   | Requests to the GPU firmware                                 |
 | `src/uart.rs`      | PL011 serial port                                            |
 | `src/gpio.rs`      | Pins and LED                                                 |
@@ -252,8 +252,29 @@ repeated. It is not encrypted, but neither the kernel nor the programs have anyt
 Like the password, the key can be read by anyone who has the card and by the programs.
 Without `update.key` in `settings.txt`, the board does not accept updates.
 
-Programs that are no longer in the project are not deleted from the card. The settings and
-the firmware still have to be copied to the card by hand.
+Programs that are no longer in the project are not deleted from the card. The firmware still
+has to be copied to the card by hand.
+
+### Settings
+
+The settings can be changed over the network too. Edit `build/sdcard/settings.txt`, on the
+computer, and send it:
+
+    make settings BOARD=192.168.1.42
+
+The whole file replaces the one on the card, so it must have all the settings, including the
+same `update.key`: the key can only be changed on the card. The board refuses the file if
+something in it is wrong. Otherwise, it restarts to try it out and, if the computer can
+connect to it again, keeps it. If not, because the password is wrong for example, the board
+goes back to the previous settings by itself after 3 minutes, or when it is unplugged and
+plugged in again.
+
+If `net.address` changes, the computer looks for the board at the new address too. If the
+board stops having a fixed address and the router gives it a different one, the computer does
+not find it and the change is undone.
+
+The file is sent encrypted with the key, as it has the password of the network. The command
+shows which settings change, but not their values.
 
 ## Log
 

@@ -97,9 +97,11 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     println!("zeroos {}", env!("CARGO_PKG_VERSION"));
     println!("exception level: EL{}", current_el());
     println!("device tree: {dtb:#x}");
-    let cause = match restart::was_restarted() {
-        true => "restarted by itself",
-        false => "plugged in",
+    let cause = match (is_trial, restart::was_restarted()) {
+        // The chip does not tell this one from plugging it in.
+        (true, _) => "restarted to try out this kernel",
+        (false, true) => "restarted by itself",
+        (false, false) => "plugged in",
     };
     println!("start: {cause} ({:#x})", restart::status());
     if is_trial || restart::was_restarted() {
@@ -139,6 +141,7 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
         let card = show_card(sd_clock, is_trial);
         if card.is_ok() {
             assert!(sched::spawn("log", log::run));
+            trial::take_settings();
         }
         // In a separate task: programs must not wait for it.
         assert!(sched::spawn("wifi", move || start_wifi(wifi_clock)));
@@ -286,7 +289,7 @@ fn start_chip(
 }
 
 fn read_settings() -> Option<Settings> {
-    let file = match fat::read(settings::FILE) {
+    let file = match trial::settings() {
         Ok(file) => file,
         Err(error) => {
             println!("wifi: {}: {error}; only scanning", settings::FILE);
@@ -436,6 +439,15 @@ struct Board {
     zone: Zone,
 }
 
+impl Board {
+    /// For the dates of the files, in seconds since 1970.
+    fn local_time(&self) -> Option<u64> {
+        let time = clock::at(timer::uptime_ms())?;
+        let (_, offset) = self.zone.at(time);
+        Some(time.saturating_add_signed(offset))
+    }
+}
+
 impl Site for Board {
     /// State of the board. Anybody on the network can see it.
     fn page(&self) -> String {
@@ -446,13 +458,14 @@ impl Site for Board {
             Some(time) => format!("{}", Moment(time, self.zone)),
             None => String::from("unknown"),
         };
-        let kernel = match trial::is_on_trial() {
+        let state = |subject| match trial::is_on_trial() && trial::subject() == subject {
             true => "on trial",
             false => "usual",
         };
         web::page(&[
             ("Version", env!("CARGO_PKG_VERSION").into()),
-            ("Kernel", kernel.into()),
+            ("Kernel", state("kernel").into()),
+            ("Settings", state("settings").into()),
             (
                 "Running for",
                 format!("{hours} h {minutes} min {} s", seconds % 60),
@@ -471,19 +484,36 @@ impl Site for Board {
     }
 
     fn confirm(&mut self) -> Result<(), String> {
-        trial::confirm().map_err(|error| format!("{error}"))
+        trial::confirm(self.local_time()).map_err(|error| format!("{error}"))
+    }
+
+    fn try_settings(&mut self, file: &[u8]) -> Result<Option<String>, String> {
+        let current = trial::settings().map_err(|error| format!("{}: {error}", settings::FILE))?;
+        if file == current {
+            return Ok(None);
+        }
+        let new = Settings::parse(file).map_err(|error| format!("{error}"))?;
+        let unknown = settings::unknown_lines(file);
+        if !unknown.is_empty() {
+            return Err(format!("these lines are not settings: {unknown:?}"));
+        }
+        // Whoever sends it would not be able to confirm it, nor to update the board any more.
+        let key = Settings::parse(&current)
+            .ok()
+            .and_then(|old| old.update_key);
+        if new.update_key != key {
+            return Err("\"update.key\" can only be changed on the card".into());
+        }
+        trial::install_settings(file).map_err(|error| format!("{error}"))?;
+        Ok(Some(settings::changes(&current, file)))
     }
 
     fn write_program(&mut self, name: &str, content: &[u8]) -> Result<bool, String> {
         if !trial::is_idle() {
             return Err(format!("{}", trial::Error::Busy));
         }
-        let time = clock::at(timer::uptime_ms()).map(|time| {
-            let (_, offset) = self.zone.at(time);
-            time.saturating_add_signed(offset)
-        });
         let path = format!("{PROGRAMS}/{name}");
-        let result = fat::write(&path, content, time);
+        let result = fat::write(&path, content, self.local_time());
         match &result {
             Ok(true) => println!("update: {path} written, {} KB", content.len() >> 10),
             Ok(false) => {}
@@ -525,7 +555,7 @@ fn random_number() -> u64 {
 /// Starts at once the programs chosen in the settings or, if they do not say anything,
 /// all of them.
 fn start_programs() -> Result<(), fat::Error> {
-    let file = fat::read(settings::FILE).unwrap_or_default();
+    let file = trial::settings().unwrap_or_default();
     let names = match settings::startup(&file) {
         Some(names) => names.map(String::from).collect(),
         None => list_programs()?,

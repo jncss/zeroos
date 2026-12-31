@@ -95,9 +95,9 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/log.rs`       | Registro en la microSD, en varios archivos                   |
 | `src/screen.rs`    | Pantalla de texto por HDMI                                   |
 | `src/restart.rs`   | Reinicio de la placa y su watchdog                           |
-| `src/trial.rs`     | Instalación y prueba de otro kernel                          |
-| `src/update.rs`    | Firma de las actualizaciones y de la lectura del registro    |
-| `tools/board.rs`   | Programa del ordenador: actualizaciones y registro           |
+| `src/trial.rs`     | Prueba de otro kernel o de otra configuración                |
+| `src/update.rs`    | Firma y cifrado de las actualizaciones                       |
+| `tools/board.rs`   | Ordenador: actualizaciones, configuración y registro         |
 | `src/mailbox.rs`   | Peticiones al firmware de la GPU                             |
 | `src/uart.rs`      | Puerto serie PL011                                           |
 | `src/gpio.rs`      | Pines y LED                                                  |
@@ -256,8 +256,29 @@ puede repetir. No va cifrada, pero ni el kernel ni los programas tienen nada sec
 la contraseña, la clave la pueden leer quien tenga la tarjeta y los programas. Sin
 `update.key` en `settings.txt`, la placa no acepta actualizaciones.
 
-Los programas que ya no están en el proyecto no se borran de la tarjeta. La configuración y
-el firmware hay que seguir copiándolos a mano.
+Los programas que ya no están en el proyecto no se borran de la tarjeta. El firmware hay que
+seguir copiándolo a mano.
+
+### Configuración
+
+La configuración también se puede cambiar por la red. Edita `build/sdcard/settings.txt`, en
+el ordenador, y envíalo:
+
+    make settings BOARD=192.168.1.42
+
+El archivo entero sustituye al de la tarjeta. Por tanto, debe contener toda la configuración,
+incluida la misma `update.key`: la clave solo se puede cambiar en la tarjeta. Si el archivo
+tiene algún error, la placa lo rechaza. Si no, se reinicia para probarlo y, si el ordenador
+puede volver a conectarse a ella, se lo queda. Si no puede conectarse, por ejemplo porque la
+contraseña no es correcta, la placa vuelve sola a la configuración anterior al cabo de 3
+minutos, o cuando se desenchufa y se vuelve a enchufar.
+
+Si cambia `net.address`, el ordenador también busca la placa en la dirección nueva. Si la
+placa deja de tener una dirección fija y el router le da otra distinta, el ordenador no la
+encuentra y el cambio se deshace.
+
+El archivo se envía cifrado con la clave, porque contiene la contraseña de la red. La orden
+muestra qué parámetros cambian, pero no sus valores.
 
 ## Registro
 

@@ -2,15 +2,18 @@
 //!
 //! The key never travels. The board gives a number, and each request is signed with the key,
 //! that number and the content. A number is only valid for one request, so an old one cannot
-//! be repeated.
+//! be repeated. The settings, which have the password of the Wi-Fi network, are also encrypted.
 //!
 //! The program for the computer (`tools/board.rs`) also uses this file.
 
 use crate::crypto;
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 
 /// Largest file. For the kernel, it is what is set aside for it on the card.
 pub const MAX_SIZE: usize = 1 << 20;
+
+/// Size of what goes before something encrypted.
+const START_SIZE: usize = 16;
 
 pub type Number = [u8; 16];
 pub type Signature = [u8; 32];
@@ -23,6 +26,8 @@ pub enum Action<'a> {
     /// Write a program, whose file has this name.
     Program(&'a str),
     Restart,
+    /// Try out other settings.
+    Settings,
     /// List the files of the log.
     Logs,
     /// Read the file of the log with this number.
@@ -35,11 +40,46 @@ pub fn sign(key: &str, action: Action, number: &Number, content: &[u8]) -> Signa
         Action::Confirm => "confirm".into(),
         Action::Program(name) => format!("program {name}"),
         Action::Restart => "restart".into(),
+        Action::Settings => "settings".into(),
         Action::Logs => "logs".into(),
         Action::Log(number) => format!("log {number}"),
     };
     let action = format!("zeroos {action}\n");
     crypto::hmac_sha256(key.as_bytes(), &[action.as_bytes(), number, content])
+}
+
+/// Encrypts something for the board. It does not tell whether it is changed on the way: it must
+/// be signed too.
+#[allow(dead_code)] // Only the computer uses it.
+pub fn encrypt(key: &str, content: &[u8]) -> Vec<u8> {
+    // The mask must never be the same for two different contents. As it depends on the content,
+    // nobody can cause it, not even by answering in the place of the board.
+    let parts = [b"zeroos encryption start\n", content];
+    let start = &crypto::hmac_sha256(key.as_bytes(), &parts)[..START_SIZE];
+    let mut encrypted = [start, content].concat();
+    apply_mask(key, &mut encrypted);
+    encrypted
+}
+
+pub fn decrypt(key: &str, encrypted: &[u8]) -> Vec<u8> {
+    let mut content = encrypted.to_vec();
+    apply_mask(key, &mut content);
+    content.drain(..START_SIZE.min(encrypted.len()));
+    content
+}
+
+/// Doing it twice leaves the content as it was. What is before it, the start, does not change.
+fn apply_mask(key: &str, encrypted: &mut [u8]) {
+    let Some((start, content)) = encrypted.split_at_mut_checked(START_SIZE) else {
+        return;
+    };
+    for (index, block) in (0u64..).zip(content.chunks_mut(32)) {
+        let parts = [b"zeroos encryption\n", &*start, &index.to_le_bytes()];
+        let mask = crypto::hmac_sha256(key.as_bytes(), &parts);
+        for (byte, mask) in block.iter_mut().zip(mask) {
+            *byte ^= mask;
+        }
+    }
 }
 
 /// Tells whether a file can be a program. In particular, it cannot be in another directory.
@@ -90,6 +130,10 @@ impl Guard {
             self.number = (self.random)();
         }
         is_valid
+    }
+
+    pub fn decrypt(&self, encrypted: &[u8]) -> Vec<u8> {
+        decrypt(&self.key, encrypted)
     }
 }
 

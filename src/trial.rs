@@ -1,4 +1,4 @@
-//! Trying out another kernel without the risk of the board not starting again.
+//! Trying out another kernel, or other settings, without the risk of losing the board.
 //!
 //! The card has two kernels: the usual one, in `config.txt`, and the one on trial, in
 //! `tryboot.txt`. The firmware can be asked to use `tryboot.txt`, but only for the next
@@ -7,8 +7,12 @@
 //! The kernel on trial has a limited time. If it stops, the watchdog restarts the board. If
 //! it is confirmed, both files are swapped: it becomes the usual one, and the next one will
 //! be written over the old one.
+//!
+//! The settings on trial wait in a file of their own. The kernel empties it before using them:
+//! after that start, whatever happens, it uses `settings.txt` again. They are written there
+//! when they are confirmed.
 
-use crate::{fat, lock::Mutex, log, mailbox, println, restart, sched, timer};
+use crate::{fat, lock::Mutex, log, mailbox, println, restart, sched, settings, timer};
 use alloc::{format, string::String, vec::Vec};
 use core::{
     fmt,
@@ -27,6 +31,8 @@ const KERNELS: [&str; 2] = ["system/kernel-a.img", "system/kernel-b.img"];
 /// it knows that it is.
 const MARK: &str = "zeroos.trial";
 
+const NEW_SETTINGS: &str = "system/settings-new.txt";
+
 const TRIAL_MS: u64 = 180_000;
 /// Time to read the messages before they disappear from the screen.
 const READING_MS: u64 = 5_000;
@@ -44,6 +50,9 @@ const CONFIRMING: u32 = 3;
 /// The trial has ended without being confirmed.
 const EXPIRED: u32 = 4;
 static STATE: AtomicU32 = AtomicU32::new(USUAL);
+
+/// Settings that this start is trying out.
+static TRIED_SETTINGS: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 
 /// Why the last kernel could not be installed.
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
@@ -70,7 +79,7 @@ impl fmt::Display for Error {
             Error::Firmware => f.write_str("the firmware does not accept the request"),
             Error::UnknownKernel(path) => write!(f, "{path}: not one of the two kernels"),
             Error::TooLarge(size) => write!(f, "the kernel does not fit in {} KB", size >> 10),
-            Error::NotOnTrial => f.write_str("this kernel is not on trial"),
+            Error::NotOnTrial => f.write_str("there is nothing on trial"),
             Error::NoMemory => f.write_str("not enough memory"),
             Error::Busy => f.write_str("not now: another update is not over yet"),
         }
@@ -147,6 +156,50 @@ pub fn install(image: Vec<u8>) -> Result<bool, Error> {
     Ok(true)
 }
 
+/// Restarts the board to try out other settings, in another task.
+pub fn install_settings(file: &[u8]) -> Result<(), Error> {
+    if !is_idle() {
+        return Err(Error::Busy);
+    }
+    let write = |content| {
+        let result = fat::write(NEW_SETTINGS, content, None);
+        result.map_err(|error| Error::Card(NEW_SETTINGS, error))
+    };
+    write(file)?;
+    println!("update: new settings");
+    restart().inspect_err(|_| {
+        // Otherwise, they would be tried out when nobody expects it.
+        let _ = write(&[]);
+    })
+}
+
+/// If there are settings to try out, `settings` will return them. The card must be mounted.
+pub fn take_settings() {
+    // One thing at a time: if the kernel is on trial too, they are left for the next start.
+    if !is_idle() {
+        return;
+    }
+    let file = match fat::read(NEW_SETTINGS) {
+        Ok(file) if !file.is_empty() => file,
+        _ => return,
+    };
+    if let Err(error) = fat::write(NEW_SETTINGS, &[], None) {
+        return println!("trial: {NEW_SETTINGS}: {error}; not using it");
+    }
+    TRIED_SETTINGS.with(|tried| *tried = Some(file));
+    begin();
+    restart::start_watchdog();
+    assert!(sched::spawn("trial", watch));
+}
+
+/// Content of the settings file, or of the one on trial.
+pub fn settings() -> Result<Vec<u8>, fat::Error> {
+    match TRIED_SETTINGS.with(|tried| tried.clone()) {
+        Some(file) => Ok(file),
+        None => fat::read(settings::FILE),
+    }
+}
+
 /// Restarts the board, in another task.
 pub fn restart() -> Result<(), Error> {
     start_task(|| {
@@ -221,12 +274,25 @@ fn write(image: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Makes the kernel on trial the usual one.
-pub fn confirm() -> Result<(), Error> {
+/// Makes the kernel or the settings on trial the usual ones. `time` is the date for the file of
+/// the settings, as in `fat::write`.
+pub fn confirm(time: Option<u64>) -> Result<(), Error> {
     if !change_state(ON_TRIAL, CONFIRMING) {
         return Err(Error::NotOnTrial);
     }
-    let result = kernel_path(true).and_then(|path| {
+    let result = match TRIED_SETTINGS.with(|tried| tried.clone()) {
+        Some(file) => fat::write(settings::FILE, &file, time)
+            .map(|_| ())
+            .map_err(|error| Error::Card(settings::FILE, error)),
+        None => confirm_kernel(),
+    };
+    let state = if result.is_ok() { USUAL } else { ON_TRIAL };
+    STATE.store(state, Release);
+    result
+}
+
+fn confirm_kernel() -> Result<(), Error> {
+    kernel_path(true).and_then(|path| {
         let old = other_kernel(&path)?;
         set_kernel(CONFIG, &path)?;
         // From here on it is the usual one. If this fails, `install` will do it.
@@ -234,10 +300,7 @@ pub fn confirm() -> Result<(), Error> {
             println!("trial: {error}");
         }
         Ok(())
-    });
-    let state = if result.is_ok() { USUAL } else { ON_TRIAL };
-    STATE.store(state, Release);
-    result
+    })
 }
 
 /// Restarts the board with the kernel on trial. It only returns if that is not possible.
@@ -269,12 +332,20 @@ pub fn status() -> String {
     format!("state={state}\n{}", error.unwrap_or_default())
 }
 
-/// Tells whether this kernel has not been confirmed yet.
+/// What is being tried out, or was before confirming it.
+pub fn subject() -> &'static str {
+    match TRIED_SETTINGS.with(|tried| tried.is_some()) {
+        true => "settings",
+        false => "kernel",
+    }
+}
+
+/// Tells whether this kernel, or the settings it is using, have not been confirmed yet.
 pub fn is_on_trial() -> bool {
     !matches!(STATE.load(Acquire), USUAL | INSTALLING)
 }
 
-/// Marks this kernel as being on trial. `watch` must be running from then on.
+/// Notes that there is something on trial. `watch` must be running from then on.
 pub fn begin() {
     STATE.store(ON_TRIAL, Release);
 }
@@ -283,11 +354,12 @@ fn change_state(from: u32, to: u32) -> bool {
     STATE.compare_exchange(from, to, AcqRel, Acquire).is_ok()
 }
 
-/// Task of the kernel on trial: attends to the watchdog and, when the time is over, goes
-/// back to the usual kernel, unless it has been confirmed.
+/// Task for while something is on trial: attends to the watchdog and, when the time is over,
+/// goes back to the usual kernel and settings, unless they have been confirmed.
 pub fn watch() {
+    let subject = subject();
     println!(
-        "trial: this kernel is on trial; in {} s the board goes back to the usual one",
+        "trial: new {subject}; unless confirmed, in {} s the board goes back to the usual {subject}",
         TRIAL_MS / 1000
     );
     let end = timer::uptime_ms() + TRIAL_MS;
@@ -295,7 +367,7 @@ pub fn watch() {
         restart::feed_watchdog();
         if !is_on_trial() {
             restart::stop_watchdog();
-            return println!("trial: confirmed; this is now the usual kernel");
+            return println!("trial: new {subject} confirmed");
         }
         // It does not leave it halfway through confirming.
         if timer::uptime_ms() >= end && change_state(ON_TRIAL, EXPIRED) {
@@ -303,6 +375,6 @@ pub fn watch() {
         }
         sched::sleep_ms(1000);
     }
-    println!("trial: time is over; restarting with the usual kernel");
+    println!("trial: time is over; restarting with the usual {subject}");
     restart_board()
 }
