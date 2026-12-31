@@ -27,8 +27,7 @@ a keyboard.
 - **Screen.** The messages come out through HDMI and the serial port, but neither is needed.
 
 What it does not have: USB, Bluetooth, sound, graphics for the programs, or encrypted connections
-(HTTPS). It only works on the Zero 2 W, with one of the Wi-Fi chips that this board can have (see
-[Network](#network)), and is meant for a network that you trust.
+(HTTPS). It only works on the Zero 2 W, and is meant for a network that you trust.
 
 ## Getting started
 
@@ -666,11 +665,18 @@ The time is not encrypted: do not use it for anything that depends on it being s
 rules of the time zones are in `src/timezones.txt`; if a country changes them,
 `make timezones` updates the file with those of your computer.
 
-The chip needs three files, which it must find in the `system/wifi` directory of the microSD
+The chip needs some files, which it must find in the `system/wifi` directory of the microSD
 card. `make sdcard` downloads them from the Raspberry Pi OS repository; they belong to
-Broadcom and are not part of this project. They are for revision 2 of the 43430 chip (43436),
-the one on some Zero 2 W boards. If yours has a different one, it will show
-`firmware: unknown chip`.
+Broadcom and are not part of this project. The Zero 2 W has been made with two chips, and the same
+card works for both:
+
+| Chip                    | At the start                   | Files                 |
+| ----------------------- | ------------------------------ | --------------------- |
+| 43436 or 43436P         | `wifi: chip 43430, revision 2` | `brcmfmac43436-sdio`  |
+| 43436S                  | `wifi: chip 43430, revision 1` | `brcmfmac43436s-sdio` |
+
+The 43436S **has not been tried on a board yet**: its files are chosen as Raspberry Pi OS does, and the rest
+is the same. With any other chip it shows `firmware: unknown chip`, and everything works but the network.
 
 ## Building and testing
 

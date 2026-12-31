@@ -20,7 +20,9 @@ FW_URL  := https://github.com/raspberrypi/firmware/raw/stable/boot
 FW      := $(addprefix build/firmware/,bootcode.bin start.elf fixup.dat)
 # Firmware of the Wi-Fi chip, from a pinned version.
 WIFI_URL := https://github.com/RPi-Distro/firmware-nonfree/raw/323b1ec66b69c7b8f0f5cfa47e282d085b2e129e/debian/added-firmware/brcm
-WIFI     := $(addprefix build/wifi/brcmfmac43436-sdio.,bin txt clm_blob)
+# For the two chips that a Zero 2 W may have.
+WIFI     := $(addprefix build/wifi/brcmfmac,43436-sdio.bin 43436-sdio.txt 43436-sdio.clm_blob \
+	43436s-sdio.bin 43436s-sdio.txt)
 
 HOST    := $(shell rustc -vV | sed -n 's/^host: //p')
 LLVM    := $(shell rustc --print sysroot)/lib/rustlib/$(HOST)/bin

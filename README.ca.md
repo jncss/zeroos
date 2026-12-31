@@ -28,8 +28,7 @@ El codi, els missatges i la pàgina d'administració són en anglès.
 - **Pantalla.** Els missatges surten per HDMI i pel port sèrie, però no calen ni l'una ni l'altre.
 
 El que no té: USB, Bluetooth, so, gràfics per als programes ni connexions xifrades (HTTPS). Només
-funciona a la Zero 2 W, amb un dels xips Wi-Fi que pot portar aquesta placa (vegeu [Xarxa](#xarxa)), i
-és per a una xarxa de confiança.
+funciona a la Zero 2 W, i és per a una xarxa de confiança.
 
 ## Per començar
 
@@ -669,10 +668,18 @@ L'hora no va xifrada: no serveix per a res que depengui que sigui segura. Les re
 zones són a `src/timezones.txt`; si un país les canvia, `make timezones` actualitza el fitxer
 amb les del teu ordinador.
 
-El xip necessita tres fitxers, que ha de trobar a la carpeta `system/wifi` de la microSD.
+El xip necessita uns fitxers, que ha de trobar a la carpeta `system/wifi` de la microSD.
 `make sdcard` els baixa del repositori de Raspberry Pi OS; són de Broadcom i no formen
-part d'aquest projecte. Serveixen per a la revisió 2 del xip 43430 (43436), la d'algunes
-Zero 2 W. Si la teva en porta una altra, sortirà `firmware: unknown chip`.
+part d'aquest projecte. La Zero 2 W s'ha fabricat amb dos xips, i la mateixa targeta serveix per a
+tots dos:
+
+| Xip                 | En arrencar                    | Fitxers               |
+| ------------------- | ------------------------------ | --------------------- |
+| 43436 o 43436P      | `wifi: chip 43430, revision 2` | `brcmfmac43436-sdio`  |
+| 43436S              | `wifi: chip 43430, revision 1` | `brcmfmac43436s-sdio` |
+
+El 43436S **encara no s'ha provat en cap placa**: els fitxers es trien com ho fa Raspberry Pi OS, i la resta
+és igual. Amb qualsevol altre xip surt `firmware: unknown chip`, i funciona tot menys la xarxa.
 
 ## Compilar i provar
 

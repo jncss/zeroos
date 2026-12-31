@@ -18,12 +18,35 @@ use crate::{
 use alloc::{collections::VecDeque, string::String, vec, vec::Vec};
 use core::{cmp::Reverse, fmt};
 
-/// Files for revision 2 of the 43430, which Broadcom calls 43436.
-const CHIP: (u16, u8) = (43430, 2);
-const FIRMWARE: &str = "system/wifi/brcmfmac43436-sdio.bin";
-const SETTINGS: &str = "system/wifi/brcmfmac43436-sdio.txt";
-/// Power and channels allowed in each country.
-const REGULATIONS: &str = "system/wifi/brcmfmac43436-sdio.clm_blob";
+/// The chips of the Zero 2 W. Both say that they are a 43430.
+const MODELS: [Model; 2] = [
+    // 43436S
+    Model {
+        id: 43430,
+        revision: 1,
+        firmware: "system/wifi/brcmfmac43436s-sdio.bin",
+        settings: "system/wifi/brcmfmac43436s-sdio.txt",
+        regulations: None,
+    },
+    // 43436 and 43436P
+    Model {
+        id: 43430,
+        revision: 2,
+        firmware: "system/wifi/brcmfmac43436-sdio.bin",
+        settings: "system/wifi/brcmfmac43436-sdio.txt",
+        regulations: Some("system/wifi/brcmfmac43436-sdio.clm_blob"),
+    },
+];
+
+/// A chip, and the files that it needs from the card.
+struct Model {
+    id: u16,
+    revision: u8,
+    firmware: &'static str,
+    settings: &'static str,
+    /// Power and channels allowed in each country, unless the firmware already has them.
+    regulations: Option<&'static str>,
+}
 
 /// Header of all packets, and the one that commands add.
 const PACKET_HEADER: usize = 12;
@@ -247,13 +270,13 @@ impl Wifi {
     /// Loads the firmware from the microSD card and starts it. Without `country` it is only
     /// possible to scan for networks.
     pub fn start(mut chip: Chip, country: Option<[u8; 2]>) -> Result<Self, Error> {
-        if (chip.id, chip.revision) != CHIP {
-            return Err(Cause::Unsupported).step("firmware");
-        }
-        let read = |path, step| fat::read(path).map_err(Cause::File).step(step);
-        let firmware = read(FIRMWARE, ".bin file")?;
-        let settings = read(SETTINGS, ".txt file")?;
-        let regulations = read(REGULATIONS, ".clm_blob file")?;
+        let mut models = MODELS.iter();
+        let model = models.find(|model| (model.id, model.revision) == (chip.id, chip.revision));
+        let model = model.ok_or(Cause::Unsupported).step("firmware")?;
+        let read = |path| fat::read(path).map_err(Cause::File).step(path);
+        let firmware = read(model.firmware)?;
+        let settings = read(model.settings)?;
+        let regulations = model.regulations.map(read).transpose()?;
 
         chip.start(&firmware, &settings)?;
         let mut wifi = Self {
@@ -267,7 +290,7 @@ impl Wifi {
             connection: None,
             search: None,
         };
-        let result = wifi.prepare(&regulations, country);
+        let result = wifi.prepare(regulations.as_deref(), country);
         if result.is_err() {
             let (sent, window, damaged) = (wifi.sequence, wifi.window, wifi.damaged);
             match wifi.chip.state() {
@@ -281,8 +304,14 @@ impl Wifi {
     }
 
     /// First commands to the firmware.
-    fn prepare(&mut self, regulations: &[u8], country: Option<[u8; 2]>) -> Result<(), Error> {
-        self.load_regulations(regulations).step(".clm_blob load")?;
+    fn prepare(
+        &mut self,
+        regulations: Option<&[u8]>,
+        country: Option<[u8; 2]>,
+    ) -> Result<(), Error> {
+        if let Some(regulations) = regulations {
+            self.load_regulations(regulations).step(".clm_blob load")?;
+        }
         let address = self.variable("cur_etheraddr", 6).step("MAC address")?;
         self.own_address = core::array::from_fn(|i| address[i]);
         if let Some(country) = country {

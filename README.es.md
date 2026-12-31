@@ -29,8 +29,7 @@ El código, los mensajes y la página de administración están en inglés.
 - **Pantalla.** Los mensajes salen por HDMI y por el puerto serie, pero no hacen falta ni una ni otro.
 
 Lo que no tiene: USB, Bluetooth, sonido, gráficos para los programas ni conexiones cifradas (HTTPS).
-Solo funciona en la Zero 2 W, con uno de los chips Wi-Fi que puede llevar esta placa (véase
-[Red](#red)), y es para una red de confianza.
+Solo funciona en la Zero 2 W, y es para una red de confianza.
 
 ## Para empezar
 
@@ -679,10 +678,18 @@ La hora no va cifrada: no sirve para nada que dependa de que sea segura. Las reg
 zonas están en `src/timezones.txt`; si un país las cambia, `make timezones` actualiza el
 archivo con las de tu ordenador.
 
-El chip necesita tres archivos, que debe encontrar en la carpeta `system/wifi` de la microSD.
+El chip necesita unos archivos, que debe encontrar en la carpeta `system/wifi` de la microSD.
 `make sdcard` los descarga del repositorio de Raspberry Pi OS; son de Broadcom y no forman
-parte de este proyecto. Sirven para la revisión 2 del chip 43430 (43436), la de algunas Zero
-2 W. Si la tuya lleva otra, saldrá `firmware: unknown chip`.
+parte de este proyecto. La Zero 2 W se ha fabricado con dos chips, y la misma tarjeta sirve para los
+dos:
+
+| Chip                | Al arrancar                    | Archivos              |
+| ------------------- | ------------------------------ | --------------------- |
+| 43436 o 43436P      | `wifi: chip 43430, revision 2` | `brcmfmac43436-sdio`  |
+| 43436S              | `wifi: chip 43430, revision 1` | `brcmfmac43436s-sdio` |
+
+El 43436S **todavía no se ha probado en ninguna placa**: los archivos se eligen como lo hace Raspberry Pi OS,
+y el resto es igual. Con cualquier otro chip sale `firmware: unknown chip`, y funciona todo menos la red.
 
 ## Compilar y probar
 
