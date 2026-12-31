@@ -100,13 +100,12 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     println!("exception level: EL{}", current_el());
     println!("device tree: {dtb:#x}");
     let cause = match (is_trial, restart::was_restarted()) {
-        // The chip does not tell this one from plugging it in.
         (true, _) => "restarted to try out this kernel",
         (false, true) => "restarted by itself",
         (false, false) => "plugged in",
     };
     println!("start: {cause} ({:#x})", restart::status());
-    if is_trial || restart::was_restarted() {
+    if is_trial {
         println!("command line: {command_line}");
     }
 

@@ -20,8 +20,9 @@ const CONTROL_RESTART: u32 = 0b10 << 4;
 /// Value of the register when the watchdog is off.
 const CONTROL_OFF: u32 = 0x102;
 
-/// The last start was caused by the watchdog, which is also what `restart` uses.
-const STATUS_WATCHDOG: u32 = 1 << 5;
+/// The board has just been given power. After a restart there is nothing: the firmware
+/// clears the bits that would tell its cause.
+const STATUS_POWER_ON: u32 = 1 << 12;
 /// Partition that the firmware must boot from, in alternate bits. 0: the usual one.
 const STATUS_PARTITION: u32 = 0x555;
 
@@ -62,7 +63,7 @@ pub fn status() -> u32 {
 
 /// Tells whether the board has restarted by itself, instead of having been plugged in.
 pub fn was_restarted() -> bool {
-    status() & STATUS_WATCHDOG != 0
+    status() & STATUS_POWER_ON == 0
 }
 
 /// Restarts the board right now.
