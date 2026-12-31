@@ -25,7 +25,7 @@ SDIMG   := build/sd.img
 # The key that signs the updates and the requests for the log. The board has the same one in settings.txt.
 KEY     := update.key
 
-.PHONY: all qemu sdcard update settings logs key objdump timezones clean FORCE
+.PHONY: all qemu sdcard update settings programs logs restart key objdump timezones clean FORCE
 
 all: $(IMG) $(PROGRAMS)
 
@@ -100,12 +100,16 @@ build/wifi/%:
 update_FILES   = $(IMG) $(PROGRAMS)
 settings_FILES = $(SDCARD)/settings.txt
 logs_FILES     = build/logs
+programs_FILES = $(if $(START),start $(START))$(if $(STOP),stop $(STOP))$(if $(RESTART),restart $(RESTART))
 
 # Sends the kernel and the programs to a board through the network: make update BOARD=192.168.1.50
 update: $(IMG) $(PROGRAMS)
 # Sends the settings that are in build/sdcard: make settings BOARD=192.168.1.50
 # Brings the log of a board to build/logs: make logs BOARD=192.168.1.50
-update settings logs: build/board
+# Shows how the programs of a board are: make programs BOARD=192.168.1.50. It also starts them or
+# stops them, adding START=hello, STOP=hello or RESTART=hello.
+# Restarts a board: make restart BOARD=192.168.1.50
+update settings logs programs restart: build/board
 	@test -n "$(BOARD)" || { echo "which board? make $@ BOARD=192.168.1.50"; exit 1; }
 	@test -f $(KEY) || { echo "there is no key: create it with \"make key\""; exit 1; }
 	@build/board $@ $(BOARD) $(KEY) $($@_FILES)

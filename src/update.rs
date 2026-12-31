@@ -1,4 +1,5 @@
-//! Who can update the board over the network and read its log: whoever knows the key in `settings.txt`.
+//! Who can update the board over the network, control its programs and read its log: whoever
+//! knows the key in `settings.txt`.
 //!
 //! The key never travels. The board gives a number, and each request is signed with the key,
 //! that number and the content. A number is only valid for one request, so an old one cannot
@@ -26,6 +27,11 @@ pub enum Action<'a> {
     /// Write a program, whose file has this name.
     Program(&'a str),
     Restart,
+    /// List the programs.
+    Programs,
+    /// Start or stop the program with this name, without the extension.
+    Start(&'a str),
+    Stop(&'a str),
     /// Try out other settings.
     Settings,
     /// List the files of the log.
@@ -40,6 +46,9 @@ pub fn sign(key: &str, action: Action, number: &Number, content: &[u8]) -> Signa
         Action::Confirm => "confirm".into(),
         Action::Program(name) => format!("program {name}"),
         Action::Restart => "restart".into(),
+        Action::Programs => "programs".into(),
+        Action::Start(name) => format!("start {name}"),
+        Action::Stop(name) => format!("stop {name}"),
         Action::Settings => "settings".into(),
         Action::Logs => "logs".into(),
         Action::Log(number) => format!("log {number}"),
@@ -84,8 +93,12 @@ fn apply_mask(key: &str, encrypted: &mut [u8]) {
 
 /// Tells whether a file can be a program. In particular, it cannot be in another directory.
 pub fn is_program(name: &str) -> bool {
+    name.strip_suffix(".elf").is_some_and(is_program_name)
+}
+
+/// The same, without the extension.
+pub fn is_program_name(name: &str) -> bool {
     let is_valid = |byte: u8| byte.is_ascii_alphanumeric() || b"-_".contains(&byte);
-    let name = name.strip_suffix(".elf").unwrap_or_default();
     (1..=32).contains(&name.len()) && name.bytes().all(is_valid)
 }
 

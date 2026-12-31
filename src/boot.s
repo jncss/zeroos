@@ -160,8 +160,12 @@ irq_entry:
     stp     x0, x1, [sp, #160]
 
     bl      irq_handler
+    tbz     w0, #0, 1f
+    ldr     x1, [sp, #168]
+    tst     x1, #0xf                // SPSR_EL1.M: 0 if it was in EL0
+    b.eq    user_leave
 
-    ldp     x0, x1, [sp, #160]
+1:  ldp     x0, x1, [sp, #160]
     msr     elr_el1, x0
     msr     spsr_el1, x1
     ldp     x0, x1, [sp, #0]
@@ -181,7 +185,8 @@ irq_entry:
 //
 // Enters EL0 with the registers in `registers` (see src/process.rs) and returns when the
 // program makes a call or an error, with the values they had at that point. IRQs arriving
-// in between are handled on top of this same stack.
+// in between are handled on top of this same stack. If one finds that the program must stop, it
+// returns too, but then `registers` is not updated.
 .section .text, "ax"
 .global user_run
 user_run:
@@ -218,6 +223,11 @@ user_run:
     ldp     x0, x1, [x0, #0]
     eret
 
+// `irq_entry` jumps here instead of returning to a program that must stop.
+user_leave:
+    add     sp, sp, #176
+    b       user_return
+
 // Synchronous exception in EL0: the stack is just as `user_run` left it. Returns to its
 // caller, with interrupts masked.
 user_exit:
@@ -250,6 +260,7 @@ user_exit:
     stp     x3, x4, [x0, #264]
     str     x5, [x0, #280]
 
+user_return:
     ldp     x19, x20, [sp, #0]
     ldp     x21, x22, [sp, #16]
     ldp     x23, x24, [sp, #32]

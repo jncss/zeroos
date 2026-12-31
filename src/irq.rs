@@ -92,9 +92,10 @@ pub fn without<R>(f: impl FnOnce() -> R) -> R {
     result
 }
 
-/// `irq_entry` (`boot.s`) jumps here, with interrupts masked.
+/// `irq_entry` (`boot.s`) jumps here, with interrupts masked. Returns whether what was
+/// interrupted, if it is a program, must not go on.
 #[unsafe(no_mangle)]
-extern "C" fn irq_handler() {
+extern "C" fn irq_handler() -> bool {
     // It may be 0 if the line went down before it was read: nothing needs to be done.
     let source = mmio::read(IRQ_SOURCE + smp::core_id() * 4);
     if source & MAILBOX != 0 {
@@ -109,6 +110,7 @@ extern "C" fn irq_handler() {
         hang::on_tick();
         // At the very end: it may switch tasks, and then it does not return until it is the
         // turn of the interrupted one again.
-        sched::on_tick();
+        return sched::on_tick();
     }
+    false
 }

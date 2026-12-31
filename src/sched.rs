@@ -20,6 +20,7 @@ use core::{
     cell::UnsafeCell,
     cmp::Ordering,
     mem, ptr,
+    sync::atomic::{AtomicBool, Ordering::Acquire},
 };
 
 /// Registers saved by `context_switch`: x19-x30, SP_EL0 and TPIDR_EL0.
@@ -35,6 +36,8 @@ struct Task {
     stack_pointer: usize,
     /// Page tables it needs (value of TTBR0).
     tables: u64,
+    /// While it runs a program, whether the program must stop. Otherwise, null.
+    must_leave: *const AtomicBool,
     /// Next one in the `finished` list.
     next_finished: *mut Task,
     _stack: Stack,
@@ -180,6 +183,7 @@ pub fn spawn(name: &'static str, entry: impl FnOnce() + Send + 'static) -> bool 
         entry: Some(Box::new(entry)),
         stack_pointer,
         tables: mmu::kernel_tables(),
+        must_leave: ptr::null(),
         next_finished: ptr::null_mut(),
         _stack: stack,
     });
@@ -218,35 +222,47 @@ pub fn sleep_ms(ms: u64) {
     if smp::is_fatal() {
         return timer::delay_us(ms * 1000);
     }
-    give_up_core(Fate::Sleeping(timer::now() + timer::from_ms(ms)));
+    sleep_until(timer::now() + timer::from_ms(ms));
+}
+
+/// The same, until `timer::now` reaches `deadline`. Not for whoever reports a fatal error.
+pub fn sleep_until(deadline: u64) {
+    give_up_core(Fate::Sleeping(deadline));
 }
 
 /// Runs `f` with the address space of a program. Task switches remove it and put it
-/// back.
+/// back. Once `must_leave` is set, the timer takes the task out of the program: see `user_run`
+/// (`boot.s`).
 ///
 /// # Safety
 /// `f` must not replace the address space with another one.
-pub unsafe fn with_space<R>(space: &mut AddressSpace, f: impl FnOnce(&mut AddressSpace) -> R) -> R {
+pub unsafe fn with_space<R>(
+    space: &mut AddressSpace,
+    must_leave: &AtomicBool,
+    f: impl FnOnce(&mut AddressSpace) -> R,
+) -> R {
     assert!(current_name().is_some(), "program outside a task");
-    // SAFETY: `space` outlives `f`, and then the kernel's tables are restored.
+    // SAFETY: `space` and `must_leave` outlive `f`, and then the kernel's tables are restored.
     unsafe {
-        set_tables(space.tables());
+        set_space(space.tables(), must_leave);
         let result = f(space);
-        set_tables(mmu::kernel_tables());
+        set_space(mmu::kernel_tables(), ptr::null());
         result
     }
 }
 
-/// Changes the page tables of the current task.
+/// Changes the page tables and `must_leave` of the current task.
 ///
 /// # Safety
-/// See `mmu::activate`.
-unsafe fn set_tables(tables: u64) {
+/// See `mmu::activate`. `must_leave` must be valid until it is changed again.
+unsafe fn set_space(tables: u64, must_leave: *const AtomicBool) {
     with_scheduler(|scheduler| {
         // SAFETY: it is the running task, and while holding the lock it cannot move to
         // another core. The rest is guaranteed by the caller.
         unsafe {
-            (*scheduler.cores[smp::core_id()].current).tables = tables;
+            let current = scheduler.cores[smp::core_id()].current;
+            (*current).tables = tables;
+            (*current).must_leave = must_leave;
             mmu::activate(tables);
         }
     });
@@ -275,11 +291,24 @@ pub fn name_on(core: usize) -> Option<&'static str> {
     })
 }
 
-/// Called by the timer interrupt: the time slice of the current task is over.
-pub fn on_tick() {
+/// Whether the current task is running a program that must stop.
+pub fn must_leave() -> bool {
+    with_scheduler(|scheduler| {
+        let current = scheduler.cores[smp::core_id()].current;
+        // SAFETY: if there is one, it is alive because it is running. The rest is guaranteed by
+        // `with_space`.
+        let flag = unsafe { current.as_ref().and_then(|task| task.must_leave.as_ref()) };
+        flag.is_some_and(|flag| flag.load(Acquire))
+    })
+}
+
+/// Called by the timer interrupt: the time slice of the current task is over. Returns when it
+/// is its turn again, and whether it has to leave the program it is running.
+pub fn on_tick() -> bool {
     if with_scheduler(|scheduler| scheduler.cores[smp::core_id()].scheduling) {
         schedule(Fate::Ready);
     }
+    must_leave()
 }
 
 fn with_scheduler<R>(f: impl FnOnce(&mut Scheduler) -> R) -> R {

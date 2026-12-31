@@ -60,14 +60,15 @@ fn new_id() -> u64 {
     NEXT.fetch_add(1, Relaxed)
 }
 
-/// Sleeps until `check` returns something, for `limit_ms` at most.
+/// Sleeps until `check` returns something, for `limit_ms` at most, or until the program has to
+/// stop.
 fn wait<R>(limit_ms: u64, mut check: impl FnMut() -> Option<Result<R, Error>>) -> Result<R, Error> {
     let deadline = timer::uptime_ms() + limit_ms;
     loop {
         if let Some(result) = check() {
             return result;
         }
-        if timer::uptime_ms() >= deadline {
+        if timer::uptime_ms() >= deadline || sched::must_leave() {
             return Err(Error::Timeout);
         }
         sched::sleep_ms(1); // until the next tick

@@ -28,6 +28,7 @@ mod net;
 mod ntp;
 mod pins;
 mod process;
+mod programs;
 mod random;
 mod restart;
 mod scan;
@@ -58,7 +59,6 @@ use core::{
     panic::PanicInfo,
 };
 use net::Notice;
-use process::Process;
 use settings::Settings;
 use update::Guard;
 use web::Site;
@@ -66,9 +66,6 @@ use wifi::Wifi;
 use zone::Zone;
 
 global_asm!(include_str!("boot.s"));
-
-/// Directory of the microSD card with the programs.
-const PROGRAMS: &str = "programs";
 
 /// `boot.s` jumps here with the stack and .bss ready, on core 0 and in EL1.
 #[unsafe(no_mangle)]
@@ -135,7 +132,7 @@ extern "C" fn kernel_main() -> ! {
         }
         // In a separate task: programs must not wait for it.
         assert!(sched::spawn("wifi", move || start_wifi(wifi_clock)));
-        if let Err(error) = card.and_then(|()| start_programs()) {
+        if let Err(error) = card.and_then(|()| programs::start_all()) {
             println!("microSD: {error}");
         }
     }));
@@ -445,7 +442,7 @@ impl Site for Board {
         if !trial::is_idle() {
             return Err(format!("{}", trial::Error::Busy));
         }
-        let path = format!("{PROGRAMS}/{name}");
+        let path = format!("{}/{name}", programs::DIRECTORY);
         let result = fat::write(&path, content, self.local_time());
         match &result {
             Ok(true) => println!("update: {path} written, {} KB", content.len() >> 10),
@@ -453,6 +450,18 @@ impl Site for Board {
             Err(error) => println!("update: {path}: {error}"),
         }
         result.map_err(|error| format!("{path}: {error}"))
+    }
+
+    fn programs(&self) -> Result<String, String> {
+        programs::list()
+    }
+
+    fn start_program(&mut self, name: &str) -> Result<(), String> {
+        programs::start(name)
+    }
+
+    fn stop_program(&mut self, name: &str) -> Result<(), String> {
+        programs::stop(name)
     }
 
     fn restart(&mut self) -> Result<(), String> {
@@ -483,71 +492,6 @@ fn show_time(boot_time: u64, zone: Zone) {
 /// Random number, or the time if the chip does not give any.
 fn random_number() -> u64 {
     random::bytes().map_or(timer::uptime_ms(), u64::from_le_bytes)
-}
-
-/// Starts at once the programs chosen in the settings or, if they do not say anything,
-/// all of them.
-fn start_programs() -> Result<(), fat::Error> {
-    let file = trial::settings().unwrap_or_default();
-    let names = match settings::startup(&file) {
-        Some(names) => names.map(String::from).collect(),
-        None => list_programs()?,
-    };
-    for name in names {
-        if !sched::spawn("program", move || keep_running(&name)) {
-            return Err(fat::Error::NoMemory);
-        }
-    }
-    Ok(())
-}
-
-/// Runs a program and, each time it fails, starts it again. The more it fails in a row, the
-/// longer it waits.
-fn keep_running(name: &str) {
-    const MIN_WAIT_MS: u64 = 1_000;
-    const MAX_WAIT_MS: u64 = 300_000;
-    /// A failure after running for this long has nothing to do with the previous ones.
-    const STABLE_MS: u64 = 60_000;
-    let path = format!("{PROGRAMS}/{name}.elf");
-    let mut wait = MIN_WAIT_MS;
-    loop {
-        let start = timer::uptime_ms();
-        let (end, must_repeat) = match Process::load(&path, String::new()).map(Process::run) {
-            Ok(exit) => (format!("{exit}"), exit.is_failure()),
-            Err(error) => (format!("{error}"), error.is_temporary()),
-        };
-        if !must_repeat {
-            return println!("program {name}: {end}");
-        }
-        if timer::uptime_ms() - start >= STABLE_MS {
-            wait = MIN_WAIT_MS;
-        }
-        println!(
-            "program {name}: {end}; starting it again in {} s",
-            wait / 1000
-        );
-        sched::sleep_ms(wait);
-        wait = (wait * 2).min(MAX_WAIT_MS);
-    }
-}
-
-/// Names of the programs on the microSD card, without the extension.
-fn list_programs() -> Result<Vec<String>, fat::Error> {
-    let entries = match fat::list(PROGRAMS) {
-        Err(fat::Error::NotFound) => {
-            println!("programs: there is no {PROGRAMS} directory");
-            return Ok(Vec::new());
-        }
-        result => result?,
-    };
-    let files = entries.iter().filter(|entry| !entry.is_directory);
-    let names = files.filter_map(|entry| {
-        let (name, extension) = entry.name.rsplit_once('.')?;
-        // Those starting with a dot are hidden: macOS creates them.
-        let is_program = extension.eq_ignore_ascii_case("elf") && !name.starts_with('.');
-        is_program.then(|| name.into())
-    });
-    Ok(names.collect())
 }
 
 /// All exceptions except IRQs end up here (see `vectors` in `boot.s`). `lr` is the return

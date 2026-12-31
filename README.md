@@ -70,7 +70,7 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/net.rs`       | Network: ARP, IPv4 and ping replies                          |
 | `src/tcp.rs`       | TCP connections                                              |
 | `src/socket.rs`    | Network connections of the programs                          |
-| `src/web.rs`       | Web server: state of the board, updates and log              |
+| `src/web.rs`       | Web server: state of the board, updates, programs and log    |
 | `src/dns.rs`       | Looking up the address of an internet name                   |
 | `src/ntp.rs`       | Asking an internet server for the time                       |
 | `src/clock.rs`     | Date and time                                                |
@@ -87,6 +87,7 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/fat.rs`       | Reading and replacing FAT32 files                            |
 | `src/fat/write.rs` | Creating FAT32 files and directories and changing their size |
 | `src/process.rs`   | Running programs and system calls                            |
+| `src/programs.rs`  | Starting and stopping the programs                           |
 | `src/space.rs`     | Memory seen by each program                                  |
 | `src/elf.rs`       | Reading ELF executables                                      |
 | `programs/`        | The programs and their library                               |
@@ -97,7 +98,7 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/restart.rs`   | Restarting the board, and its watchdog                       |
 | `src/trial.rs`     | Trying out another kernel or other settings                  |
 | `src/update.rs`    | Signature and encryption of the updates                      |
-| `tools/board.rs`   | Program for the computer: updates, settings and log          |
+| `tools/board.rs`   | For the computer: updates, settings, programs and log        |
 | `src/mailbox.rs`   | Requests to the GPU firmware                                 |
 | `src/uart.rs`      | PL011 serial port                                            |
 | `src/gpio.rs`      | Pins and LED                                                 |
@@ -317,8 +318,9 @@ then on:
 
 It builds the kernel and the programs and sends them. If the kernel has changed, the board
 checks it, writes it to the card, restarts to try it out and, if the computer can connect to
-it again, keeps it. Then it writes the programs that have changed and restarts once more to
-run them. All of it takes less than a minute.
+it again, keeps it. Then it writes the programs that have changed and, without restarting the
+board, starts again those that were running and those that start with it. All of it takes less
+than a minute.
 
 The card has two kernels, `system/kernel-a.img` and `system/kernel-b.img`, of 1 MB each. The
 new one is always written in the place of the one that is not used, so the board can still
@@ -334,6 +336,30 @@ Like the password, the key can be read by anyone who has the card. Without `upda
 
 Programs that are no longer in the project are not deleted from the card. The firmware still
 has to be copied to the card by hand.
+
+### Programs
+
+To see how the programs of the board are:
+
+    make programs BOARD=192.168.1.42
+
+    * hello  ended with code 0, 2 min ago
+    * serve  running for 2 min
+      files  not started
+    (*: it starts with the board)
+
+To start one of them, stop it, or both, add its name:
+
+    make programs BOARD=192.168.1.42 START=files
+    make programs BOARD=192.168.1.42 STOP=serve
+    make programs BOARD=192.168.1.42 RESTART=serve
+
+A program stops whatever it is doing, along with the ones it has started, and its memory,
+connections, ports and pins are free again. It stays stopped until it is started again or the
+board restarts: what starts with the board is chosen in `programs.startup`. What the programs
+write is in the [log](#log).
+
+To restart the whole board, use `make restart BOARD=192.168.1.42`.
 
 ### Settings
 

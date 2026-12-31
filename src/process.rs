@@ -18,7 +18,7 @@ use core::{
     fmt::{self, Write},
     net::Ipv4Addr,
     sync::atomic::{
-        AtomicUsize,
+        AtomicBool, AtomicUsize,
         Ordering::{Acquire, Release},
     },
 };
@@ -139,11 +139,13 @@ impl fmt::Display for Error {
 pub enum Exit {
     Code(i32),
     Fault(Fault),
+    /// Because of `Group::stop`.
+    Stopped,
 }
 
 impl Exit {
     pub fn is_failure(&self) -> bool {
-        !matches!(self, Exit::Code(0))
+        !matches!(self, Exit::Code(0) | Exit::Stopped)
     }
 }
 
@@ -159,6 +161,7 @@ impl fmt::Display for Exit {
         match self {
             Exit::Code(code) => write!(f, "ended with code {code}"),
             Exit::Fault(fault) => write!(f, "stopped, {fault}"),
+            Exit::Stopped => f.write_str("stopped, as requested"),
         }
     }
 }
@@ -193,12 +196,73 @@ fn exception_class(syndrome: u64) -> u64 {
     syndrome >> 26 & 0x3F
 }
 
+/// A program started by the kernel and all the ones that come from it, which stop together.
+pub struct Group {
+    is_stopping: AtomicBool,
+    running: AtomicUsize,
+}
+
+impl Group {
+    pub const fn new() -> Self {
+        Self {
+            is_stopping: AtomicBool::new(false),
+            running: AtomicUsize::new(0),
+        }
+    }
+
+    /// Asks all its programs to end, whatever they are doing. There is no way back.
+    pub fn stop(&self) {
+        self.is_stopping.store(true, Release);
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.is_stopping.load(Acquire)
+    }
+
+    /// How many programs it has now.
+    pub fn running(&self) -> usize {
+        self.running.load(Acquire)
+    }
+
+    /// Sleeps, unless it has to stop.
+    pub fn sleep_ms(&self, ms: u64) {
+        /// How long it can take to notice it.
+        const CHECK_MS: u64 = 100;
+        let end = timer::now() + timer::from_ms(ms);
+        loop {
+            sched::sleep_until(end.min(timer::now() + timer::from_ms(CHECK_MS)));
+            if self.is_stopping() || timer::now() >= end {
+                break;
+            }
+        }
+    }
+}
+
+/// Counts a program in its group until it is dropped.
+struct Member(Arc<Group>);
+
+impl Member {
+    fn new(group: &Arc<Group>) -> Self {
+        group.running.fetch_add(1, Release);
+        Self(group.clone())
+    }
+}
+
+impl Drop for Member {
+    fn drop(&mut self) {
+        self.0.running.fetch_sub(1, Release);
+    }
+}
+
 /// Program in memory, ready to run.
 pub struct Process {
     space: AddressSpace,
     registers: Registers,
     arguments: String,
     handles: [Option<Handle>; abi::MAX_HANDLES],
+    /// The last one, as fields are dropped in order: when it is no longer counted, its ports and
+    /// pins are already free.
+    member: Member,
 }
 
 /// What a program identifies with a number: the position in `Process::handles`.
@@ -218,7 +282,8 @@ const RUNNING: usize = usize::MAX;
 
 impl Process {
     /// Loads a program from the microSD card.
-    pub fn load(path: &str, arguments: String) -> Result<Self, Error> {
+    pub fn load(path: &str, arguments: String, group: &Arc<Group>) -> Result<Self, Error> {
+        let member = Member::new(group);
         let mut space = AddressSpace::new()?;
         let image = fat::read(path)?;
         let program = elf::parse(&image).ok_or(Error::NotExecutable)?;
@@ -236,6 +301,7 @@ impl Process {
             },
             arguments,
             handles: [const { None }; abi::MAX_HANDLES],
+            member,
         })
     }
 
@@ -244,13 +310,19 @@ impl Process {
         // SAFETY: the kernel does not use it. It is cleared so that the program does not
         // find the value of a previous one.
         unsafe { asm!("msr tpidr_el0, xzr", options(nomem, nostack)) };
+        let group = &self.member.0;
         let mut running = Running {
             registers: self.registers,
             arguments: &self.arguments,
             handles: &mut self.handles,
+            group,
         };
         // SAFETY: `run_until_exit` does not replace the address space.
-        unsafe { sched::with_space(&mut self.space, |space| running.run_until_exit(space)) }
+        unsafe {
+            sched::with_space(&mut self.space, &group.is_stopping, |space| {
+                running.run_until_exit(space)
+            })
+        }
     }
 }
 
@@ -259,15 +331,20 @@ struct Running<'a> {
     registers: Registers,
     arguments: &'a str,
     handles: &'a mut [Option<Handle>; abi::MAX_HANDLES],
+    group: &'a Arc<Group>,
 }
 
 impl Running<'_> {
     fn run_until_exit(&mut self, space: &mut AddressSpace) -> Exit {
-        loop {
+        // It can only stop here, never in the middle of a call.
+        while !self.group.is_stopping() {
             // SAFETY: the address space of the program is active, and `pstate` is that of
             // EL0: the program cannot change it, except for the condition bits.
             unsafe { user_run(&mut self.registers) };
             irq::enable();
+            if self.group.is_stopping() {
+                break; // it may not have ended with a call or an error
+            }
 
             let registers = &self.registers;
             if exception_class(registers.syndrome) != CLASS_SYSTEM_CALL {
@@ -285,6 +362,7 @@ impl Running<'_> {
             let result = self.system_call(space, number, [a, b, c, d]);
             self.registers.general[0] = abi::Error::encode(result);
         }
+        Exit::Stopped
     }
 
     fn system_call(
@@ -302,7 +380,7 @@ impl Running<'_> {
                 Ok(text.len())
             }
             abi::SLEEP_MS => {
-                sched::sleep_ms(a.min(MAX_WAIT_MS) as u64);
+                self.group.sleep_ms(a.min(MAX_WAIT_MS) as u64);
                 Ok(0)
             }
             abi::UPTIME_MS => Ok(timer::uptime_ms() as usize),
@@ -352,11 +430,13 @@ impl Running<'_> {
             abi::START => {
                 let path = read_path(space, a, b)?;
                 let arguments = read_text(space, c, d)?;
-                self.open(|_| Ok(Handle::Child(start(path, arguments)?)))
+                let group = self.group;
+                self.open(|_| Ok(Handle::Child(start(path, arguments, group)?)))
             }
             abi::WAIT => match self.handle(a)? {
                 Handle::Child(result) => loop {
                     match result.load(Acquire) {
+                        RUNNING if self.group.is_stopping() => return Err(abi::Error::Timeout),
                         RUNNING => sched::sleep_ms(1), // until the next tick
                         result => return Ok(result),
                     }
@@ -505,8 +585,8 @@ fn is_private(path: &str) -> bool {
 
 /// Starts a program in its own task. Errors while loading it are seen here; the result
 /// will be stored in the returned value.
-fn start(path: String, arguments: String) -> Result<Arc<AtomicUsize>, Error> {
-    let process = Process::load(&path, arguments)?;
+fn start(path: String, arguments: String, group: &Arc<Group>) -> Result<Arc<AtomicUsize>, Error> {
+    let process = Process::load(&path, arguments, group)?;
     let result = Arc::new(AtomicUsize::new(RUNNING));
     let child_result = result.clone();
     let is_started = sched::spawn("program", move || {
@@ -517,6 +597,7 @@ fn start(path: String, arguments: String) -> Result<Arc<AtomicUsize>, Error> {
                 println!("program {path}: {exit}");
                 abi::FAULTED
             }
+            Exit::Stopped => abi::FAULTED,
         };
         child_result.store(result, Release);
     });

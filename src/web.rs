@@ -1,5 +1,5 @@
-//! Web server (HTTP/1.1, RFC 9112): a page with the state of the board, the updates and the
-//! log.
+//! Web server (HTTP/1.1, RFC 9112): a page with the state of the board, the updates, the
+//! programs and the log.
 
 use crate::{
     tcp::{self, Connection},
@@ -32,6 +32,11 @@ pub trait Site {
     fn try_settings(&mut self, file: &[u8]) -> Result<Option<String>, String>;
     /// Restarts the board, after some time to send the answer.
     fn restart(&mut self) -> Result<(), String>;
+    /// Lines that tell how the programs are.
+    fn programs(&self) -> Result<String, String>;
+    fn start_program(&mut self, name: &str) -> Result<(), String>;
+    /// Asks a program to stop, without waiting for it.
+    fn stop_program(&mut self, name: &str) -> Result<(), String>;
     /// Number and size of each file of the log, from oldest to newest.
     fn logs(&self) -> Result<Vec<(u32, usize)>, String>;
     /// Content of a file of the log, if it still exists.
@@ -258,6 +263,32 @@ impl Server {
                 Answer::result(result)
             }
             (_, b"/update/confirm" | b"/update/restart", Some(_)) => Answer::bad_method("POST"),
+            (b"GET", b"/programs", Some(_)) => {
+                self.check_signature(Action::Programs, signature)?;
+                match site.programs() {
+                    Ok(lines) => Answer::new("200 OK", "plain", lines),
+                    Err(error) => Answer::conflict(error),
+                }
+            }
+            (b"POST", _, Some(_)) if path.starts_with(b"/programs/") => {
+                let path = str::from_utf8(&path[b"/programs/".len()..]).unwrap_or_default();
+                let (name, order) = path.split_once('/').ok_or_else(Answer::not_found)?;
+                if !update::is_program_name(name) {
+                    return Err(bad_request());
+                }
+                Answer::result(match order {
+                    "start" => {
+                        self.check_signature(Action::Start(name), signature)?;
+                        site.start_program(name).map(|()| ("200 OK", "started\n"))
+                    }
+                    "stop" => {
+                        self.check_signature(Action::Stop(name), signature)?;
+                        site.stop_program(name)
+                            .map(|()| ("202 Accepted", "stopping\n"))
+                    }
+                    _ => return Err(Answer::not_found()),
+                })
+            }
             (b"GET", b"/logs", Some(_)) => {
                 self.check_signature(Action::Logs, signature)?;
                 match site.logs() {

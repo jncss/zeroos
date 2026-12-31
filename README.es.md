@@ -73,7 +73,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/net.rs`       | Red: ARP, IPv4 y respuesta a los pings                       |
 | `src/tcp.rs`       | Conexiones TCP                                               |
 | `src/socket.rs`    | Conexiones de red de los programas                           |
-| `src/web.rs`       | Servidor web: estado de la placa, actualizaciones y registro |
+| `src/web.rs`       | Servidor web: estado, actualizaciones, programas y registro  |
 | `src/dns.rs`       | Búsqueda de la dirección de un nombre de internet            |
 | `src/ntp.rs`       | Petición de la hora a un servidor de internet                |
 | `src/clock.rs`     | Fecha y hora                                                 |
@@ -90,6 +90,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/fat.rs`       | Lectura y sustitución de archivos en FAT32                   |
 | `src/fat/write.rs` | Creación de archivos y carpetas FAT32 y cambios de tamaño    |
 | `src/process.rs`   | Ejecución de programas y llamadas al kernel                  |
+| `src/programs.rs`  | Arrancar y detener los programas                             |
 | `src/space.rs`     | Memoria que ve cada programa                                 |
 | `src/elf.rs`       | Lectura de ejecutables ELF                                   |
 | `programs/`        | Los programas y su biblioteca                                |
@@ -100,7 +101,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/restart.rs`   | Reinicio de la placa y su watchdog                           |
 | `src/trial.rs`     | Prueba de otro kernel o de otra configuración                |
 | `src/update.rs`    | Firma y cifrado de las actualizaciones                       |
-| `tools/board.rs`   | Ordenador: actualizaciones, configuración y registro         |
+| `tools/board.rs`   | Ordenador: actualización, configuración, programas, registro |
 | `src/mailbox.rs`   | Peticiones al firmware de la GPU                             |
 | `src/uart.rs`      | Puerto serie PL011                                           |
 | `src/gpio.rs`      | Pines y LED                                                  |
@@ -322,8 +323,9 @@ partir de ahí:
 
 Compila el kernel y los programas y los envía. Si el kernel ha cambiado, la placa lo
 comprueba, lo escribe en la tarjeta, se reinicia para probarlo y, si el ordenador puede
-volver a conectarse a ella, se lo queda. Después escribe los programas que hayan cambiado y
-se reinicia otra vez para ejecutarlos. En total tarda menos de un minuto.
+volver a conectarse a ella, se lo queda. Después escribe los programas que hayan cambiado y,
+sin reiniciar la placa, vuelve a arrancar los que funcionaban y los que se arrancan con ella.
+En total tarda menos de un minuto.
 
 La tarjeta tiene dos kernels, `system/kernel-a.img` y `system/kernel-b.img`, de 1 MB cada
 uno. El nuevo se escribe siempre en el lugar del que no se usa, de modo que la placa puede
@@ -339,6 +341,31 @@ la contraseña, la clave la puede leer quien tenga la tarjeta. Sin `update.key` 
 
 Los programas que ya no están en el proyecto no se borran de la tarjeta. El firmware hay que
 seguir copiándolo a mano.
+
+### Programas de la placa
+
+Para ver cómo están los programas de la placa:
+
+    make programs BOARD=192.168.1.42
+
+    * hello  ended with code 0, 2 min ago
+    * serve  running for 2 min
+      files  not started
+    (*: it starts with the board)
+
+El asterisco marca los que se arrancan con la placa. Para arrancar uno, detenerlo o ambas
+cosas, añade el nombre:
+
+    make programs BOARD=192.168.1.42 START=files
+    make programs BOARD=192.168.1.42 STOP=serve
+    make programs BOARD=192.168.1.42 RESTART=serve
+
+Un programa se detiene haga lo que haga, junto con los que haya arrancado, y su memoria,
+conexiones, puertos y pines vuelven a quedar libres. Sigue detenido hasta que se vuelve a
+arrancar o se reinicia la placa: lo que se arranca con la placa se elige en
+`programs.startup`. Lo que escriben los programas está en el [registro](#registro).
+
+Para reiniciar toda la placa, usa `make restart BOARD=192.168.1.42`.
 
 ### Configuración
 

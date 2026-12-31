@@ -4,7 +4,9 @@
 //!   when it works.
 //! - `make settings BOARD=192.168.1.50` sends `build/sdcard/settings.txt`, and confirms it when
 //!   the board connects with it.
+//! - `make programs BOARD=192.168.1.50` shows how the programs are, and starts or stops them.
 //! - `make logs BOARD=192.168.1.50` brings the log.
+//! - `make restart BOARD=192.168.1.50` restarts the board.
 //!
 //! See `src/update.rs`.
 
@@ -36,12 +38,17 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// by the usual one after 3 minutes.
 const MAX_WAIT: Duration = Duration::from_secs(300);
 
+/// A program stops at once, unless it is in the middle of something with the card.
+const MAX_STOP: Duration = Duration::from_secs(20);
+
 /// Largest answer: a file of the log, with room to spare.
 const MAX_ANSWER: u64 = 1 << 20;
 
 const USAGE: &str = "usage:
   board update <board> <key file> <kernel file> [<program file>...]
   board settings <board> <key file> <settings file>
+  board programs <board> <key file> [start|stop|restart <program>]
+  board restart <board> <key file>
   board logs <board> <key file> <directory>";
 
 type Result<T> = std::result::Result<T, String>;
@@ -83,6 +90,31 @@ fn run() -> Result<()> {
     match (*command, files) {
         ("update", [kernel, programs @ ..]) => update(&board, kernel, programs),
         ("settings", [file]) => send_settings(&board, file),
+        ("programs", []) => show_programs(&board.programs()?),
+        ("programs", [order, name]) => {
+            let name = name.strip_suffix(".elf").unwrap_or(name);
+            if !update::is_program_name(name) {
+                return Err(format!("{name}: not a valid name for a program"));
+            }
+            match *order {
+                "start" => board.start(name)?,
+                "stop" => board.stop(name)?,
+                "restart" => {
+                    if board.program(name)?.is_active() {
+                        board.stop(name)?;
+                    }
+                    board.start(name)?;
+                }
+                _ => return Err(USAGE.into()),
+            }
+            show_programs(&[board.program(name)?])
+        }
+        ("restart", []) => {
+            board.check_idle()?;
+            board.restart()?;
+            println!("the board has restarted");
+            Ok(())
+        }
         ("logs", [directory]) => bring_logs(&board, Path::new(directory)),
         _ => Err(USAGE.into()),
     }
@@ -103,19 +135,35 @@ fn update(board: &Board, kernel: &str, programs: &[&str]) -> Result<()> {
 
     // The kernel goes first: the programs may need it.
     let mut has_changed = board.update_kernel(&kernel)?;
-    let mut must_restart = false;
-    for (name, content) in &programs {
-        let target = format!("PUT /update/programs/{name}");
-        let (answer, _) = board.request(&target, Action::Program(name), content)?;
+    let mut written = Vec::new();
+    for (file, content) in &programs {
+        let target = format!("PUT /update/programs/{file}");
+        let (answer, _) = board.request(&target, Action::Program(file), content)?;
         let is_new = answer.code == 201;
-        must_restart |= is_new;
-        println!("{name}: {}", if is_new { "written" } else { "no changes" });
+        println!("{file}: {}", if is_new { "written" } else { "no changes" });
+        if is_new {
+            written.push(file.strip_suffix(".elf").unwrap_or(file));
+        }
     }
-    if must_restart {
-        println!("restarting the board to run the new programs...");
-        let (_, before) = board.request("POST /update/restart", Action::Restart, &[])?;
-        board.wait_restart(&before, None)?;
-        has_changed = true;
+    has_changed |= !written.is_empty();
+    // Those that were running, or would be if they had been there when the board started. The
+    // ones that have been stopped by hand stay so.
+    let mut started = Vec::new();
+    for name in written {
+        let program = board.program(name)?;
+        if program.is_active() {
+            board.stop(name)?;
+        } else if !program.is_startup || program.state == "stopped" {
+            println!("{name}: it is not running");
+            continue;
+        }
+        board.start(name)?;
+        started.push(name);
+    }
+    if !started.is_empty() {
+        let mut programs = board.programs()?;
+        programs.retain(|program| started.contains(&program.name.as_str()));
+        show_programs(&programs)?;
     }
     println!(
         "{}",
@@ -171,6 +219,88 @@ fn send_settings(board: &Board, path: &str) -> Result<()> {
     Ok(())
 }
 
+/// What the board says about a program. See `list` in `src/programs.rs`.
+struct Program {
+    name: String,
+    is_startup: bool,
+    state: String,
+    seconds: u64,
+    failures: u32,
+    /// How many programs started by this one are running.
+    others: u32,
+    /// How it ended.
+    end: String,
+}
+
+impl Program {
+    fn parse(line: &str) -> Option<Self> {
+        let mut fields = line.split('\t');
+        let mut next = || fields.next().map(printable);
+        Some(Self {
+            name: next()?,
+            is_startup: next()? == "startup",
+            state: next()?,
+            seconds: next()?.parse().ok()?,
+            failures: next()?.parse().ok()?,
+            others: next()?.parse().ok()?,
+            end: next()?,
+        })
+    }
+
+    /// Whether it has something running, or about to be.
+    fn is_active(&self) -> bool {
+        self.others > 0 || ["running", "waiting", "stopping"].contains(&self.state.as_str())
+    }
+
+    fn describe(&self) -> String {
+        let time = match self.seconds {
+            seconds @ 0..60 => format!("{seconds} s"),
+            seconds @ 60..3600 => format!("{} min", seconds / 60),
+            seconds => format!("{} h {} min", seconds / 3600, seconds / 60 % 60),
+        };
+        let end = &self.end;
+        let mut text = match self.state.as_str() {
+            "running" => format!("running for {time}"),
+            "waiting" => format!("{end}, {time} ago; it will be started again"),
+            "ended" => format!("{end}, {time} ago"),
+            "stopped" => format!("stopped {time} ago"),
+            "idle" => "not started".into(),
+            state => state.into(),
+        };
+        match self.failures {
+            0 => {}
+            1 => text += "; it has failed once",
+            failures => text += &format!("; it has failed {failures} times"),
+        }
+        match self.others {
+            0 => {}
+            1 => text += "; 1 program started by it is running",
+            others => text += &format!("; {others} programs started by it are running"),
+        }
+        text
+    }
+}
+
+fn show_programs(programs: &[Program]) -> Result<()> {
+    let sizes = programs.iter().map(|program| program.name.chars().count());
+    let width = sizes.max().unwrap_or(0);
+    for program in programs {
+        let mark = if program.is_startup { '*' } else { ' ' };
+        println!("{mark} {:<width$}  {}", program.name, program.describe());
+    }
+    if programs.iter().any(|program| program.is_startup) {
+        println!("(*: it starts with the board)");
+    }
+    Ok(())
+}
+
+/// The programs of the board can write anything, and it will be seen in a terminal.
+fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() && c != '\n' { '?' } else { c })
+        .collect()
+}
+
 /// Brings all the files of the log that the board still has.
 fn bring_logs(board: &Board, directory: &Path) -> Result<()> {
     let error = |error| format!("{}: {error}", directory.display());
@@ -187,12 +317,7 @@ fn bring_logs(board: &Board, directory: &Path) -> Result<()> {
         let number: u32 = number.ok_or("unexpected answer from the board")?;
         let target = format!("GET /logs/{number}");
         let (log, _) = board.request(&target, Action::Log(number), &[])?;
-        // The programs of the board can write anything, and it will be seen in a terminal.
-        let text: String = log
-            .content
-            .chars()
-            .map(|c| if c.is_control() && c != '\n' { '?' } else { c })
-            .collect();
+        let text = printable(&log.content);
         let path = directory.join(format!("log-{number:04}.txt"));
         fs::write(&path, &text).map_err(|error| format!("{}: {error}", path.display()))?;
         println!("{}: {} lines", path.display(), text.lines().count());
@@ -235,6 +360,48 @@ impl Board<'_> {
         self.request("POST /update/confirm", Action::Confirm, &[])?;
         println!("kernel: updated");
         Ok(true)
+    }
+
+    fn programs(&self) -> Result<Vec<Program>> {
+        let (list, _) = self.request("GET /programs", Action::Programs, &[])?;
+        let programs = list.content.lines().map(Program::parse);
+        let programs: Option<Vec<_>> = programs.collect();
+        programs.ok_or_else(|| "unexpected answer from the board".into())
+    }
+
+    fn program(&self, name: &str) -> Result<Program> {
+        let mut programs = self.programs()?.into_iter();
+        let program = programs.find(|program| program.name.eq_ignore_ascii_case(name));
+        program.ok_or_else(|| format!("{name}: there is no such program on the card"))
+    }
+
+    fn start(&self, name: &str) -> Result<()> {
+        let target = format!("POST /programs/{name}/start");
+        self.request(&target, Action::Start(name), &[])?;
+        // If something is wrong with it, it is normally seen right away.
+        thread::sleep(Duration::from_secs(1));
+        Ok(())
+    }
+
+    /// Returns once the program has stopped.
+    fn stop(&self, name: &str) -> Result<()> {
+        let target = format!("POST /programs/{name}/stop");
+        self.request(&target, Action::Stop(name), &[])?;
+        let start = Instant::now();
+        while self.program(name)?.is_active() {
+            if start.elapsed() > MAX_STOP {
+                return Err(format!("{name}: it does not stop"));
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+        Ok(())
+    }
+
+    fn restart(&self) -> Result<()> {
+        println!("the board is restarting...");
+        let (_, before) = self.request("POST /update/restart", Action::Restart, &[])?;
+        self.wait_restart(&before, None)?;
+        Ok(())
     }
 
     fn check_idle(&self) -> Result<()> {
@@ -316,7 +483,7 @@ impl Board<'_> {
             .map_err(|error| format!("the connection was lost: {error}"))?;
         match answer.code {
             200..=202 => Ok((answer, status)),
-            404 if matches!(action, Action::Logs | Action::Settings) => {
+            404 if matches!(action, Action::Logs | Action::Settings | Action::Programs) => {
                 Err("the kernel of the board cannot do it yet: see \"make update\"".into())
             }
             403 => Err("the key is not the one in settings.txt on the board".into()),

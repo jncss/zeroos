@@ -1,0 +1,220 @@
+//! The programs that the kernel runs: those of the start, and those asked for over the network.
+
+use crate::{
+    fat,
+    lock::Mutex,
+    println,
+    process::{Exit, Group, Process},
+    sched, settings, timer, trial,
+};
+use alloc::{format, string::String, sync::Arc, vec::Vec};
+
+/// Directory of the microSD card with the programs.
+pub const DIRECTORY: &str = "programs";
+
+/// The last time that each program was started, if it has been. There is one for each name.
+static STARTED: Mutex<Vec<Program>> = Mutex::new(Vec::new());
+
+struct Program {
+    /// Without the extension.
+    name: String,
+    group: Arc<Group>,
+    status: Status,
+    /// When `status` changed, in milliseconds since the board started.
+    since: u64,
+    failures: u32,
+}
+
+enum Status {
+    Running,
+    /// It has failed, and will be started again. The text tells how it ended.
+    Waiting(String),
+    Ended(String),
+}
+
+impl Program {
+    /// Whether it still has something running, even if it is only what it has started.
+    fn is_active(&self) -> bool {
+        !matches!(self.status, Status::Ended(_)) || self.group.running() > 0
+    }
+
+    /// State, and how it ended, for `list`.
+    fn state(&self) -> (&str, &str) {
+        match &self.status {
+            _ if self.group.is_stopping() && self.is_active() => ("stopping", ""),
+            _ if self.group.is_stopping() => ("stopped", ""),
+            Status::Running => ("running", ""),
+            Status::Waiting(end) => ("waiting", end),
+            Status::Ended(end) => ("ended", end),
+        }
+    }
+}
+
+/// Starts at once the programs chosen in the settings or, if they do not say anything,
+/// all of them.
+pub fn start_all() -> Result<(), fat::Error> {
+    let file = trial::settings().unwrap_or_default();
+    let names = match settings::startup(&file) {
+        Some(names) => names.map(String::from).collect(),
+        None => on_card()?,
+    };
+    for name in names {
+        if let Err(error) = launch(&name) {
+            println!("program {name}: {error}");
+        }
+    }
+    Ok(())
+}
+
+/// Starts a program that is not running.
+pub fn start(name: &str) -> Result<(), String> {
+    let names = on_card().map_err(|error| format!("{DIRECTORY}: {error}"))?;
+    let name = names.iter().find(|other| is_same(other, name));
+    launch(name.ok_or("there is no such program on the card")?)
+}
+
+/// Asks a program to stop, with all the ones it has started. It takes a moment.
+pub fn stop(name: &str) -> Result<(), String> {
+    STARTED.with(|programs| {
+        let program = programs.iter().find(|program| is_same(&program.name, name));
+        let program = program.filter(|program| program.is_active());
+        program.ok_or("it is not running")?.group.stop();
+        Ok(())
+    })
+}
+
+/// One line for each program, with these fields separated by tabs: name; `startup` if it starts
+/// with the board; state; for how many seconds; how many times it has failed; how many programs
+/// started by it are running; and how it ended.
+pub fn list() -> Result<String, String> {
+    let file = trial::settings().unwrap_or_default();
+    let is_startup = |name: &str| {
+        settings::startup(&file).is_none_or(|mut names| names.any(|other| is_same(other, name)))
+    };
+    let names = on_card().map_err(|error| format!("{DIRECTORY}: {error}"))?;
+    let mut lines = String::new();
+    let mut add = |name: &str, rest: &str| {
+        let startup = if is_startup(name) { "startup" } else { "" };
+        lines += &format!("{name}\t{startup}\t{rest}\n");
+    };
+    STARTED.with(|programs| {
+        for program in &*programs {
+            let (state, end) = program.state();
+            let seconds = (timer::uptime_ms() - program.since) / 1000;
+            let is_running = matches!(program.status, Status::Running);
+            let others = program.group.running().saturating_sub(is_running.into());
+            let failures = program.failures;
+            add(
+                &program.name,
+                &format!("{state}\t{seconds}\t{failures}\t{others}\t{end}"),
+            );
+        }
+        for name in &names {
+            if !programs.iter().any(|program| is_same(&program.name, name)) {
+                add(name, "idle\t0\t0\t0\t");
+            }
+        }
+    });
+    Ok(lines)
+}
+
+/// The names of the files of the card are not case-sensitive.
+fn is_same(name: &str, other: &str) -> bool {
+    name.eq_ignore_ascii_case(other)
+}
+
+fn launch(name: &str) -> Result<(), String> {
+    let group = Arc::new(Group::new());
+    STARTED.with(|programs| {
+        let mut others = programs.iter();
+        let old = others.position(|program| is_same(&program.name, name));
+        let new = Program {
+            name: name.into(),
+            group: group.clone(),
+            status: Status::Running,
+            since: timer::uptime_ms(),
+            failures: 0,
+        };
+        match old {
+            Some(index) if programs[index].is_active() => return Err("it is already running"),
+            Some(index) => programs[index] = new,
+            None => programs.push(new),
+        }
+        Ok(())
+    })?;
+    let task_name = String::from(name);
+    if !sched::spawn("program", move || keep_running(&task_name, &group)) {
+        let error = String::from("not enough memory");
+        set_status(name, Status::Ended(error.clone()));
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn set_status(name: &str, status: Status) {
+    STARTED.with(|programs| {
+        if let Some(program) = programs.iter_mut().find(|program| program.name == name) {
+            program.failures += u32::from(matches!(status, Status::Waiting(_)));
+            program.status = status;
+            program.since = timer::uptime_ms();
+        }
+    });
+}
+
+/// Runs a program and, each time it fails, starts it again. The more it fails in a row, the
+/// longer it waits.
+fn keep_running(name: &str, group: &Arc<Group>) {
+    const MIN_WAIT_MS: u64 = 1_000;
+    const MAX_WAIT_MS: u64 = 300_000;
+    /// A failure after running for this long has nothing to do with the previous ones.
+    const STABLE_MS: u64 = 60_000;
+    let path = format!("{DIRECTORY}/{name}.elf");
+    let mut wait = MIN_WAIT_MS;
+    let end = loop {
+        let start = timer::uptime_ms();
+        let result = Process::load(&path, String::new(), group).map(Process::run);
+        let (end, must_repeat) = match result {
+            _ if group.is_stopping() => break format!("{}", Exit::Stopped),
+            Ok(exit) => (format!("{exit}"), exit.is_failure()),
+            Err(error) => (format!("{error}"), error.is_temporary()),
+        };
+        if !must_repeat {
+            break end;
+        }
+        if timer::uptime_ms() - start >= STABLE_MS {
+            wait = MIN_WAIT_MS;
+        }
+        println!(
+            "program {name}: {end}; starting it again in {} s",
+            wait / 1000
+        );
+        set_status(name, Status::Waiting(end));
+        group.sleep_ms(wait);
+        if group.is_stopping() {
+            break format!("{}", Exit::Stopped);
+        }
+        set_status(name, Status::Running);
+        wait = (wait * 2).min(MAX_WAIT_MS);
+    };
+    println!("program {name}: {end}");
+    set_status(name, Status::Ended(end));
+}
+
+/// Names of the programs on the microSD card, without the extension.
+fn on_card() -> Result<Vec<String>, fat::Error> {
+    let entries = match fat::list(DIRECTORY) {
+        Err(fat::Error::NotFound) => {
+            println!("programs: there is no {DIRECTORY} directory");
+            return Ok(Vec::new());
+        }
+        result => result?,
+    };
+    let files = entries.iter().filter(|entry| !entry.is_directory);
+    let names = files.filter_map(|entry| {
+        let (name, extension) = entry.name.rsplit_once('.')?;
+        // Those starting with a dot are hidden: macOS creates them.
+        let is_program = extension.eq_ignore_ascii_case("elf") && !name.starts_with('.');
+        is_program.then(|| name.into())
+    });
+    Ok(names.collect())
+}
