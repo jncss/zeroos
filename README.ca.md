@@ -62,6 +62,7 @@ Per obrir-la, per exemple: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/boot.s`       | Entrada de tots els nuclis, EL2→EL1, pila, .bss, vectors      |
 | `src/main.rs`      | `kernel_main`, les tasques, excepcions i panics               |
 | `src/smp.rs`       | Arrencada i aturada dels nuclis 1-3                           |
+| `src/hang.rs`      | Adonar-se que el kernel s'ha penjat                           |
 | `src/heap.rs`      | Memòria dinàmica                                              |
 | `src/sched.rs`     | Planificador de tasques                                       |
 | `src/lock.rs`      | Exclusió mútua entre nuclis i entre tasques                   |
@@ -329,7 +330,13 @@ menys un segon després d'arrencar, només es veuen a la pantalla.
 Un cop desat l'error, la placa es reinicia sola al cap de 10 segons, que donen temps de llegir
 la pantalla. Després de 3 errors seguits es queda aturada, fins que es desendolla i es torna a
 endollar. Un error després d'haver funcionat 10 minuts o més no compta com a seguit. Si
-l'error no es pot desar, la placa tampoc no es reinicia, perquè no podria comptar-los.
+l'error és d'abans que comenci el registre, la placa tampoc no es reinicia, perquè no podria
+comptar-los.
+
+Si el kernel es penja, també és un error. Un nucli que no atén el seu temporitzador durant 5
+segons atura el kernel, i el missatge diu on era (`ELR`). Si cap nucli no pot fer ni això, el
+watchdog del xip reinicia la placa al cap de 15 segons: llavors el registre només diu que el
+kernel no ha pogut desar per què. Un programa que no acaba mai no penja el kernel.
 
 El registre no té contrasenyes ni claus, però sí els noms de les xarxes Wi-Fi del voltant.
 Per això cal la clau per llegir-lo.

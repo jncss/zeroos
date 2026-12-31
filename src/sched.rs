@@ -263,9 +263,14 @@ fn give_up_core(fate: Fate) {
 
 /// Name of the task running on the current core, if there is one.
 pub fn current_name() -> Option<&'static str> {
+    name_on(smp::core_id())
+}
+
+/// Name of the task running on a core, if there is one.
+pub fn name_on(core: usize) -> Option<&'static str> {
     with_scheduler(|scheduler| {
-        let current = scheduler.cores[smp::core_id()].current;
-        // SAFETY: if it is not null, it is alive: it is running on this core.
+        let current = scheduler.cores[core].current;
+        // SAFETY: if it is not null, it is alive: it is running, and to end it needs the lock.
         unsafe { current.as_ref() }.map(|task| task.name)
     })
 }

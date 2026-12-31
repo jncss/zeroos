@@ -59,9 +59,10 @@ build/tryboot.txt: sd/config.txt
 QEMU_DISPLAY ?= gtk
 
 # raspi3ap is the closest QEMU machine: same SoC and 512 MB of RAM. When the kernel restarts
-# the board, QEMU ends: otherwise, it would look as if it had just been plugged in.
+# the board, QEMU ends: otherwise, it would look as if it had just been plugged in. Its
+# watchdog does not wait (see src/restart.rs).
 qemu: $(IMG) $(SDIMG)
-	qemu-system-aarch64 -M raspi3ap -no-reboot -kernel $< -drive file=$(SDIMG),if=sd,format=raw -display $(QEMU_DISPLAY) -serial mon:stdio
+	qemu-system-aarch64 -M raspi3ap -no-reboot -kernel $< -append zeroos.nowatchdog -drive file=$(SDIMG),if=sd,format=raw -display $(QEMU_DISPLAY) -serial mon:stdio
 
 $(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS)
 	rm -f $@

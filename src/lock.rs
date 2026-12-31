@@ -1,6 +1,6 @@
 //! Mutual exclusion: `Lock` for short operations, `Mutex` for long ones.
 
-use crate::{irq, mmu, sched, smp, timer};
+use crate::{hang, irq, mmu, sched, smp, timer};
 use core::{
     cell::UnsafeCell,
     sync::atomic::{
@@ -16,12 +16,15 @@ const FATAL_TIMEOUT_MS: u64 = 1000;
 pub struct Lock {
     /// Core holding it, plus 1. 0: free.
     owner: AtomicUsize,
+    /// How many times it has been taken.
+    turns: AtomicUsize,
 }
 
 impl Lock {
     pub const fn new() -> Self {
         Self {
             owner: AtomicUsize::new(0),
+            turns: AtomicUsize::new(0),
         }
     }
 
@@ -39,6 +42,7 @@ impl Lock {
             }
 
             let deadline = timer::uptime_ms() + FATAL_TIMEOUT_MS;
+            let mut seen_turns = None;
             while self
                 .owner
                 .compare_exchange_weak(0, me, Acquire, Relaxed)
@@ -48,8 +52,18 @@ impl Lock {
                     self.owner.store(me, Relaxed);
                     break;
                 }
+                if smp::must_stop() {
+                    crate::halt(); // without interrupts, the notification does not arrive
+                }
+                // While the others go on taking it, this is not a hang.
+                let turns = Some(self.turns.load(Relaxed));
+                if turns != seen_turns {
+                    seen_turns = turns;
+                    hang::on_waiting();
+                }
                 core::hint::spin_loop();
             }
+            self.turns.fetch_add(1, Relaxed);
             let result = f();
             self.owner.store(0, Release);
             result

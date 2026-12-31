@@ -12,7 +12,7 @@
 //! after that start, whatever happens, it uses `settings.txt` again. They are written there
 //! when they are confirmed.
 
-use crate::{fat, lock::Mutex, log, mailbox, println, restart, sched, settings, timer};
+use crate::{fat, fatal, lock::Mutex, log, mailbox, println, restart, sched, settings, timer};
 use alloc::{format, string::String, vec::Vec};
 use core::{
     fmt,
@@ -216,6 +216,7 @@ fn restart_board() -> ! {
     if let Err(error) = log::save() {
         println!("log: {error}");
     }
+    fatal::close();
     restart::restart()
 }
 
@@ -345,7 +346,7 @@ pub fn is_on_trial() -> bool {
     !matches!(STATE.load(Acquire), USUAL | INSTALLING)
 }
 
-/// Notes that there is something on trial. `watch` must be running from then on.
+/// Notes that there is something on trial. `watch` must run from then on.
 pub fn begin() {
     STATE.store(ON_TRIAL, Release);
 }
@@ -354,8 +355,7 @@ fn change_state(from: u32, to: u32) -> bool {
     STATE.compare_exchange(from, to, AcqRel, Acquire).is_ok()
 }
 
-/// Task for while something is on trial: attends to the watchdog and, when the time is over,
-/// goes back to the usual kernel and settings, unless they have been confirmed.
+/// Task for while something is on trial: when the time is over, goes back to the usual kernel and settings, unless they have been confirmed.
 pub fn watch() {
     let subject = subject();
     println!(
@@ -364,9 +364,11 @@ pub fn watch() {
     );
     let end = timer::uptime_ms() + TRIAL_MS;
     loop {
-        restart::feed_watchdog();
         if !is_on_trial() {
-            restart::stop_watchdog();
+            // From now on, only if the restarts can be counted.
+            if !fatal::is_ready() {
+                restart::stop_watchdog();
+            }
             return println!("trial: new {subject} confirmed");
         }
         // It does not leave it halfway through confirming.

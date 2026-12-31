@@ -7,7 +7,7 @@
 //!    up and leaves them waiting inside the kernel, still without caches.
 //! 2. `start`, with the MMU enabled on core 0: they enable theirs and enter Rust.
 
-use crate::{irq, mmu, sched, timer};
+use crate::{hang, irq, mmu, sched, timer};
 use core::{
     arch::asm,
     sync::atomic::{
@@ -84,6 +84,7 @@ pub fn start() -> usize {
 extern "C" fn secondary_main() -> ! {
     irq::init_core();
     timer::init();
+    hang::init_core();
     irq::enable();
     ONLINE.fetch_add(1, Release);
     sched::run()
@@ -112,4 +113,9 @@ pub fn stop_others() -> bool {
 /// Tells whether this core is reporting a fatal error.
 pub fn is_fatal() -> bool {
     FATAL.load(Relaxed) == core_id() + 1
+}
+
+/// Tells whether another core is reporting a fatal error, and this one must stop.
+pub fn must_stop() -> bool {
+    ![0, core_id() + 1].contains(&FATAL.load(Relaxed))
 }

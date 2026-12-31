@@ -63,6 +63,7 @@ Para abrirla, por ejemplo: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/boot.s`       | Entrada de todos los núcleos, EL2→EL1, pila, .bss, vectores  |
 | `src/main.rs`      | `kernel_main`, las tareas, excepciones y panics              |
 | `src/smp.rs`       | Arranque y parada de los núcleos 1-3                         |
+| `src/hang.rs`      | Darse cuenta de que el kernel se ha colgado                  |
 | `src/heap.rs`      | Memoria dinámica                                             |
 | `src/sched.rs`     | Planificador de tareas                                       |
 | `src/lock.rs`      | Exclusión mutua entre núcleos y entre tareas                 |
@@ -332,7 +333,14 @@ pantalla.
 Una vez guardado el error, la placa se reinicia sola a los 10 segundos, que dan tiempo a leer
 la pantalla. Tras 3 errores seguidos se queda detenida, hasta que se desenchufa y se vuelve a
 enchufar. Un error después de haber funcionado 10 minutos o más no cuenta como seguido. Si el
-error no se puede guardar, la placa tampoco se reinicia, porque no podría contarlos.
+error es de antes de que empiece el registro, la placa tampoco se reinicia, porque no podría
+contarlos.
+
+Si el kernel se cuelga, también es un error. Un núcleo que no atiende su temporizador durante
+5 segundos detiene el kernel, y el mensaje dice dónde estaba (`ELR`). Si ningún núcleo puede
+hacer ni eso, el watchdog del chip reinicia la placa a los 15 segundos: entonces el registro
+solo dice que el kernel no ha podido guardar por qué. Un programa que no acaba nunca no cuelga
+el kernel.
 
 El registro no tiene contraseñas ni claves, pero sí los nombres de las redes Wi-Fi de
 alrededor. Por eso hace falta la clave para leerlo.

@@ -16,6 +16,7 @@ mod emmc;
 mod fat;
 mod fatal;
 mod gpio;
+mod hang;
 mod heap;
 mod irq;
 mod lock;
@@ -82,6 +83,7 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     let command_line = command_line.split(|&byte| byte == 0).next().unwrap_or(&[]);
     let command_line = str::from_utf8(command_line).unwrap_or_default().trim();
     let is_trial = trial::is_mark(command_line);
+    restart::init(command_line);
     match is_trial {
         true => restart::start_watchdog(),
         false => restart::stop_watchdog(),
@@ -126,6 +128,7 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
     irq::init();
     irq::init_core();
     timer::init();
+    hang::init_core();
     irq::enable();
     println!("timer: {} interrupts/s", timer::TICK_HZ);
 
@@ -135,6 +138,7 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
         trial::begin();
         assert!(sched::spawn("trial", trial::watch));
     }
+    assert!(sched::spawn("beat", hang::beat));
     assert!(sched::spawn("led", blink));
     // assert!(sched::spawn("status", report));
     // In this order: the self-test measures memory that nobody else must touch.
@@ -142,8 +146,9 @@ extern "C" fn kernel_main(dtb: usize) -> ! {
         self_test();
         let card = show_card(sd_clock, is_trial);
         if card.is_ok() {
-            assert!(sched::spawn("log", move || log::run(sd_clock)));
+            // First of all: the log needs to know whether there is something on trial.
             trial::take_settings();
+            assert!(sched::spawn("log", move || log::run(sd_clock)));
         }
         // In a separate task: programs must not wait for it.
         assert!(sched::spawn("wifi", move || start_wifi(wifi_clock)));
@@ -624,20 +629,23 @@ fn current_el() -> u64 {
     el >> 2
 }
 
-/// All exceptions except IRQs end up here (see `vectors` in `boot.s`).
+/// All exceptions except IRQs end up here (see `vectors` in `boot.s`). `lr` is the return
+/// address of the last call, or close to it.
 #[unsafe(no_mangle)]
-extern "C" fn exception_handler(vector: u64, esr: u64, elr: u64, far: u64) -> ! {
+extern "C" fn exception_handler(vector: u64, esr: u64, elr: u64, far: u64, lr: u64) -> ! {
     begin_fatal();
-    println!(
-        "*** EXCEPTION (core {}, {}, vector {vector}, class {:#04x})",
-        smp::core_id(),
-        task_name(),
-        esr >> 26 & 0x3F
-    );
-    println!("ESR={esr:#010x} ELR={elr:#x} FAR={far:#x}");
-    // Class 0x25: memory access not allowed, from the kernel itself.
-    if esr >> 26 & 0x3F == 0x25 && mmu::is_stack_guard(far as usize) {
-        println!("stack overflow");
+    let (core, task) = (smp::core_id(), task_name());
+    if hang::is_alarm(vector) {
+        println!("*** core {core}, {task}: hung, without attending to interrupts");
+        println!("ELR={elr:#x} LR={lr:#x}");
+    } else {
+        let class = esr >> 26 & 0x3F;
+        println!("*** EXCEPTION (core {core}, {task}, vector {vector}, class {class:#04x})");
+        println!("ESR={esr:#010x} ELR={elr:#x} FAR={far:#x} LR={lr:#x}");
+        // Class 0x25: memory access not allowed, from the kernel itself.
+        if class == 0x25 && mmu::is_stack_guard(far as usize) {
+            println!("stack overflow");
+        }
     }
     fatal::save_and_restart();
     halt()
@@ -654,7 +662,9 @@ fn panic(info: &PanicInfo) -> ! {
 /// Stops the other cores before reporting an error. If another core is already reporting
 /// one, this one stops.
 fn begin_fatal() {
-    irq::disable();
+    irq::disable_all();
+    // The time of the watchdog is for saving the error.
+    restart::feed_watchdog();
     if !smp::stop_others() {
         halt();
     }
@@ -666,9 +676,16 @@ fn task_name() -> &'static str {
     sched::current_name().unwrap_or("no task")
 }
 
+/// Stops the board, until it is unplugged.
+fn stop() -> ! {
+    begin_fatal();
+    restart::stop_watchdog();
+    halt()
+}
+
 /// Stops the current core forever.
 fn halt() -> ! {
-    irq::disable();
+    irq::disable_all();
     loop {
         // SAFETY: it only puts the core to sleep.
         unsafe { asm!("wfe", options(nomem, nostack)) };

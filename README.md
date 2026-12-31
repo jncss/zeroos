@@ -60,6 +60,7 @@ To open it, for example: `picocom -b 115200 /dev/ttyUSB0`.
 | `src/boot.s`       | Entry of all cores, EL2→EL1, stack, .bss, vectors            |
 | `src/main.rs`      | `kernel_main`, the tasks, exceptions and panics              |
 | `src/smp.rs`       | Starting and stopping cores 1-3                              |
+| `src/hang.rs`      | Noticing that the kernel has hung                            |
 | `src/heap.rs`      | Dynamic memory                                               |
 | `src/sched.rs`     | Task scheduler                                               |
 | `src/lock.rs`      | Mutual exclusion between cores and between tasks             |
@@ -325,7 +326,13 @@ board does, can only be seen on the screen.
 Once the error is saved, the board restarts by itself after 10 seconds, which leaves time to
 read the screen. After 3 errors in a row it stays stopped, until it is unplugged and plugged
 in again. An error after working for 10 minutes or more does not count as in a row. If the
-error cannot be saved, the board does not restart either, as it could not count them.
+error is from before the log starts, the board does not restart either, as it could not count
+them.
+
+If the kernel hangs, it is an error too. A core that does not attend to its timer for 5
+seconds stops the kernel, and the message tells where it was (`ELR`). If none of the cores can
+do even that, the watchdog of the chip restarts the board after 15 seconds: the log then only
+says that the kernel could not save why. A program that never ends does not hang the kernel.
 
 The log has no passwords or keys, but it does have the names of the Wi-Fi networks nearby.
 That is why the key is needed to read it.

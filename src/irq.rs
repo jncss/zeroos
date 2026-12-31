@@ -4,7 +4,7 @@
 //! notifications between cores), and the peripheral one (UART, GPIO...), which hangs from
 //! the local one through a single line.
 
-use crate::{mmio, sched, smp, timer};
+use crate::{hang, mmio, sched, smp, timer};
 use core::arch::asm;
 
 // Local controller. Each core has its own register, one after another.
@@ -20,6 +20,8 @@ const DISABLE_IRQS: [usize; 3] = [mmio::IRQ + 0x1C, mmio::IRQ + 0x20, mmio::IRQ 
 
 /// EL1 physical timer (CNTPNSIRQ), both in TIMER_CONTROL and in IRQ_SOURCE.
 const TIMER: u32 = 1 << 1;
+/// Virtual timer, as an FIQ, in TIMER_CONTROL: the alarm of `hang`.
+const ALARM: u32 = 1 << 7;
 /// Mailbox 0, in IRQ_SOURCE.
 const MAILBOX: u32 = 1 << 4;
 
@@ -36,7 +38,7 @@ pub fn init() {
 /// until `enable` is called.
 pub fn init_core() {
     let core = smp::core_id();
-    mmio::write(TIMER_CONTROL + core * 4, TIMER);
+    mmio::write(TIMER_CONTROL + core * 4, TIMER | ALARM);
     mmio::write(MAILBOX_CONTROL + core * 4, 1);
 }
 
@@ -45,12 +47,26 @@ pub fn send_stop(core: usize) {
     mmio::write(MAILBOX_SET + core * 16, 1);
 }
 
+/// Lets interrupts in, and the alarm of `hang` too.
 pub fn enable() {
     // SAFETY: the vectors and the stack are ready since `boot.s`. Without `nomem`, the
     // compiler does not move memory accesses across this point.
-    unsafe { asm!("msr daifclr, #2", options(nostack)) };
+    unsafe { asm!("msr daifclr, #3", options(nostack)) };
 }
 
+/// Lets only the alarm of `hang` in. Exceptions mask it.
+pub fn enable_alarm() {
+    // SAFETY: it never returns to what it interrupts.
+    unsafe { asm!("msr daifclr, #1", options(nostack)) };
+}
+
+/// Masks everything, even the alarm of `hang`.
+pub fn disable_all() {
+    // SAFETY: masking interrupts is always safe.
+    unsafe { asm!("msr daifset, #3", options(nostack)) };
+}
+
+/// The alarm of `hang` still gets in.
 pub fn disable() {
     // SAFETY: masking interrupts is always safe.
     unsafe { asm!("msr daifset, #2", options(nostack)) };
@@ -90,6 +106,7 @@ extern "C" fn irq_handler() {
 
     if source & TIMER != 0 {
         timer::on_interrupt();
+        hang::on_tick();
         // At the very end: it may switch tasks, and then it does not return until it is the
         // turn of the interrupted one again.
         sched::on_tick();

@@ -140,6 +140,7 @@ exception_entry:
     mrs     x1, esr_el1
     mrs     x2, elr_el1
     mrs     x3, far_el1
+    mov     x4, x30
     bl      exception_handler       // never returns
 
 // Saves what irq_handler may modify (AAPCS64: x0-x18 and x30) and the return state. There

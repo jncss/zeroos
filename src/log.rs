@@ -8,7 +8,7 @@ use crate::{
     console, fat,
     fatal::{self, Record},
     lock::Mutex,
-    println, restart, sched, timer,
+    println, restart, sched, timer, trial,
 };
 use alloc::{format, string::String, vec, vec::Vec};
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -65,9 +65,22 @@ pub fn run(clock: Option<u32>) {
         Ok(None) => {}
         Err::<_, fat::Error>(error) => return println!("log: {error}"),
     }
+    let errors = recovered.map(|last| last.map_or(0, |(_, errors)| errors));
+    if let Ok(errors) = errors
+        && errors >= fatal::MAX_ERRORS
+        && restart::was_restarted()
+        && !trial::is_on_trial()
+    {
+        // The watchdog does not count them.
+        fatal::show_limit(errors);
+        if let Err(error) = save() {
+            println!("log: {error}");
+        }
+        crate::stop();
+    }
     // If the last error could not be read, it is left for the next start.
-    if let Ok(last) = recovered
-        && let Err(error) = fatal::prepare(clock, last.map_or(0, |(_, errors)| errors))
+    if let Ok(errors) = errors
+        && let Err(error) = fatal::prepare(clock, errors)
     {
         println!("log: {error}; the errors that stop the kernel will not be saved");
     }
@@ -79,6 +92,9 @@ pub fn run(clock: Option<u32>) {
                 // It is not tried again: this message would also have to be saved.
                 LOG.with(|log| *log = None);
                 return println!("log: {error}; not saving any more messages");
+            }
+            if let Err(error) = fatal::note_stable() {
+                println!("log: {error}");
             }
             next = timer::uptime_ms() + SAVE_MS;
         }
@@ -116,7 +132,9 @@ fn recover() -> Result<Option<(u32, u32)>, fat::Error> {
     content.extend(text);
 
     match files()?.last() {
-        Some(&(number, file, size)) if number == log && size + content.len() <= MAX_SIZE => {
+        Some(&(number, file, size))
+            if log.is_none_or(|log| log == number) && size + content.len() <= MAX_SIZE =>
+        {
             fat::append(&path(file), &content)?;
             Ok(Some((number, errors)))
         }

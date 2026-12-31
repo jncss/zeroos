@@ -33,6 +33,17 @@ const NOW_TICKS: u32 = 10;
 
 static IS_COMING: AtomicBool = AtomicBool::new(false);
 
+/// Word of the command line for QEMU: its watchdog restarts the board as soon as it is
+/// started.
+const NO_WATCHDOG_MARK: &str = "zeroos.nowatchdog";
+static HAS_WATCHDOG: AtomicBool = AtomicBool::new(true);
+
+/// Notes whether the watchdog can be used, from the command line given by the firmware.
+pub fn init(command_line: &str) {
+    let mut words = command_line.split_whitespace();
+    HAS_WATCHDOG.store(!words.any(|word| word == NO_WATCHDOG_MARK), Relaxed);
+}
+
 /// Tells the other tasks that the board is about to restart.
 pub fn announce() {
     IS_COMING.store(true, Relaxed);
@@ -45,7 +56,9 @@ pub fn is_coming() -> bool {
 /// From here on, if `feed_watchdog` is not called at least every 15 seconds, the board
 /// restarts.
 pub fn start_watchdog() {
-    restart_in(WATCHDOG_TICKS);
+    if HAS_WATCHDOG.load(Relaxed) {
+        restart_in(WATCHDOG_TICKS);
+    }
 }
 
 pub fn feed_watchdog() {
