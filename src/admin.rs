@@ -119,6 +119,20 @@ struct Request {
     /// Without the content.
     head: String,
     content: Vec<u8>,
+    arrival: Arrival,
+}
+
+/// How a request has arrived, to find out what makes the large ones slow.
+#[derive(Clone, Copy, Default)]
+struct Arrival {
+    /// Since its first bytes arrived.
+    receiving_ms: u64,
+    /// Checking its signature and decrypting it.
+    checking_ms: u64,
+    /// Times that something was taken from the connection.
+    reads: u32,
+    /// See `Socket::discarded`.
+    discarded: u32,
 }
 
 impl Request {
@@ -295,6 +309,8 @@ impl Service {
             (!data.is_empty()).then_some(data).ok_or(Error::Lost)
         };
         let mut data = Vec::new();
+        let mut started_ms = None;
+        let mut reads = 0;
         let head_end = loop {
             if let Some(end) = data.windows(4).position(|end| end == b"\r\n\r\n") {
                 break end;
@@ -309,6 +325,8 @@ impl Service {
             let Ok(more) = receive() else {
                 return Ok(None);
             };
+            started_ms.get_or_insert_with(timer::uptime_ms);
+            reads += 1;
             data.extend(more);
         };
         let bad_request = || Reply::text("400 Bad Request", "bad request");
@@ -333,10 +351,22 @@ impl Service {
             let Ok(more) = receive() else {
                 return Ok(None);
             };
+            reads += 1;
             content.extend(more);
         }
         content.truncate(size);
-        Ok(Some(Request { head, content }))
+        let now = timer::uptime_ms();
+        let arrival = Arrival {
+            receiving_ms: now - started_ms.unwrap_or(now),
+            checking_ms: 0,
+            reads,
+            discarded: socket.discarded(),
+        };
+        Ok(Some(Request {
+            head,
+            content,
+            arrival,
+        }))
     }
 
     fn answer(&self, request: &Request, address: Ipv4Addr) -> Reply {
@@ -496,6 +526,7 @@ impl Service {
 
     /// Checks a request of a session, does what it asks for and encrypts the answer.
     fn act(&self, request: &Request, action: &str, address: Ipv4Addr) -> Reply {
+        let started_ms = timer::uptime_ms();
         let header = |name| request.header(name);
         let number = header("X-Session").and_then(|number| from_hex(number.as_bytes()));
         let count = header("X-Count").and_then(|count| count.parse::<u64>().ok());
@@ -522,6 +553,10 @@ impl Service {
         }
         let mut content = request.content.clone();
         apply_mask(&encryption_key, 0, count, &mut content);
+        let arrival = Arrival {
+            checking_ms: timer::uptime_ms() - started_ms,
+            ..request.arrival
+        };
 
         let result = match action {
             "logout" => {
@@ -530,7 +565,7 @@ impl Service {
                 println!("admin: {} signs out from {address}", self.user);
                 Ok(Vec::new())
             }
-            _ => api::run(action, &content),
+            _ => api::run(action, &content, arrival),
         };
         let (code, status, mut content) = match result {
             Ok(content) => (200, "200 OK", content),

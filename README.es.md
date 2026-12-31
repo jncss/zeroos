@@ -504,10 +504,11 @@ Si se va la corriente justo mientras se cambia un nombre, el archivo puede queda
 pierde nada, pero revisa la tarjeta en un ordenador (`fsck.fat` o `chkdsk`) antes de borrar ninguno.
 
 Los archivos de más de 1 MiB se envían a trozos, con un nombre acabado en `.part` hasta que están
-completos. El registro dice entonces cuánto ha tardado, y qué parte de ese tiempo ha sido para la
-tarjeta. "Cancel" detiene la transferencia y borra lo que había llegado; si ya había un archivo con
-ese nombre, se queda como estaba. Los más pequeños se envían de una vez: el que se está enviando
-llega, y los siguientes ya no se envían.
+completos. El registro dice entonces cuánto ha tardado, y en qué se ha gastado el tiempo: recibir
+los trozos, comprobarlos, escribirlos en la tarjeta o esperar el siguiente. "Cancel" detiene la
+transferencia y borra lo que había llegado; si ya había un archivo con ese nombre, se queda como
+estaba. Los más pequeños se envían de una vez: el que se está enviando llega, y los siguientes ya no
+se envían.
 
 Los tamaños cuentan de 1024 en 1024, en KiB y MiB. Un gestor de archivos que cuente de 1000 en 1000
 muestra un número mayor para el mismo archivo: 71,0 MB son 67,7 MiB.

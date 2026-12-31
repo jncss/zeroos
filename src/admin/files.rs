@@ -4,7 +4,10 @@
 //! would leave it unable to start, and it could only be solved by taking out the card. The kernel
 //! also writes in `system` without using the file system (see `fatal`).
 
-use super::json::{self, Object};
+use super::{
+    Arrival,
+    json::{self, Object},
+};
 use crate::{
     clock,
     fat::{self, Error},
@@ -36,10 +39,48 @@ const MAX_UPLOADS: usize = 8;
 
 struct Upload {
     path: String,
+    /// When the first piece began to arrive.
     started_ms: u64,
-    /// Time spent on the card. The rest is the network, and preparing and checking the pieces.
+    /// Total of the pieces.
+    arrival: Arrival,
+    /// Time spent on the card.
     writing_ms: u64,
     size: usize,
+}
+
+impl Upload {
+    fn add(&mut self, arrival: Arrival, writing_ms: u64, size: usize) {
+        self.arrival.receiving_ms += arrival.receiving_ms;
+        self.arrival.checking_ms += arrival.checking_ms;
+        self.arrival.reads += arrival.reads;
+        self.arrival.discarded += arrival.discarded;
+        self.writing_ms += writing_ms;
+        self.size += size;
+    }
+
+    fn show(&self) {
+        let seconds = |ms: u64| format!("{}.{} s", ms / 1000, ms / 100 % 10);
+        let all = (timer::uptime_ms() - self.started_ms).max(1);
+        let Arrival {
+            receiving_ms,
+            checking_ms,
+            reads,
+            discarded,
+        } = self.arrival;
+        // The browser prepares the next piece, connects and begins to send it.
+        let between = all.saturating_sub(receiving_ms + checking_ms + self.writing_ms);
+        println!(
+            "admin: {} bytes in {}, {} KiB/s: receiving {}, checking {}, card {}, between pieces {}",
+            self.size,
+            seconds(all),
+            self.size as u64 * 1000 / 1024 / all,
+            seconds(receiving_ms),
+            seconds(checking_ms),
+            seconds(self.writing_ms),
+            seconds(between),
+        );
+        println!("admin: {reads} reads, {discarded} segments discarded after a lost one");
+    }
 }
 
 fn is_protected(path: &str) -> bool {
@@ -93,7 +134,7 @@ pub fn read(path: &str, position: usize, size: usize) -> Result<Vec<u8>, String>
     content.map_err(|error| format!("{path}: {error}"))
 }
 
-pub fn write(path: &str, content: &[u8]) -> Result<(), String> {
+pub fn write(path: &str, content: &[u8], arrival: Arrival) -> Result<(), String> {
     let started_ms = timer::uptime_ms();
     change(path, "written", || {
         fat::write(path, content, clock::local_time()).map(|_| ())
@@ -101,7 +142,8 @@ pub fn write(path: &str, content: &[u8]) -> Result<(), String> {
     // A whole piece: more may come.
     let upload = (content.len() == PIECE_SIZE).then(|| Upload {
         path: path.into(),
-        started_ms,
+        started_ms: started_ms.saturating_sub(arrival.receiving_ms + arrival.checking_ms),
+        arrival,
         writing_ms: timer::uptime_ms() - started_ms,
         size: content.len(),
     });
@@ -117,7 +159,7 @@ pub fn write(path: &str, content: &[u8]) -> Result<(), String> {
 
 /// Adds the next piece of a file, which must have `size` bytes by now: this way, repeating a
 /// request does no harm.
-pub fn append(path: &str, size: usize, content: &[u8]) -> Result<(), String> {
+pub fn append(path: &str, size: usize, content: &[u8], arrival: Arrival) -> Result<(), String> {
     check(path)?;
     let failed = |error| format!("{path}: {error}");
     let started_ms = timer::uptime_ms();
@@ -127,8 +169,7 @@ pub fn append(path: &str, size: usize, content: &[u8]) -> Result<(), String> {
     fat::append(path, content, clock::local_time()).map_err(failed)?;
     UPLOADS.with(|uploads| {
         if let Some(upload) = uploads.iter_mut().find(|upload| upload.path == path) {
-            upload.writing_ms += timer::uptime_ms() - started_ms;
-            upload.size += content.len();
+            upload.add(arrival, timer::uptime_ms() - started_ms, content.len());
         }
     });
     Ok(())
@@ -140,18 +181,13 @@ pub fn rename(from: &str, to: &str, can_replace: bool) -> Result<(), String> {
         let position = uploads.iter().position(|upload| upload.path == from)?;
         Some(uploads.remove(position))
     });
-    let times = upload.map(|upload| {
-        let ms = (timer::uptime_ms() - upload.started_ms).max(1);
-        format!(
-            " ({} bytes in {} s, {} KiB/s; {} s on the card)",
-            upload.size,
-            ms / 1000,
-            upload.size as u64 * 1000 / 1024 / ms,
-            upload.writing_ms / 1000
-        )
-    });
-    let what = format!("is now {to}{}", times.unwrap_or_default());
-    change(from, &what, || fat::rename(from, to, can_replace))
+    change(from, &format!("is now {to}"), || {
+        fat::rename(from, to, can_replace)
+    })?;
+    if let Some(upload) = upload {
+        upload.show();
+    }
+    Ok(())
 }
 
 pub fn create_directory(path: &str) -> Result<(), String> {

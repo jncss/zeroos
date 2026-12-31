@@ -4,7 +4,7 @@
 //! answer is JSON, unless it is the content of something.
 
 use super::{
-    files,
+    Arrival, files,
     json::{self, Object},
 };
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
 use alloc::{format, string::String, vec::Vec};
 use core::fmt::Display;
 
-pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
+pub fn run(action: &str, request: &[u8], arrival: Arrival) -> Result<Vec<u8>, String> {
     let end = request.iter().position(|&byte| byte == b'\n');
     let (line, content) = match end {
         Some(end) => (&request[..end], &request[end + 1..]),
@@ -38,8 +38,8 @@ pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
 
         "files" => files::list(next())?,
         "read" => return files::read(next(), number(next())?, PIECE_SIZE),
-        "write" => files::write(next(), content).map(done)?,
-        "append" => files::append(next(), number(next())?, content).map(done)?,
+        "write" => files::write(next(), content, arrival).map(done)?,
+        "append" => files::append(next(), number(next())?, content, arrival).map(done)?,
         "rename" => files::rename(next(), next(), next() == "replace").map(done)?,
         "mkdir" => files::create_directory(next()).map(done)?,
         "remove" => files::remove(next()).map(done)?,

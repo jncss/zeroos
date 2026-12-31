@@ -501,11 +501,11 @@ els fitxers del firmware i `settings.txt`, que es canvia a "Settings".
 Si se'n va el corrent just mentre es canvia un nom, el fitxer pot quedar amb tots dos. No es perd res,
 però revisa la targeta en un ordinador (`fsck.fat` o `chkdsk`) abans d'esborrar-ne cap.
 
-Els fitxers de més d'1 MiB s'envien a trossos, amb un nom acabat en `.part` fins que són complets. El
-registre diu llavors quant ha trigat, i quina part d'aquest temps ha estat per a la targeta.
-"Cancel" atura la transferència i esborra el que havia arribat; si ja hi havia un fitxer amb aquest
-nom, es queda com estava. Els més petits s'envien d'un sol cop: el que s'està enviant arriba, i els
-següents ja no s'envien.
+Els fitxers de més d'1 MiB s'envien a trossos, amb un nom acabat en `.part` fins que són complets.
+El registre diu llavors quant ha trigat, i en què s'ha gastat el temps: rebre els trossos,
+comprovar-los, escriure'ls a la targeta o esperar el següent. "Cancel" atura la transferència i
+esborra el que havia arribat; si ja hi havia un fitxer amb aquest nom, es queda com estava. Els més
+petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja no s'envien.
 
 Les mides compten de 1024 en 1024, en KiB i MiB. Un gestor de fitxers que compti de 1000 en 1000
 mostra un número més gran per al mateix fitxer: 71,0 MB són 67,7 MiB.

@@ -499,9 +499,10 @@ If the power goes out just while something is being renamed, it may be left with
 is lost, but check the card on a computer (`fsck.fat` or `chkdsk`) before removing either of them.
 
 Files over 1 MiB are sent in pieces, under a name that ends in `.part` until they are complete. The
-log then says how long it took, and how much of that time was spent on the card. "Cancel" stops the
-transfer and removes what had arrived; if there was already a file with that name, it stays as it
-was. Smaller files are sent in one go: the one on its way arrives, and those after it are not sent.
+log then says how long it took, and what took the time: receiving the pieces, checking them, writing
+them on the card, or waiting for the next one. "Cancel" stops the transfer and removes what had
+arrived; if there was already a file with that name, it stays as it was. Smaller files are sent in
+one go: the one on its way arrives, and those after it are not sent.
 
 Sizes count by 1024, in KiB and MiB. A file manager that counts by 1000 shows a larger number for
 the same file: 71.0 MB are 67.7 MiB.

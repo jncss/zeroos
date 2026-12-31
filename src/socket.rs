@@ -193,6 +193,13 @@ impl Socket {
         remote.flatten().ok_or(Error::Lost)
     }
 
+    /// Segments that have to be sent again because another one was lost.
+    pub fn discarded(&self) -> u32 {
+        let discarded =
+            with_host(|host| host.owned(self.id).map(|connection| connection.discarded()));
+        discarded.flatten().unwrap_or(0)
+    }
+
     /// Waits until at least a part of `data` can be queued. Returns how much.
     pub fn send(&self, data: &[u8]) -> Result<usize, Error> {
         // If the other end stops answering, the connection ends by itself.

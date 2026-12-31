@@ -216,6 +216,8 @@ pub struct Connection {
     promised: u32,
     must_answer: bool,
     next_answer: u64,
+    /// Segments discarded because something was missing before them.
+    discarded: u32,
 }
 
 impl Connection {
@@ -254,6 +256,7 @@ impl Connection {
             promised: WINDOW as u32,
             must_answer: false,
             next_answer: 0,
+            discarded: 0,
         }
     }
 
@@ -314,6 +317,11 @@ impl Connection {
     /// Data received and not read yet: at most `WINDOW` bytes.
     pub fn received(&self) -> &[u8] {
         &self.incoming
+    }
+
+    /// Segments that have to be sent again because another one was lost.
+    pub fn discarded(&self) -> u32 {
+        self.discarded
     }
 
     /// Takes the first `size` bytes received, which must be there, and makes room for more.
@@ -535,7 +543,9 @@ impl Connection {
         }
         self.must_answer = true;
         // If something is missing before it, it is discarded: it will be sent again.
-        if self.is_finished || is_before(self.expected, segment.sequence) {
+        let is_missing = is_before(self.expected, segment.sequence);
+        self.discarded += u32::from(is_missing);
+        if self.is_finished || is_missing {
             return;
         }
         let repeated = self.expected.wrapping_sub(segment.sequence) as usize;
