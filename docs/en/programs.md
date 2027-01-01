@@ -210,7 +210,8 @@ The server has to prove who it is, with a certificate for that name signed by on
 that browsers trust. If it does not, the error is `Error::Untrusted` and the request is not sent. That
 is also what happens with the devices at home that sign their own certificate. Keep in mind that:
 
-- It is TLS 1.3, which is from 2018. Servers that only have older versions give `Error::Refused`.
+- It is TLS 1.3, which is from 2018. Servers that only have older versions give `Error::Refused`. For some of
+  those with TLS 1.2, set `request.is_older = true`: only for that server, and if there is no other way.
 - The dates of the certificates are checked, so the board has to know the time: it waits for it for
   half a minute. As the time comes without encryption, somebody on the way could change it, and make
   a certificate that has expired look right.
@@ -221,7 +222,7 @@ is also what happens with the devices at home that sign their own certificate. K
   `make authorities` and build the programs again.
 
 For protocols that are encrypted in some other way, `programs::crypto` has the pieces: SHA-2, HMAC, X25519,
-Ed25519, ML-KEM, ChaCha20-Poly1305 and AES. Joining them well is hard: use them only if nothing else will do.
+Ed25519, P-256, ML-KEM, ChaCha20-Poly1305 and AES. Joining them well is hard: use them only if nothing else will do.
 
 Programs can also be servers:
 
@@ -283,6 +284,28 @@ For web pages, the library already does it:
     }
 
 Keep in mind that anyone on the network can connect to a server.
+
+A server can encrypt too, so that browsers open it with `https`. `tls::server` does not touch the network: it takes
+what arrives, and leaves in `outgoing` what has to be sent, so it can be used with `Connection` and with `Server`:
+
+    use programs::{crypto::p256::PrivateKey, random};
+    use programs::tls::{issuer::Authority, server::Session};
+
+    let key = PrivateKey::from_bytes(&random::bytes()?).ok_or(Error::Invalid)?;
+    let authority = Authority::new(key, "My house", &["local"], now); // seconds since 1970
+    let identity = authority.issue(other_key, &["home.local"], now).ok_or(Error::Invalid)?;
+
+    let mut session = Session::new(vec![Rc::new(identity)], [random::bytes()?, random::bytes()?]);
+    let text = session.receive(&arrived)?;          // what the visitor says, if there is something
+    session.send(b"hello");                         // once session.is_ready()
+    connection.send(&session.outgoing)?;            // also after receive, or if it fails
+    session.outgoing.clear();
+
+The browsers have to be given `authority.certificate()` once, and the authority has to be kept: its `key()` in
+`/data`, where no other program can read it. It can only give certificates for names with the endings that it was created
+with. For those of an authority that everybody knows, such as Let's Encrypt, there are `issuer::request` and
+`Identity::from_pem`. To encrypt a web page that is already there, [proxyd](https://github.com/jncss/zeroos-services)
+does all this without writing anything.
 
 To send measurements to Home Assistant and similar systems, and receive orders from them, there is
 MQTT. It needs a server on the network, such as Mosquitto:

@@ -210,7 +210,8 @@ El servidor ha de demostrar qui és, amb un certificat per a aquell nom signat p
 què confien els navegadors. Si no ho fa, l'error és `Error::Untrusted` i la petició no s'envia. També passa amb
 els aparells de casa que se signen ells mateixos el certificat. Tingues en compte que:
 
-- És TLS 1.3, que és del 2018. Els servidors que només tenen versions anteriors donen `Error::Refused`.
+- És TLS 1.3, que és del 2018. Els servidors que només tenen versions anteriors donen `Error::Refused`. Per a
+  alguns dels que tenen TLS 1.2, posa `request.is_older = true`: només per a aquell servidor, i si no hi ha més remei.
 - Es comproven les dates dels certificats, i per això la placa ha de saber l'hora: l'espera mig minut. Com que
   l'hora arriba sense xifrar, algú pel camí la podria canviar, i fer passar per bo un certificat caducat.
 - No comprova si un certificat s'ha anul·lat abans de la seva data.
@@ -220,7 +221,7 @@ els aparells de casa que se signen ells mateixos el certificat. Tingues en compt
   `make authorities` i torna a compilar els programes.
 
 Per als protocols que xifren d'alguna altra manera, `programs::crypto` té les peces: SHA-2, HMAC, X25519,
-Ed25519, ML-KEM, ChaCha20-Poly1305 i AES. Ajuntar-les bé és difícil: fes-les servir només si no hi ha res més
+Ed25519, P-256, ML-KEM, ChaCha20-Poly1305 i AES. Ajuntar-les bé és difícil: fes-les servir només si no hi ha res més
 que serveixi.
 
 Els programes també poden ser servidors:
@@ -282,6 +283,28 @@ Per a pàgines web, la biblioteca ja ho fa:
     }
 
 Tingues en compte que qualsevol de la xarxa es pot connectar a un servidor.
+
+Un servidor també pot xifrar, perquè els navegadors l'obrin amb `https`. `tls::server` no toca la xarxa: agafa el que
+arriba, i deixa a `outgoing` el que s'ha d'enviar. Per això serveix tant amb `Connection` com amb `Server`:
+
+    use programs::{crypto::p256::PrivateKey, random};
+    use programs::tls::{issuer::Authority, server::Session};
+
+    let key = PrivateKey::from_bytes(&random::bytes()?).ok_or(Error::Invalid)?;
+    let authority = Authority::new(key, "Casa meva", &["local"], now); // segons des del 1970
+    let identity = authority.issue(other_key, &["home.local"], now).ok_or(Error::Invalid)?;
+
+    let mut session = Session::new(vec![Rc::new(identity)], [random::bytes()?, random::bytes()?]);
+    let text = session.receive(&arrived)?;          // el que diu el visitant, si hi ha alguna cosa
+    session.send(b"hello");                         // quan session.is_ready()
+    connection.send(&session.outgoing)?;            // també després de receive, o si falla
+    session.outgoing.clear();
+
+Als navegadors se'ls ha de donar `authority.certificate()` un sol cop, i l'autoritat s'ha de guardar: la seva `key()` a
+`/data`, on cap altre programa no la pot llegir. Només pot donar certificats per a noms amb les terminacions amb què es
+va crear. Per als d'una autoritat que tothom coneix, com Let's Encrypt, hi ha `issuer::request` i `Identity::from_pem`.
+Per xifrar una pàgina web que ja existeix, el [proxyd](https://github.com/jncss/zeroos-services) ho fa tot sense
+escriure res.
 
 Per enviar mesures a Home Assistant i sistemes semblants, i rebre'n ordres, hi ha MQTT. Cal un
 servidor a la xarxa, com Mosquitto:

@@ -24,6 +24,9 @@ pub struct Request<'a> {
     is_right: bool,
     /// How long each part of the answer can take. The error is `Error::Timeout`.
     pub timeout_ms: u32,
+    /// For a server that only has the previous version of the encryption, TLS 1.2: it is used instead of the
+    /// one of now. Try without it first.
+    pub is_older: bool,
 }
 
 /// What a server answers.
@@ -57,6 +60,7 @@ impl<'a> Request<'a> {
             content,
             is_right: !method.is_empty() && method.bytes().all(|c| c.is_ascii_uppercase()),
             timeout_ms: DEFAULT_TIMEOUT_MS,
+            is_older: false,
         }
     }
 
@@ -80,6 +84,7 @@ impl<'a> Request<'a> {
             path,
         } = address.ok_or(Error::Invalid)?;
         let mut stream = match is_encrypted {
+            true if self.is_older => Stream::Older(tls::older::Connection::open(server, port)?),
             true => Stream::Encrypted(tls::Connection::open(server, port)?),
             false => Stream::Plain(net::Connection::open(server, port)?),
         };
@@ -164,6 +169,7 @@ impl<'a> Address<'a> {
 enum Stream {
     Plain(net::Connection),
     Encrypted(tls::Connection),
+    Older(tls::older::Connection),
 }
 
 impl Stream {
@@ -171,6 +177,7 @@ impl Stream {
         match self {
             Self::Plain(connection) => connection.timeout_ms = timeout_ms,
             Self::Encrypted(connection) => connection.timeout_ms = timeout_ms,
+            Self::Older(connection) => connection.timeout_ms = timeout_ms,
         }
     }
 
@@ -178,6 +185,7 @@ impl Stream {
         match self {
             Self::Plain(connection) => connection.send(data),
             Self::Encrypted(connection) => connection.send(data),
+            Self::Older(connection) => connection.send(data),
         }
     }
 
@@ -185,6 +193,7 @@ impl Stream {
         match self {
             Self::Plain(connection) => connection.receive(buffer),
             Self::Encrypted(connection) => connection.receive(buffer),
+            Self::Older(connection) => connection.receive(buffer),
         }
     }
 }

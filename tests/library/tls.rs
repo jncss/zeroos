@@ -7,6 +7,7 @@ use tls::{
     certificate::{self, Name},
     cipher::Cipher,
     hash::Hash,
+    older::Connection as Older,
     signature::{PublicKey, Scheme},
     x25519,
 };
@@ -220,6 +221,13 @@ fn recording(text: &str) -> [Vec<u8>; 2] {
 
 /// Sends what was recorded, or something similar. Returns the same as `talk`, and what is received.
 fn replay(sent: Vec<u8>) -> (Vec<u8>, Result<(), Error>, Vec<u8>) {
+    replay_with(sent, talk)
+}
+
+fn replay_with(
+    sent: Vec<u8>,
+    talk: impl Fn(u16) -> (Vec<u8>, Result<(), Error>),
+) -> (Vec<u8>, Result<(), Error>, Vec<u8>) {
     let (sender, receiver) = std::sync::mpsc::channel();
     let (port, server) = serve(move |mut peer| {
         // The other end may have already closed.
@@ -302,6 +310,11 @@ fn tls_servers_that_refuse_give_an_error() {
 #[test]
 #[ignore = "it needs a server: see tls/make.py"]
 fn tls_record() {
+    record(|port| talk(port).0);
+}
+
+/// Goes between a real server and the client, and saves what each one sends.
+fn record(talk: fn(u16) -> Vec<u8>) {
     let server = std::env::var("PORT").unwrap().parse::<u16>().unwrap();
     let file = std::env::var("FILE").unwrap();
     let (port, relay) = serve(move |peer| {
@@ -322,6 +335,99 @@ fn tls_record() {
         let sent = sent.join().unwrap();
         std::fs::write(file, format!("{}\n{}\n", to_hex(&sent), to_hex(&received))).unwrap();
     });
-    assert_eq!(talk(port).0, MESSAGES);
+    assert_eq!(talk(port), MESSAGES);
     relay.join().unwrap();
+}
+
+/// Those of tls/make_older.py: what they trust, and what each of the two servers and the client send.
+const OLDER: &str = include_str!("../tls/older.txt");
+
+fn talk_older(port: u16, authorities: Authorities) -> (Vec<u8>, Result<(), Error>) {
+    let connection = net::Connection::open("127.0.0.1", port).unwrap();
+    let start = Start {
+        authorities,
+        ..start()
+    };
+    let mut connection = match Older::start(connection, "server.test", start) {
+        Ok(connection) => connection,
+        Err(error) => return (Vec::new(), Err(error)),
+    };
+    connection.timeout_ms = 5000;
+    connection.send(b"hello\n").unwrap();
+    let (mut received, mut buffer) = (Vec::new(), [0; 4]);
+    loop {
+        match connection.receive(&mut buffer) {
+            Ok(0) => return (received, Ok(())),
+            Ok(count) => received.extend(&buffer[..count]),
+            Err(error) => return (received, Err(error)),
+        }
+    }
+}
+
+#[test]
+fn older_connections_are_as_those_of_openssl() {
+    let (authorities, recordings) = OLDER.split_once("\n\n").unwrap();
+    for text in recordings.split("\n\n") {
+        let talk = |port| talk_older(port, Authorities(authorities));
+        let [sent, expected] = recording(text);
+        let (messages, end, received) = replay_with(sent.clone(), talk);
+        // They cut the connection without saying goodbye.
+        assert_eq!((&messages[..], end), (MESSAGES, Err(Error::Lost)));
+        assert!(received == expected);
+        // To nobody else.
+        let (_, end, _) = replay_with(sent.clone(), |port| talk_older(port, trusted()));
+        assert_eq!(end, Err(Error::Untrusted));
+        thread::scope(|scope| {
+            for first in 0..8 {
+                let sent = &sent;
+                scope.spawn(move || {
+                    for place in (first..sent.len()).step_by(8) {
+                        let mut broken = sent.clone();
+                        broken[place] ^= 1 << (place / 8 % 8);
+                        let (messages, end, _) = replay_with(broken, talk);
+                        assert!(end.is_err() && messages != MESSAGES, "{place}");
+                        assert!(MESSAGES.starts_with(&messages), "{place}");
+                        if place % 5 > 0 {
+                            // Each connection takes up a port of the computer for a minute.
+                            continue;
+                        }
+                        let (messages, end, _) = replay_with(sent[..place].to_vec(), talk);
+                        assert!(
+                            MESSAGES.starts_with(&messages) && messages != MESSAGES,
+                            "{place}"
+                        );
+                        assert_eq!(end, Err(Error::Lost), "{place}");
+                    }
+                });
+            }
+        });
+    }
+}
+
+/// Only for tls/make_older.py.
+#[test]
+#[ignore = "it needs a server: see tls/make_older.py"]
+fn tls_record_older() {
+    record(|port| {
+        let authorities = std::env::var("AUTHORITIES").unwrap();
+        talk_older(port, Authorities(authorities.leak())).0
+    });
+}
+
+/// With a server of the internet: `SERVER=www.duckdns.org build/test-library --ignored older_with`.
+#[test]
+#[ignore = "it needs the internet"]
+fn older_with_a_real_server() {
+    let server = std::env::var("SERVER").unwrap();
+    let connection = net::Connection::open(&server, 443).unwrap();
+    let start = Start {
+        authorities: authorities::ALL,
+        ..start()
+    };
+    let mut connection = Older::start(connection, &server, start).unwrap();
+    let request = format!("GET / HTTP/1.1\r\nHost: {server}\r\nConnection: close\r\n\r\n");
+    connection.send(request.as_bytes()).unwrap();
+    let mut buffer = [0; 12];
+    connection.receive(&mut buffer).unwrap();
+    assert!(buffer.starts_with(b"HTTP/1.1 "));
 }

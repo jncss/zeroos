@@ -1,6 +1,8 @@
 //! The format of the certificates: pieces with a kind, a size and the content, which can have others
 //! inside.
 
+use alloc::{vec, vec::Vec};
+
 pub const BOOLEAN: u8 = 0x01;
 pub const INTEGER: u8 = 0x02;
 pub const BITS: u8 = 0x03;
@@ -88,4 +90,30 @@ impl<'a> Reader<'a> {
     pub fn end(&self) -> Option<()> {
         self.is_empty().then_some(())
     }
+}
+
+/// A piece with the content of all the parts, one after another.
+pub fn piece(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
+    let content = parts.concat();
+    let size = content.len().to_be_bytes();
+    let size = &size[content.len().leading_zeros() as usize / 8..];
+    let mut result = vec![kind];
+    if content.len() >= 0x80 {
+        result.push(0x80 | size.len() as u8);
+        result.extend(size);
+    } else {
+        result.push(content.len() as u8);
+    }
+    result.extend(content);
+    result
+}
+
+/// A number that is not negative, from its bytes.
+pub fn positive(bytes: &[u8]) -> Vec<u8> {
+    let zeros = bytes.iter().take_while(|&&byte| byte == 0).count();
+    let bytes = &bytes[zeros..];
+    // It keeps the next bit from being taken for the sign.
+    let has_zero = bytes.first().is_none_or(|&first| first >= 0x80);
+    let zero: &[u8] = if has_zero { &[0] } else { &[] };
+    piece(INTEGER, &[zero, bytes])
 }

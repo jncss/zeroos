@@ -18,3 +18,8 @@ pub use crate::tls::{
 pub mod x25519 {
     pub use crate::tls::x25519::{public_key, shared_key};
 }
+
+/// Keys of the curve P-256, to sign and to agree on a key.
+pub mod p256 {
+    pub use crate::tls::p256::{PrivateKey, signature_to_der};
+}

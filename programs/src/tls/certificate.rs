@@ -208,7 +208,7 @@ impl<'a> Certificate<'a> {
     }
 
     /// Whether it can sign that of a server, with this many authorities between them.
-    fn can_sign(&self, name: &Name, now: u64, below: usize) -> Option<bool> {
+    pub(crate) fn can_sign(&self, name: &Name, now: u64, below: usize) -> Option<bool> {
         let limits = self.extensions.limits.unwrap_or_default();
         let is_authority = match self.extensions.authority {
             Some((is_authority, most)) => is_authority && most.is_none_or(|most| below <= most),
@@ -221,6 +221,12 @@ impl<'a> Certificate<'a> {
                 && self.is_for_servers()?
                 && name.is_within(limits)?,
         )
+    }
+
+    /// Whether it has this name, no matter who has signed it.
+    pub fn is_of(&self, name: &Name) -> bool {
+        let names = self.extensions.names;
+        names.and_then(|names| name.is_in(names)) == Some(true)
     }
 
     /// Whether it is that of this server.

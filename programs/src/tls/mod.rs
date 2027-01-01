@@ -2,7 +2,8 @@
 //! what goes through them, and the other end has to prove that it is the server that was asked for.
 //!
 //! Of all that the standard allows (RFC 8446), this has what nearly every server accepts: X25519 to
-//! agree on the keys, and ChaCha20-Poly1305 or AES-128-GCM to encrypt. There are no older versions.
+//! agree on the keys, and ChaCha20-Poly1305 or AES-128-GCM to encrypt. For servers that only have the
+//! version before, there is `older`; and for who wants to be a server, `server`.
 //! It has been compared with other implementations, but no expert has reviewed it.
 
 // This file is not ../tls.rs so that the tests can use it from another directory.
@@ -15,7 +16,11 @@ pub(crate) mod cipher;
 pub(crate) mod crypto;
 mod der;
 pub(crate) mod hash;
+pub mod issuer;
 mod number;
+pub mod older;
+pub(crate) mod p256;
+pub mod server;
 pub(crate) mod signature;
 pub(crate) mod x25519;
 
@@ -67,6 +72,7 @@ const KEY_SHARE: u16 = 51;
 const TLS_1_2: u16 = 0x0303;
 const TLS_1_3: u16 = 0x0304;
 const X25519: u16 = 0x001D;
+const P256: u16 = 0x0017;
 const AES_128_GCM: u16 = 0x1301;
 const CHACHA20_POLY1305: u16 = 0x1303;
 
@@ -162,6 +168,22 @@ fn expand(secret: &Secret, label: &str, context: &[u8], size: usize) -> Secret {
     result
 }
 
+/// The next secret, from the one before and something new.
+fn extract(salt: &Secret, secret: &Secret) -> Secret {
+    hmac_sha256(salt, &[secret])
+}
+
+/// What each end says to confirm that it has seen the same messages.
+fn finish(secret: &Secret, log: &[u8]) -> Secret {
+    let key = expand(secret, "finished", &[], 32);
+    hmac_sha256(&key, &[&sha256(&[log])])
+}
+
+/// What the server signs to prove who it is, where `log` is the digest of the messages so far.
+fn proof(log: &[u8; 32]) -> [&[u8]; 4] {
+    [&[b' '; 64], b"TLS 1.3, server CertificateVerify", &[0], log]
+}
+
 /// What the connection starts from. It is only chosen in the tests.
 pub(crate) struct Start {
     pub random: [[u8; 32]; 3],
@@ -223,7 +245,6 @@ impl Connection {
         let shared = x25519::shared_key(secret, &other).ok_or(Error::Lost)?;
         log.extend(&message);
         let nothing = sha256(&[]);
-        let extract = |salt: &Secret, secret: &Secret| hmac_sha256(salt, &[secret]);
         let first = extract(&[0; 32], &[0; 32]);
         let agreed = extract(&expand(&first, "derived", &nothing, 32), &shared);
         let now = sha256(&[&log]);
@@ -255,10 +276,6 @@ impl Connection {
         }
         log.extend(&message);
 
-        let finish = |secret: &Secret, log: &[u8]| {
-            let key = expand(secret, "finished", &[], 32);
-            hmac_sha256(&key, &[&sha256(&[log])])
-        };
         let message = self.expect_message(FINISHED)?;
         if !is_equal(content(&message), &finish(&server_secret, &log)) {
             return Err(Error::Untrusted);
@@ -310,7 +327,7 @@ impl Connection {
                 DATA if self.messages.is_empty() => (self.data, self.taken) = (data, 0),
                 HANDSHAKE => {
                     self.add_message(&data)?;
-                    while let Some((kind, message)) = self.take_message() {
+                    while let Some((kind, message)) = take_message(&mut self.messages) {
                         self.attend(kind, content(&message))?;
                     }
                 }
@@ -357,7 +374,7 @@ impl Connection {
         }
     }
 
-    fn renew_writing(&mut self) -> Result<(), Error> {
+    pub(crate) fn renew_writing(&mut self) -> Result<(), Error> {
         self.send_record(HANDSHAKE, &[KEY_UPDATE, 0, 0, 1, 0])?;
         self.writing = self.writing.as_ref().map(Keys::next);
         Ok(())
@@ -376,28 +393,19 @@ impl Connection {
         let Some(keys) = &mut self.writing else {
             return self.send_plain(kind, content);
         };
-        // The real kind is hidden at the end.
-        let mut data = Vec::with_capacity(content.len() + 1 + MAX_EXTRA);
-        data.extend(content);
-        data.push(kind);
-        let size = data.len() + cipher::TAG_SIZE;
-        let header = record_header(DATA, size);
-        let nonce = keys.take_nonce();
-        keys.cipher.seal(keys.key(), &nonce, &header, &mut data);
-        data.splice(..0, header);
+        let data = seal_record(keys, kind, content);
         self.connection.send(&data)
     }
 
     fn send_plain(&mut self, kind: u8, content: &[u8]) -> Result<(), Error> {
-        let mut data = record_header(kind, content.len()).to_vec();
-        data.extend(content);
-        self.connection.send(&data)
+        self.connection.send(&plain_record(kind, content))
     }
 
     /// Kind and content of the next record. If it fails with `Timeout`, it can be called again.
     fn record(&mut self) -> Result<(u8, Vec<u8>), Error> {
         loop {
-            if let Some(record) = self.take_record()? {
+            let record = open_record(&mut self.arrived, &mut self.reading, self.is_ended)?;
+            if let Some(record) = record {
                 return Ok(record);
             }
             let done = self.arrived.len();
@@ -411,53 +419,10 @@ impl Connection {
         }
     }
 
-    /// `None` if it has not arrived whole.
-    fn take_record(&mut self) -> Result<Option<(u8, Vec<u8>)>, Error> {
-        let Some((header, rest)) = self.arrived.split_first_chunk::<HEADER_SIZE>() else {
-            return Ok(None);
-        };
-        let &[kind, 3, _, high, low] = header else {
-            return Err(Error::Lost);
-        };
-        let header = *header;
-        let size = usize::from(u16::from_be_bytes([high, low]));
-        if size > MAX_RECORD + MAX_EXTRA {
-            return Err(Error::Lost);
-        }
-        let Some(content) = rest.get(..size) else {
-            return Ok(None);
-        };
-        let mut content = content.to_vec();
-        self.arrived.drain(..HEADER_SIZE + size);
-        let Some(keys) = &mut self.reading else {
-            return Ok(Some((kind, content)));
-        };
-        // Only for the equipment on the way: see `agree`.
-        if kind == CHANGE && self.is_ended && content == [1] {
-            return self.take_record();
-        }
-        let nonce = keys.take_nonce();
-        if kind != DATA || !keys.cipher.open(keys.key(), &nonce, &header, &mut content) {
-            return Err(Error::Lost);
-        }
-        // After the real kind, there can be zeros, which hide the size.
-        let kind = loop {
-            match content.pop() {
-                Some(0) => {}
-                Some(kind) => break kind,
-                None => return Err(Error::Lost),
-            }
-        };
-        if content.len() > MAX_RECORD {
-            return Err(Error::Lost);
-        }
-        Ok(Some((kind, content)))
-    }
-
     /// The next message while agreeing, with its kind.
     fn message(&mut self) -> Result<(u8, Vec<u8>), Error> {
         loop {
-            if let Some(message) = self.take_message() {
+            if let Some(message) = take_message(&mut self.messages) {
                 return Ok(message);
             }
             match self.record()? {
@@ -480,16 +445,6 @@ impl Connection {
         self.messages.extend(data);
         Ok(())
     }
-
-    /// `None` if there is not a whole one.
-    fn take_message(&mut self) -> Option<(u8, Vec<u8>)> {
-        let &[kind, a, b, c] = self.messages.first_chunk()?;
-        let size = MESSAGE_HEADER + u32::from_be_bytes([0, a, b, c]) as usize;
-        if self.messages.len() < size {
-            return None;
-        }
-        Some((kind, self.messages.drain(..size).collect()))
-    }
 }
 
 impl Drop for Connection {
@@ -507,7 +462,97 @@ fn record_header(kind: u8, size: usize) -> [u8; HEADER_SIZE] {
     [kind, a, b, high, low]
 }
 
+/// A record without encryption, as it goes through the network.
+fn plain_record(kind: u8, content: &[u8]) -> Vec<u8> {
+    [&record_header(kind, content.len()), content].concat()
+}
+
+/// An encrypted one.
+fn seal_record(keys: &mut Keys, kind: u8, content: &[u8]) -> Vec<u8> {
+    // The real kind is hidden at the end.
+    let mut data = Vec::with_capacity(content.len() + 1 + MAX_EXTRA);
+    data.extend(content);
+    data.push(kind);
+    let size = data.len() + cipher::TAG_SIZE;
+    let header = record_header(DATA, size);
+    let nonce = keys.take_nonce();
+    keys.cipher.seal(keys.key(), &nonce, &header, &mut data);
+    data.splice(..0, header);
+    data
+}
+
+/// Takes the next record, with its kind and its content, from what has arrived. `None` if it is not whole.
+/// Without keys, it is not encrypted.
+fn open_record(
+    arrived: &mut Vec<u8>,
+    keys: &mut Option<Keys>,
+    is_agreeing: bool,
+) -> Result<Option<(u8, Vec<u8>)>, Error> {
+    loop {
+        let Some((header, rest)) = arrived.split_first_chunk::<HEADER_SIZE>() else {
+            return Ok(None);
+        };
+        let &[kind, 3, _, high, low] = header else {
+            return Err(Error::Lost);
+        };
+        let header = *header;
+        let size = usize::from(u16::from_be_bytes([high, low]));
+        if size > MAX_RECORD + MAX_EXTRA {
+            return Err(Error::Lost);
+        }
+        let Some(content) = rest.get(..size) else {
+            return Ok(None);
+        };
+        let mut content = content.to_vec();
+        arrived.drain(..HEADER_SIZE + size);
+        let Some(keys) = keys else {
+            return Ok(Some((kind, content)));
+        };
+        // Only for the equipment on the way: see `agree`.
+        if kind == CHANGE && is_agreeing && content == [1] {
+            continue;
+        }
+        let nonce = keys.take_nonce();
+        if kind != DATA || !keys.cipher.open(keys.key(), &nonce, &header, &mut content) {
+            return Err(Error::Lost);
+        }
+        // After the real kind, there can be zeros, which hide the size.
+        let kind = loop {
+            match content.pop() {
+                Some(0) => {}
+                Some(kind) => break kind,
+                None => return Err(Error::Lost),
+            }
+        };
+        if content.len() > MAX_RECORD {
+            return Err(Error::Lost);
+        }
+        return Ok(Some((kind, content)));
+    }
+}
+
 const MESSAGE_HEADER: usize = 4;
+
+/// The next message, with its kind. `None` if there is not a whole one.
+fn take_message(messages: &mut Vec<u8>) -> Option<(u8, Vec<u8>)> {
+    let &[kind, a, b, c] = messages.first_chunk()?;
+    let size = MESSAGE_HEADER + u32::from_be_bytes([0, a, b, c]) as usize;
+    if messages.len() < size {
+        return None;
+    }
+    Some((kind, messages.drain(..size).collect()))
+}
+
+/// With its kind and its size.
+fn message(kind: u8, content: &[u8]) -> Vec<u8> {
+    [&[kind], &sized(3, content)[..]].concat()
+}
+
+/// With its size in front, in a number of this many bytes.
+fn sized(size: usize, data: &[u8]) -> Vec<u8> {
+    let bytes = (data.len() as u32).to_be_bytes();
+    [&bytes[4 - size..], data].concat()
+}
 
 /// A whole message without its kind and its size.
 fn content(message: &[u8]) -> &[u8] {
@@ -516,9 +561,7 @@ fn content(message: &[u8]) -> &[u8] {
 
 /// The first message.
 fn hello(name: &Name, key: &[u8; 32], random: &[u8; 32], session: &[u8; 32]) -> Vec<u8> {
-    fn sized(data: &[u8]) -> Vec<u8> {
-        [&(data.len() as u16).to_be_bytes(), data].concat()
-    }
+    let sized = |data: &[u8]| sized(2, data);
     let numbers = |list: &[u16]| -> Vec<u8> { list.iter().flat_map(|n| n.to_be_bytes()).collect() };
     let mut extensions = Vec::new();
     let mut add = |kind: u16, content: &[u8]| {
@@ -653,6 +696,5 @@ fn is_proved(key: &PublicKey, content: &[u8], log: &[u8; 32]) -> bool {
         (Scheme::Ecdsa(hash), PublicKey::P384(_)) => hash == Hash::Sha384,
         _ => false,
     };
-    let signed: [&[u8]; 4] = [&[b' '; 64], b"TLS 1.3, server CertificateVerify", &[0], log];
-    is_allowed && key.verify(scheme, &signed, signature)
+    is_allowed && key.verify(scheme, &proof(log), signature)
 }

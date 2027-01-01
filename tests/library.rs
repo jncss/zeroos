@@ -27,6 +27,8 @@ mod server;
 mod server_tests;
 #[path = "../programs/src/tls/mod.rs"]
 mod tls;
+#[path = "library/tls_server.rs"]
+mod tls_server_tests;
 #[path = "library/tls.rs"]
 mod tls_tests;
 #[path = "../programs/src/web.rs"]
