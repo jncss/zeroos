@@ -6,6 +6,8 @@ Per fer programes no cal el projecte de ZeroOS: cadascun pot ser en una carpeta 
 enviar-se i engegar-se a la placa des de VSCode. La placa ja ha de ser a la xarxa, amb una
 `update.key` a la configuració: vegeu [Des de l'ordinador](computer.md#actualitzar).
 
+Això és per als programes en Rust. Els que són en Go es fan amb [zeroos-go](https://github.com/jncss/zeroos-go/blob/main/README.ca.md).
+
 ## Un sol cop a cada ordinador
 
 1. Instal·la [Rust](https://rustup.rs) i, a VSCode, l'extensió rust-analyzer.

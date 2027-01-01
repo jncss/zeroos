@@ -96,4 +96,7 @@ checks them, and can recover what is left in a damaged one:
     make files GET=database/clients.db
     goisam show build/files/database/clients.db
 
+Programs in Go for the board, made with [zeroos-go](https://github.com/jncss/zeroos-go), can use goisam too, and share a file in `/shared` with
+those in Rust.
+
 The `database` example saves some clients, and measures how long it takes.

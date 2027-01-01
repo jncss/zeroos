@@ -96,4 +96,7 @@ els ensenya, els comprova, i pot recuperar el que queda en un de malmès:
     make files GET=database/clients.db
     goisam show build/files/database/clients.db
 
+Els programes en Go per a la placa, fets amb [zeroos-go](https://github.com/jncss/zeroos-go/blob/main/README.ca.md), també poden fer
+servir goisam, i compartir un fitxer de `/shared` amb els de Rust.
+
 L'exemple `database` desa uns quants clients, i mesura quant triga.

@@ -14,6 +14,7 @@ El código, los mensajes y la página de administración están en inglés.
 - **Programas.** Ejecuta a la vez los de la tarjeta, en los cuatro núcleos y cada uno en su memoria: si
   uno falla no afecta a los demás, y se vuelve a arrancar. Se hacen en Rust, con una biblioteca para
   archivos, bases de datos, red, HTTPS, páginas web, pines, I2C, SPI y fecha y hora, y hay un ejemplo breve de cada cosa.
+  También se pueden hacer en Go, con [zeroos-go](https://github.com/jncss/zeroos-go/blob/main/README.es.md).
 - **Servicios.** Hay programas ya hechos para los demás aparatos de casa, como un servidor MQTT o una carpeta de red, en un proyecto
   aparte, [zeroos-services](https://github.com/jncss/zeroos-services/blob/main/README.es.md): en la placa solo pones los que quieres.
 - **Página de administración.** El estado de la placa, los programas, los archivos, el Wi-Fi, la

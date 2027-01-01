@@ -96,4 +96,7 @@ los enseña, los comprueba, y puede recuperar lo que queda en uno dañado:
     make files GET=database/clients.db
     goisam show build/files/database/clients.db
 
+Los programas en Go para la placa, hechos con [zeroos-go](https://github.com/jncss/zeroos-go/blob/main/README.es.md), también pueden
+usar goisam, y compartir un archivo de `/shared` con los de Rust.
+
 El ejemplo `database` guarda unos cuantos clientes, y mide cuánto tarda.

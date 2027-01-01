@@ -6,6 +6,8 @@ To make programs, the project of ZeroOS is not needed: each one can be in a dire
 be built, sent and run on the board from VSCode. The board must already be on the network, with an
 `update.key` in its settings: see [From the computer](computer.md#updating).
 
+This is for programs in Rust. Those in Go are made with [zeroos-go](https://github.com/jncss/zeroos-go).
+
 ## Once on each computer
 
 1. Install [Rust](https://rustup.rs) and, in VSCode, the rust-analyzer extension.
