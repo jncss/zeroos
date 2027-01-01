@@ -23,12 +23,24 @@ const MAX_CONTENT: usize = 1460;
 const DEFAULT_CONTENT: usize = 536;
 const MIN_CONTENT: usize = 64;
 
-/// Received data that can be waiting to be read: the most that fits in a segment without
-/// extensions. With less, whoever sends a lot has to stop and wait all the time.
+/// Received data that can be waiting to be read, to begin with: the most that fits in a segment
+/// without extensions.
 const WINDOW: usize = u16::MAX as usize;
+/// The same, for a connection whose data is being read fast: whoever sends it can go on while what
+/// has arrived is written on the card, for example.
+const MAX_WINDOW: usize = 1 << 20;
+/// For all the connections that have more than `WINDOW` together.
+const MAX_WINDOWS: usize = 16 << 20;
+/// It is fast if it reads everything that can be waiting in this time.
+const FAST_MS: u64 = 1_000;
+/// The windows are told divided by 2 to the power of this (RFC 7323).
+const SCALE: u8 = 5;
+const MAX_SCALE: u8 = 14;
 /// Segments kept while one before them is missing. They are those of a whole window, unless
 /// they are small on purpose.
-const MAX_EARLY: usize = 64;
+const MAX_EARLY: usize = MAX_WINDOW / MAX_CONTENT + 1;
+/// What has been received is kept in pieces of this size, so that it does not have to be moved.
+const CHUNK: usize = 16 << 10;
 /// Data that a program can leave waiting to be sent.
 const MAX_WAITING: usize = 16 * 1024;
 /// Those of the programs, whoever opened them.
@@ -63,9 +75,17 @@ struct Segment<'a> {
     acknowledged: u32,
     flags: u8,
     window: u16,
-    /// Largest content that the other end accepts, if it says so.
-    max_content: Option<u16>,
+    options: Options,
     content: &'a [u8],
+}
+
+/// Only in the first segment of each end.
+#[derive(Clone, Copy, Default)]
+struct Options {
+    /// Largest content that it accepts.
+    max_content: Option<u16>,
+    /// Its windows are divided by 2 to the power of this, if the other end tells it too.
+    scale: Option<u8>,
 }
 
 impl<'a> Segment<'a> {
@@ -81,7 +101,7 @@ impl<'a> Segment<'a> {
             acknowledged: number(8),
             flags: header[13],
             window: pair(14),
-            max_content: max_content(segment.get(HEADER..content)?),
+            options: Options::parse(segment.get(HEADER..content)?),
             content: &segment[content..],
         })
     }
@@ -97,10 +117,7 @@ impl<'a> Segment<'a> {
     }
 
     fn build(&self) -> Vec<u8> {
-        let options = match self.max_content {
-            Some(size) => &[&[2, 4], &size.to_be_bytes()[..]].concat()[..],
-            None => &[],
-        };
+        let options = self.options.build();
         let words = (HEADER + options.len()) / 4;
         let mut segment = Vec::with_capacity(words * 4 + self.content.len());
         segment.extend(self.source.to_be_bytes());
@@ -134,7 +151,7 @@ impl<'a> Segment<'a> {
                 acknowledged,
                 flags,
                 window: 0,
-                max_content: None,
+                options: Options::default(),
                 content: &[],
             }
             .build(),
@@ -142,18 +159,98 @@ impl<'a> Segment<'a> {
     }
 }
 
-fn max_content(mut options: &[u8]) -> Option<u16> {
+impl Options {
     const END: u8 = 0;
     const PADDING: u8 = 1;
     const MAX_CONTENT: u8 = 2;
-    loop {
-        match *options {
-            [] | [END, ..] => return None,
-            [PADDING, ..] => options = &options[1..],
-            [MAX_CONTENT, 4, high, low, ..] => return Some(u16::from_be_bytes([high, low])),
-            [_, size, ..] if size >= 2 => options = options.get(size.into()..)?,
-            _ => return None,
+    const SCALE: u8 = 3;
+
+    fn parse(mut options: &[u8]) -> Self {
+        let mut found = Self::default();
+        loop {
+            match *options {
+                [] | [Self::END, ..] => return found,
+                [Self::PADDING, ..] => {
+                    options = &options[1..];
+                    continue;
+                }
+                [Self::MAX_CONTENT, 4, high, low, ..] => {
+                    found.max_content = Some(u16::from_be_bytes([high, low]));
+                }
+                [Self::SCALE, 3, scale, ..] => found.scale = Some(scale.min(MAX_SCALE)),
+                _ => {}
+            }
+            let size = options.get(1).copied().unwrap_or_default().into();
+            match options.get(size..) {
+                Some(rest) if size >= 2 => options = rest,
+                _ => return found,
+            }
         }
+    }
+
+    /// The size is a multiple of 4.
+    fn build(&self) -> Vec<u8> {
+        let mut options = Vec::new();
+        if let Some(size) = self.max_content {
+            options.extend([Self::MAX_CONTENT, 4]);
+            options.extend(size.to_be_bytes());
+        }
+        if let Some(scale) = self.scale {
+            options.extend([Self::PADDING, Self::SCALE, 3, scale]);
+        }
+        options
+    }
+}
+
+/// Data received and not read yet.
+#[derive(Default)]
+struct Incoming {
+    /// All of them have something.
+    chunks: VecDeque<Vec<u8>>,
+    /// What has already been read of the first one.
+    start: usize,
+    size: usize,
+}
+
+impl Incoming {
+    fn add(&mut self, mut data: &[u8]) {
+        self.size += data.len();
+        while !data.is_empty() {
+            let has_room = |chunk: &&mut Vec<u8>| chunk.len() < CHUNK;
+            let count = match self.chunks.back_mut().filter(has_room) {
+                Some(chunk) => {
+                    let count = data.len().min(CHUNK - chunk.len());
+                    chunk.extend(&data[..count]);
+                    count
+                }
+                None => {
+                    let count = data.len().min(CHUNK);
+                    self.chunks.push_back(data[..count].to_vec());
+                    count
+                }
+            };
+            data = &data[count..];
+        }
+    }
+
+    /// Takes the first `size` bytes, or all of them if there are not so many.
+    fn take(&mut self, size: usize) -> Vec<u8> {
+        let size = size.min(self.size);
+        let mut data = Vec::with_capacity(size);
+        while data.len() < size
+            && let Some(chunk) = self.chunks.front()
+        {
+            let rest = &chunk[self.start..];
+            let count = rest.len().min(size - data.len());
+            data.extend(&rest[..count]);
+            self.start += count;
+            if self.start == chunk.len() {
+                self.chunks.pop_front();
+                self.start = 0;
+            }
+        }
+        self.size -= size;
+        data
     }
 }
 
@@ -192,6 +289,8 @@ pub struct Connection {
     /// Data that the other end can receive, and the segment that said so.
     window: usize,
     window_source: (u32, u32),
+    /// Those of the windows of each end, if both have told it.
+    scales: Option<(u8, u8)>,
     max_content: usize,
     /// Data that the network is thought to stand, and up to where it grows fast (RFC 5681).
     congestion: usize,
@@ -209,19 +308,27 @@ pub struct Connection {
     /// Sequence number whose acknowledgment is being timed, and when it was sent.
     timed: Option<(u32, u64)>,
 
-    /// Data received and not read yet.
-    incoming: Vec<u8>,
+    incoming: Incoming,
+    /// What can be there at most. It grows if it is read fast: how much has been read since when.
+    limit: usize,
+    taken: usize,
+    taken_since: u64,
     is_finished: bool,
     /// Sequence number of the next byte to receive, and up to where the other end has been
     /// told that it can send.
     expected: u32,
     promised: u32,
+    /// `promised`, in the last segment that was sent.
+    told: u32,
     must_answer: bool,
+    /// Answers to segments that have arrived when something was still missing. There is one for
+    /// each, as the other end counts them to find out that it was lost.
+    early_answers: usize,
     next_answer: u64,
     /// Content that has arrived when something was still missing before it, with its sequence
     /// number and in order. Without it, everything after a lost segment would have to be sent
     /// again.
-    early: Vec<(u32, Vec<u8>)>,
+    early: VecDeque<(u32, Vec<u8>)>,
 }
 
 impl Connection {
@@ -242,6 +349,7 @@ impl Connection {
             end: first,
             window: 0,
             window_source: (0, first),
+            scales: None,
             max_content: DEFAULT_CONTENT,
             congestion: DEFAULT_CONTENT,
             threshold: usize::MAX,
@@ -253,13 +361,18 @@ impl Connection {
             wait: MIN_WAIT_MS,
             delay: None,
             timed: None,
-            incoming: Vec::new(),
+            incoming: Incoming::default(),
+            limit: WINDOW,
+            taken: 0,
+            taken_since: 0,
             is_finished: false,
             expected: 0,
             promised: WINDOW as u32,
+            told: WINDOW as u32,
             must_answer: false,
+            early_answers: 0,
             next_answer: 0,
-            early: Vec::new(),
+            early: VecDeque::new(),
         }
     }
 
@@ -274,14 +387,18 @@ impl Connection {
 
     /// Notes what the first segment of the other end says.
     fn meet(&mut self, segment: &Segment) {
-        let limit = segment.max_content.map_or(DEFAULT_CONTENT, usize::from);
+        let limit = segment.options.max_content;
+        let limit = limit.map_or(DEFAULT_CONTENT, usize::from);
         self.max_content = limit.clamp(MIN_CONTENT, MAX_CONTENT);
         self.congestion = 3 * self.max_content;
+        // This one is always told as it is.
         self.window = segment.window.into();
         self.window_source = (segment.sequence, self.acknowledged);
+        self.scales = segment.options.scale.map(|scale| (SCALE, scale));
         self.must_probe = false;
         self.expected = segment.sequence.wrapping_add(1);
         self.promised = self.expected.wrapping_add(WINDOW as u32);
+        self.told = self.promised;
     }
 
     fn is_for(&self, source: Ipv4Addr, segment: &Segment) -> bool {
@@ -313,14 +430,14 @@ impl Connection {
         matches!(self.state, State::Finished | State::Closed)
     }
 
-    /// Data received and not read yet: at most `WINDOW` bytes.
-    pub fn received(&self) -> &[u8] {
-        &self.incoming
+    /// How much has been received and not read yet.
+    pub fn received(&self) -> usize {
+        self.incoming.size
     }
 
     /// Whether there is something to read, or there will not be anything else.
     pub fn can_receive(&self) -> bool {
-        !self.incoming.is_empty() || self.is_finished || self.is_over()
+        self.received() > 0 || self.is_finished || self.is_over()
     }
 
     /// Whether there is room for something, or there is no point in waiting for it.
@@ -328,9 +445,11 @@ impl Connection {
         self.room() > 0 || !self.is_open()
     }
 
-    /// Takes the first `size` bytes received, which must be there, and makes room for more.
+    /// Takes the first bytes received, up to `size`, and makes room for more.
     pub fn read(&mut self, size: usize) -> Vec<u8> {
-        self.incoming.drain(..size).collect()
+        let data = self.incoming.take(size);
+        self.taken += data.len();
+        data
     }
 
     /// Whether the other end will not send anything else.
@@ -354,7 +473,9 @@ impl Connection {
     /// discarded.
     pub fn close(&mut self) {
         self.is_closing = true;
-        self.incoming = Vec::new();
+        self.incoming = Incoming::default();
+        // It is for the others now.
+        self.limit = WINDOW;
     }
 
     /// Ends the connection right away, even if there was something left to send.
@@ -367,7 +488,7 @@ impl Connection {
     fn reset(&mut self) -> Option<Vec<u8>> {
         let had_answered = self.state != State::Requesting;
         self.state = State::Closed;
-        had_answered.then(|| self.segment(self.last(), RESET | ACKNOWLEDGE, None, &[]))
+        had_answered.then(|| self.segment(self.last(), RESET | ACKNOWLEDGE, &[]))
     }
 
     fn deadline(&self) -> u64 {
@@ -459,6 +580,7 @@ impl Connection {
     fn receive_acknowledgment(&mut self, segment: &Segment, now: u64) -> bool {
         const MAX_WINDOW: u32 = u16::MAX as u32;
         let number = segment.acknowledged;
+        let window = usize::from(segment.window) << self.scales.map_or(0, |(_, scale)| scale);
         let oldest = self.acknowledged.wrapping_sub(MAX_WINDOW);
         if is_before(self.end, number) || is_before(number, oldest) {
             self.answer_slowly(now);
@@ -468,7 +590,7 @@ impl Connection {
             self.advance(number, now);
         } else if number == self.acknowledged
             && segment.size() == 0
-            && usize::from(segment.window) == self.window
+            && window == self.window
             && self.window > 0
             && self.next != self.acknowledged
         {
@@ -486,7 +608,7 @@ impl Connection {
             || sequence == segment.sequence && !is_before(number, before);
         if is_newer {
             let was_full = self.window == 0;
-            self.window = segment.window.into();
+            self.window = window;
             self.window_source = (segment.sequence, number);
             if was_full && self.window > 0 {
                 // What was sent to find out whether there was room was not accepted.
@@ -550,19 +672,21 @@ impl Connection {
             return;
         }
         if is_before(self.expected, segment.sequence) {
+            self.early_answers += 1;
             return self.keep_early(segment);
         }
+        self.early_answers = 0;
         let is_whole = self.accept_content(segment.sequence, segment.content);
         if segment.has(FINISH) && is_whole {
             self.expected = self.expected.wrapping_add(1);
             self.is_finished = true;
-            self.early = Vec::new();
+            self.early = VecDeque::new();
         }
         // It may have been what was missing.
-        while let Some((start, _)) = self.early.first()
-            && !is_before(self.expected, *start)
+        while let Some((start, content)) = self
+            .early
+            .pop_front_if(|(start, _)| !is_before(self.expected, *start))
         {
-            let (start, content) = self.early.remove(0);
             self.accept_content(start, &content);
         }
     }
@@ -575,7 +699,7 @@ impl Connection {
         let room = self.promised.wrapping_sub(self.expected) as usize;
         let accepted = &content[..content.len().min(room)];
         if !self.is_closing {
-            self.incoming.extend(accepted);
+            self.incoming.add(accepted);
         }
         self.expected = self.expected.wrapping_add(accepted.len() as u32);
         accepted.len() == content.len()
@@ -635,15 +759,14 @@ impl Connection {
             if self.next != self.acknowledged {
                 return None;
             }
-            let limit = Some(MAX_CONTENT as u16);
-            return Some(self.send(0, SYNCHRONIZE, limit, 0, now));
+            return Some(self.send(0, SYNCHRONIZE, 0, now));
         }
 
         self.promise();
         if self.must_repeat {
             self.must_repeat = false;
             let size = self.outgoing.len().min(self.max_content);
-            return Some(self.send(0, 0, None, size, now));
+            return Some(self.send(0, 0, size, now));
         }
         let pending = self.next.wrapping_sub(self.acknowledged) as usize;
         if let Some(left) = self.outgoing.len().checked_sub(pending) {
@@ -658,22 +781,26 @@ impl Connection {
             // Small segments are only sent if there is nothing else to wait for.
             let is_worth = size == self.max_content || size == left || pending == 0;
             if size > 0 && is_worth || left == 0 && self.is_closing && !self.is_close_acknowledged {
-                return Some(self.send(pending, 0, None, size, now));
+                return Some(self.send(pending, 0, size, now));
             }
             if left > 0 && pending == 0 && self.timer.is_none() {
                 self.timer = Some(now + self.wait);
             }
         }
-        self.must_answer
-            .then(|| self.segment(self.last(), ACKNOWLEDGE, None, &[]))
+        (self.must_answer || self.early_answers > 0).then(|| {
+            self.early_answers = self.early_answers.saturating_sub(1);
+            self.segment(self.last(), ACKNOWLEDGE, &[])
+        })
     }
 
     /// Sequence number of the segments without content: the end of what has ever been sent, even
     /// if it is being sent again. With an older one the other end would discard them if it already
     /// has all that, and would never know what has arrived here. It cannot be outside its window.
     fn last(&self) -> u32 {
+        // That window may have been rounded down, and going back would make this one seem old.
+        let rounding = self.scales.map_or(0, |(_, scale)| (1 << scale) - 1);
         let limit = self.acknowledged.wrapping_add(self.window as u32);
-        if is_before(limit, self.end) {
+        if is_before(limit.wrapping_add(rounding), self.end) {
             limit
         } else {
             self.end
@@ -682,26 +809,36 @@ impl Connection {
 
     /// Raises the limit told to the other end, unless it is by too little.
     fn promise(&mut self) {
-        let room = (WINDOW - self.incoming.len()) as u32;
+        let room = self.limit.saturating_sub(self.received()) as u32;
         let limit = self.expected.wrapping_add(room);
         let is_worth = limit.wrapping_sub(self.promised) as usize >= MAX_CONTENT;
         if is_before(self.promised, limit) && is_worth {
             let was_small = self.promised.wrapping_sub(self.expected) < MAX_CONTENT as u32;
             self.promised = limit;
-            // It may be waiting for this.
-            self.must_answer |= was_small;
+            // It may be waiting for this, or not know that it can send a lot more.
+            let more = limit.wrapping_sub(self.told) as usize;
+            self.must_answer |= was_small || more >= self.limit / 2;
+        }
+    }
+
+    /// Lets more data wait to be read if it is being read fast. `spare` is what all the connections
+    /// can still have beyond `WINDOW`.
+    fn grow(&mut self, now: u64, spare: usize) {
+        if now - self.taken_since > FAST_MS {
+            (self.taken, self.taken_since) = (0, now);
+        }
+        if self.taken < self.limit || self.scales.is_none() || self.limit == MAX_WINDOW {
+            return;
+        }
+        let limit = (self.limit.next_power_of_two() * 2).min(MAX_WINDOW);
+        if limit - self.limit <= spare {
+            self.limit = limit;
+            (self.taken, self.taken_since) = (0, now);
         }
     }
 
     /// Sends `size` bytes of `outgoing`, starting at `offset`.
-    fn send(
-        &mut self,
-        offset: usize,
-        flags: u8,
-        max_content: Option<u16>,
-        size: usize,
-        now: u64,
-    ) -> Vec<u8> {
+    fn send(&mut self, offset: usize, flags: u8, size: usize, now: u64) -> Vec<u8> {
         let start = self.acknowledged.wrapping_add(offset as u32);
         let content: Vec<u8> = self
             .outgoing
@@ -728,25 +865,32 @@ impl Connection {
             self.timed.get_or_insert((end, now));
         }
         self.timer.get_or_insert(now + self.wait);
-        self.segment(start, flags, max_content, &content)
+        self.segment(start, flags, &content)
     }
 
-    fn segment(
-        &mut self,
-        sequence: u32,
-        flags: u8,
-        max_content: Option<u16>,
-        content: &[u8],
-    ) -> Vec<u8> {
+    fn segment(&mut self, sequence: u32, flags: u8, content: &[u8]) -> Vec<u8> {
         self.must_answer = false;
+        self.told = self.promised;
+        let window = self.promised.wrapping_sub(self.expected);
+        let (window, options) = if flags & SYNCHRONIZE != 0 {
+            let options = Options {
+                max_content: Some(MAX_CONTENT as u16),
+                // If the other end has not told it, it does not want to know this one.
+                scale: (self.state == State::Requesting || self.scales.is_some()).then_some(SCALE),
+            };
+            (window, options)
+        } else {
+            let scale = self.scales.map_or(0, |(scale, _)| scale);
+            (window >> scale, Options::default())
+        };
         Segment {
             source: self.port,
             destination: self.remote.1,
             sequence,
             acknowledged: self.expected,
             flags,
-            window: self.promised.wrapping_sub(self.expected) as u16,
-            max_content,
+            window: window.min(u16::MAX.into()) as u16,
+            options,
             content,
         }
         .build()
@@ -955,9 +1099,14 @@ impl Connections {
 
     /// Next segment due at time `now`, and who it is for.
     pub fn poll(&mut self, now: u64) -> Option<(Ipv4Addr, Vec<u8>)> {
+        let extra = |owned: &Owned| owned.connection.limit - WINDOW;
+        let mut spare = MAX_WINDOWS.saturating_sub(self.owned.iter().map(extra).sum());
         let owned = self.owned.iter_mut();
         let mut connections = owned.map(|owned| &mut owned.connection);
         let next = connections.find_map(|connection| {
+            let before = connection.limit;
+            connection.grow(now, spare);
+            spare -= connection.limit - before;
             let segment = connection.poll(now)?;
             Some((connection.remote.0, segment))
         });

@@ -25,6 +25,8 @@ const DELETED: u8 = 0xE5;
 const CLUSTER_BITS: u32 = 0x0FFF_FFFF;
 const LAST_CLUSTER: u32 = 0x0FFF_FFFF;
 const FREE_CLUSTER: u32 = 0;
+/// Clusters of each block of the table.
+const TABLE_ENTRIES: u32 = BLOCK as u32 / 4;
 
 /// Number of free clusters, in the block that sums up the file system: unknown.
 const UNKNOWN_COUNT: [u8; 4] = [0xFF; 4];
@@ -246,14 +248,10 @@ impl Volume {
         let mut longer = Vec::new();
         if !beyond.is_empty() {
             self.forget_free_count()?;
-            let new = self.write_content(beyond)?;
-            let next = new.first().ok_or(Error::Corrupt)?.first;
-            match file.runs.last() {
-                Some(last) => {
-                    let last = last.first + last.count - 1;
-                    self.set_clusters([last].into_iter(), |_| next)?;
-                }
-                None => first_cluster = next,
+            let last = file.runs.last().map(|run| run.first + run.count - 1);
+            let new = self.write_after(last, beyond)?;
+            if last.is_none() {
+                first_cluster = new.first().ok_or(Error::Corrupt)?.first;
             }
             longer = join(&file.runs, &new)?;
         }
@@ -338,6 +336,11 @@ impl Volume {
 
     /// Writes the content in free clusters and links them together.
     fn write_content(&mut self, content: &[u8]) -> Result<Vec<Run>, Error> {
+        self.write_after(None, content)
+    }
+
+    /// The same, and leads the cluster `last`, where a file ended, to them.
+    fn write_after(&mut self, last: Option<u32>, content: &[u8]) -> Result<Vec<Run>, Error> {
         let runs = self.find_free(content.len().div_ceil(self.cluster_size()))?;
         let mut padded = Vec::new();
         padded
@@ -347,7 +350,26 @@ impl Volume {
         padded.resize(content.len().next_multiple_of(BLOCK), 0);
 
         self.write_runs(&runs, 0, &padded)?;
-        self.link(&runs)?;
+        let block = |cluster: u32| cluster / TABLE_ENTRIES;
+        let mut ends = runs
+            .iter()
+            .flat_map(|run| [run.first, run.first + run.count - 1]);
+        match last.zip(runs.first()) {
+            // It is all in one block of the table, which is written at once.
+            Some((last, _)) if ends.all(|cluster| block(cluster) == block(last)) => {
+                let last = Run {
+                    first: last,
+                    count: 1,
+                };
+                self.link(&join(&[last], &runs)?)?;
+            }
+            Some((last, next)) => {
+                // Until they are linked, nothing leads to them.
+                self.link(&runs)?;
+                self.set_clusters([last].into_iter(), |_| next.first)?;
+            }
+            None => self.link(&runs)?,
+        }
         Ok(runs)
     }
 
@@ -424,15 +446,15 @@ impl Volume {
         clusters: impl Iterator<Item = u32>,
         mut value: impl FnMut(u32) -> u32,
     ) -> Result<(), Error> {
-        const ENTRIES: u32 = BLOCK as u32 / 4;
         let mut clusters = clusters.peekable();
         // The same block is needed for many clusters in a row.
         while let Some(&first) = clusters.peek() {
-            let number = first / ENTRIES;
+            let number = first / TABLE_ENTRIES;
             let mut block = [0; BLOCK];
             self.card.read(self.table_start + number, &mut block)?;
-            while let Some(cluster) = clusters.next_if(|cluster| cluster / ENTRIES == number) {
-                let entry = &mut block[(cluster % ENTRIES) as usize * 4..][..4];
+            while let Some(cluster) = clusters.next_if(|cluster| cluster / TABLE_ENTRIES == number)
+            {
+                let entry = &mut block[(cluster % TABLE_ENTRIES) as usize * 4..][..4];
                 let kept = u32_at(entry, 0) & !CLUSTER_BITS;
                 entry.copy_from_slice(&(kept | value(cluster)).to_le_bytes());
             }

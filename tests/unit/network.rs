@@ -4,7 +4,7 @@
 use crate::{
     Random, dhcp,
     dns::{self, Lookup},
-    net::{Config, Host, Notice, Reply},
+    net::{Config, Host, Notice, Reply, ethernet},
     ntp,
 };
 use std::{cell::RefCell, net::Ipv4Addr};
@@ -144,12 +144,9 @@ fn exchange(losses: usize, seed: u64, size: usize, pause: u64) {
             connection.write(&rest[..room]);
             written[index] += room;
             if now >= reads_at[index] {
-                let size = connection
-                    .received()
-                    .len()
-                    .min(1 + random() as usize % 9_000);
+                let size = 1 + random() as usize % 9_000;
                 received[index].extend(connection.read(size));
-                if pause > 0 && connection.received().is_empty() {
+                if pause > 0 && connection.received() == 0 {
                     reads_at[index] = now + pause;
                 }
             }
@@ -191,6 +188,261 @@ fn connections_stand_a_bad_network() {
             exchange(losses, seed, 200_000, 3_000);
         }
     }
+}
+
+/// Addresses of the network card of the board, and of that of whoever sends.
+const BOARD: [u8; 6] = [2, 0, 0, 0, 0, 1];
+const OWN: [u8; 6] = [2, 0, 0, 0, 0, 9];
+
+/// The other end of a connection with a board, without limits of its own.
+struct Sender {
+    board: Host,
+    now: u64,
+    port: u16,
+    /// Of what it sends, and of what it has received.
+    sequence: u32,
+    acknowledged: u32,
+    /// What its windows, and those of the board, are divided by.
+    has_scale: bool,
+    scale: u8,
+    /// Up to where it can send.
+    limit: u32,
+    answers: usize,
+}
+
+impl Sender {
+    const SYNCHRONIZE: u8 = 1 << 1;
+    const ACKNOWLEDGE: u8 = 1 << 4;
+
+    fn new() -> Self {
+        let mut board = board(1, 1, "one");
+        board.listen(LISTENER, WEB);
+        let mut sender = Self {
+            board,
+            now: 0,
+            port: 5_000,
+            sequence: 0,
+            acknowledged: 0,
+            has_scale: false,
+            scale: 0,
+            limit: 0,
+            answers: 0,
+        };
+        while sender.board.address().is_none() {
+            sender.now += 1_000;
+            sender.listen();
+        }
+        sender
+    }
+
+    /// Opens another connection, and leaves the one there was.
+    fn connect(&mut self, id: u64, has_scale: bool) {
+        self.port += 1;
+        (self.sequence, self.has_scale, self.scale) = (u32::MAX - 100_000, has_scale, 0);
+        let options: &[u8] = match has_scale {
+            true => &[1, 3, 3, 7, 2, 4, 5, 0xB4],
+            false => &[2, 4, 5, 0xB4],
+        };
+        self.send_segment(self.sequence, Self::SYNCHRONIZE, options, &[]);
+        self.sequence += 1;
+        self.listen();
+        self.send_segment(self.sequence, Self::ACKNOWLEDGE, &[], &[]);
+        assert!(self.board.take(LISTENER, id));
+    }
+
+    fn send_segment(&mut self, sequence: u32, flags: u8, options: &[u8], content: &[u8]) {
+        let [from, to] = [address(9), address(1)];
+        let mut segment = [self.port, WEB].map(u16::to_be_bytes).concat();
+        segment.extend([sequence, self.acknowledged].map(u32::to_be_bytes).concat());
+        segment.extend([((20 + options.len()) as u8 / 4) << 4, flags, 0xFF, 0xFF]);
+        segment.extend([0; 4]);
+        segment.extend(options);
+        segment.extend(content);
+        let size = (segment.len() as u16).to_be_bytes();
+        let start = [&from.octets()[..], &to.octets(), &[0, 6], &size].concat();
+        let sum = checksum(&[&start[..], &segment].concat());
+        segment[16..18].copy_from_slice(&sum.to_be_bytes());
+
+        let size = (20 + segment.len() as u16).to_be_bytes();
+        let mut packet = vec![0x45, 0, size[0], size[1], 0, 0, 0, 0, 64, 6, 0, 0];
+        packet.extend([from.octets(), to.octets()].concat());
+        let sum = checksum(&packet);
+        packet[10..12].copy_from_slice(&sum.to_be_bytes());
+        packet.extend(segment);
+        let frame = ethernet(BOARD, OWN, [8, 0], &packet);
+        self.board.receive(&frame, self.now);
+    }
+
+    /// Sends everything that the board says that it can take, up to `size` bytes.
+    fn send(&mut self, size: usize) -> usize {
+        let mut sent = 0;
+        self.listen();
+        while sent < size && self.room() > 0 {
+            let bytes = (0..1_460).map(|n| self.sequence.wrapping_add(n) as u8);
+            let content: Vec<u8> = bytes.collect();
+            let count = content.len().min(size - sent).min(self.room());
+            self.send_segment(self.sequence, Self::ACKNOWLEDGE, &[], &content[..count]);
+            self.sequence = self.sequence.wrapping_add(count as u32);
+            sent += count;
+        }
+        self.listen();
+        sent
+    }
+
+    fn room(&self) -> usize {
+        self.limit.wrapping_sub(self.sequence) as usize
+    }
+
+    /// Attends to what the board says.
+    fn listen(&mut self) {
+        self.board.poll(self.now);
+        while let Some(frame) = self.board.next_outgoing() {
+            if frame[12..14] == [8, 6] && frame[38..42] == address(9).octets() {
+                // The board asks who has this address.
+                let mut answer = frame[14..22].to_vec();
+                answer[7] = 2;
+                answer.extend(OWN);
+                answer.extend([&address(9).octets()[..], &frame[22..32]].concat());
+                let frame = ethernet(BOARD, OWN, [8, 6], &answer);
+                self.board.receive(&frame, self.now);
+                continue;
+            }
+            let is_mine = frame[12..14] == [8, 0]
+                && frame[23] == 6
+                && frame[36..38] == self.port.to_be_bytes();
+            if !is_mine {
+                continue;
+            }
+            let segment = &frame[34..];
+            let number = |at: usize| u32::from_be_bytes(segment[at..at + 4].try_into().unwrap());
+            let window = u32::from(u16::from_be_bytes([segment[14], segment[15]]));
+            if segment[13] & Self::SYNCHRONIZE != 0 {
+                self.acknowledged = number(4).wrapping_add(1);
+                let options = &segment[20..usize::from(segment[12] >> 4) * 4];
+                let place = options.windows(2).position(|pair| pair == [3, 3]);
+                assert_eq!(place.is_some(), self.has_scale);
+                self.scale = place.map_or(0, |place| options[place + 2]);
+                self.limit = number(8).wrapping_add(window);
+            } else {
+                self.limit = number(8).wrapping_add(window << self.scale);
+            }
+            self.answers += 1;
+        }
+    }
+
+    /// Reads what has been received by one of the connections.
+    fn read(&mut self, id: u64, size: usize) -> Vec<u8> {
+        self.board.owned(id).unwrap().read(size)
+    }
+}
+
+fn checksum(data: &[u8]) -> u16 {
+    let pairs = data.chunks(2);
+    let sum = pairs.map(|pair| u32::from(pair[0]) << 8 | pair.get(1).map_or(0, |&b| b.into()));
+    let sum = sum.fold(0, |sum: u32, pair| (sum + pair) % 0xFFFF);
+    !(sum as u16)
+}
+
+#[test]
+fn what_is_read_fast_can_have_more_waiting() {
+    const INITIAL: usize = 0xFFFF;
+    const MOST: usize = 1 << 20;
+    let mut sender = Sender::new();
+    for (id, has_scale, wait, expected) in [
+        (1, true, 10, MOST),
+        (2, false, 10, INITIAL),
+        // It reads slowly, so there is no need.
+        (3, true, 2_000, INITIAL),
+    ] {
+        sender.connect(id, has_scale);
+        let mut next = sender.sequence;
+        for _ in 0..40 {
+            sender.send(MOST);
+            sender.now += wait;
+            while let data = sender.read(id, 40_000)
+                && !data.is_empty()
+            {
+                for byte in data {
+                    assert_eq!(byte, next as u8);
+                    next = next.wrapping_add(1);
+                }
+            }
+        }
+        sender.send(0);
+        // Nobody reads now: all of it has to wait there.
+        let size = sender.send(10 * MOST);
+        let waiting = sender.board.owned(id).unwrap().received();
+        assert_eq!(size, waiting, "{id}");
+        assert!((expected - 31..=expected).contains(&size), "{id}: {size}");
+        assert_eq!(sender.send(1), 0);
+        // As soon as there is a lot of room, it is told, even if nothing arrives.
+        sender.read(id, size * 3 / 4);
+        sender.listen();
+        assert!(sender.room() > size / 2, "{id}: {}", sender.room());
+    }
+}
+
+#[test]
+fn many_fast_connections_do_not_take_all_the_memory() {
+    let mut sender = Sender::new();
+    let mut total = 0;
+    for id in 0..40 {
+        sender.connect(id, true);
+        for _ in 0..10 {
+            sender.send(1 << 20);
+            sender.read(id, 1 << 20);
+        }
+        total += sender.send(2 << 20);
+        // It is the turn of the others to read, and none of them does.
+        assert!(total <= (16 << 20) + 40 * 0xFFFF, "{id}: {total}");
+    }
+    assert!(total > 16 << 20);
+    // What one leaves is for the next one.
+    for id in 0..40 {
+        sender.board.release(id);
+    }
+    sender.connect(50, true);
+    for _ in 0..10 {
+        sender.send(1 << 20);
+        sender.read(50, 1 << 20);
+    }
+    assert!(sender.send(2 << 20) > 1_000_000);
+}
+
+#[test]
+fn what_is_missing_is_told_for_each_segment_after_it() {
+    let mut sender = Sender::new();
+    sender.connect(1, true);
+    let content = |start: u32| -> Vec<u8> { (start..).take(1_000).map(|n| n as u8).collect() };
+    let first = sender.sequence;
+    let send = |sender: &mut Sender, number: u32| {
+        let start = first.wrapping_add(number * 1_000);
+        sender.send_segment(start, Sender::ACKNOWLEDGE, &[], &content(start));
+    };
+    sender.answers = 0;
+    // All of them arrive before the board can answer.
+    for number in 0..8 {
+        send(&mut sender, number);
+    }
+    sender.listen();
+    assert_eq!(sender.answers, 1);
+    for number in [9, 10, 11, 12] {
+        send(&mut sender, number);
+    }
+    sender.listen();
+    assert_eq!(sender.answers, 5);
+    assert_eq!(sender.read(1, 100_000).len(), 8_000);
+    for number in [13, 14, 8] {
+        send(&mut sender, number);
+    }
+    sender.listen();
+    // Otherwise, it would seem that the next one was lost too.
+    assert_eq!(sender.answers, 6);
+    let data = sender.read(1, 100_000);
+    let expected: Vec<u8> = (8..15)
+        .flat_map(|n| content(first.wrapping_add(n * 1_000)))
+        .collect();
+    assert!(data == expected);
 }
 
 #[test]
@@ -243,7 +495,7 @@ fn a_board_connects_to_itself() {
                 let size = left.len().min(connection.room());
                 connection.write(&left[..size]);
                 written[index] += size;
-                let size = connection.received().len();
+                let size = connection.received();
                 received[1 - index].extend(connection.read(size));
             }
             // Nothing goes out.

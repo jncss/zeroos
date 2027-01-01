@@ -822,11 +822,9 @@ impl Wifi {
             if let Some(incoming) = self.pending.pop_front() {
                 return Ok(Some(incoming));
             }
-            if timer::uptime_ms() >= deadline {
-                return Ok(None);
-            }
             match self.receive()? {
                 Some((channel, packet)) => self.keep(channel, &packet),
+                None if timer::uptime_ms() >= deadline => return Ok(None),
                 None => sched::sleep_ms(interval_ms),
             }
         }

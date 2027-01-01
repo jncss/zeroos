@@ -397,6 +397,8 @@ fn attend_network(adapter: &mut dyn Adapter, zone: Zone) -> Result<(), wifi::Err
     /// How often it checks whether the programs want something, or the board is about to
     /// restart.
     const CHECK_MS: u64 = 10;
+    /// Frames that are handled before sending anything: one answer is enough for all of them.
+    const MAX_FRAMES: usize = 8;
     while !restart::is_coming() {
         let now = timer::uptime_ms();
         // Programs cannot use the network meanwhile: nothing here waits for the chip.
@@ -437,8 +439,17 @@ fn attend_network(adapter: &mut dyn Adapter, zone: Zone) -> Result<(), wifi::Err
         }
         let (is_scan_wanted, is_signal_wanted) = link::take_requests();
         adapter.attend(is_scan_wanted, is_signal_wanted);
-        if let Some(frame) = adapter.receive_frame(deadline.min(now + CHECK_MS))? {
-            socket::with_host(|host| host.receive(&frame, timer::uptime_ms()));
+        let mut frames = Vec::new();
+        let mut deadline = deadline.min(now + CHECK_MS);
+        while frames.len() < MAX_FRAMES
+            && let Some(frame) = adapter.receive_frame(deadline)?
+        {
+            frames.push(frame);
+            deadline = 0; // only those that are already here
+        }
+        if !frames.is_empty() {
+            let now = timer::uptime_ms();
+            socket::with_host(|host| frames.iter().for_each(|frame| host.receive(frame, now)));
         }
     }
     Ok(())

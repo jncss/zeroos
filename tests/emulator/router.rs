@@ -50,6 +50,8 @@ struct Bridge {
     /// How the host calls the one of the board.
     id: u64,
     stream: TcpStream,
+    /// From the board, for this computer.
+    taken: Vec<u8>,
     is_deaf: bool,
     /// Whether this computer has been told that the board will not send anything else.
     is_told: bool,
@@ -200,6 +202,7 @@ impl Bridge {
         Self {
             id,
             stream,
+            taken: Vec::new(),
             is_deaf: false,
             is_told: false,
         }
@@ -213,9 +216,12 @@ impl Bridge {
         if connection.is_requesting() {
             return true;
         }
-        while !self.is_deaf && !connection.received().is_empty() {
-            match self.stream.write(connection.received()) {
-                Ok(count) => drop(connection.read(count)),
+        while !self.is_deaf && connection.received() + self.taken.len() > 0 {
+            if self.taken.is_empty() {
+                self.taken = connection.read(16 << 10);
+            }
+            match self.stream.write(&self.taken) {
+                Ok(count) => drop(self.taken.drain(..count)),
                 Err(error) if error.kind() == ErrorKind::WouldBlock => return true,
                 Err(_) => return false,
             }

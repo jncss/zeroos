@@ -281,9 +281,8 @@ impl Socket {
     pub fn receive(&self, size: usize, limit_ms: u64) -> Result<Vec<u8>, Error> {
         wait(limit_ms, || {
             self.check(|connection| {
-                let available = connection.received().len();
-                if available > 0 || connection.is_finished() {
-                    return Some(Ok(connection.read(available.min(size))));
+                if connection.received() > 0 || connection.is_finished() {
+                    return Some(Ok(connection.read(size)));
                 }
                 connection.is_over().then_some(Err(Error::Lost))
             })

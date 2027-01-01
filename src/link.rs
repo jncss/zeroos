@@ -15,7 +15,8 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 pub trait Adapter {
     fn mac_address(&self) -> [u8; 6];
     fn send_frame(&mut self, frame: &[u8]) -> Result<(), wifi::Error>;
-    /// Waits for a frame until time `deadline`.
+    /// Waits for a frame until time `deadline`. If it has already passed, it only returns one that
+    /// is already there.
     fn receive_frame(&mut self, deadline: u64) -> Result<Option<Vec<u8>>, wifi::Error>;
     fn leave(&mut self);
     /// Does what has been asked for here, and leaves what it finds out.
