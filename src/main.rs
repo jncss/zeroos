@@ -67,6 +67,7 @@ use core::{
     arch::{asm, global_asm},
     iter,
     panic::PanicInfo,
+    ptr,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 use net::Notice;
@@ -274,61 +275,75 @@ fn show_networks(wifi: &mut Wifi) -> Result<(), wifi::Error> {
     Ok(())
 }
 
-/// Connects to the network, and connects again if the connection is lost.
+/// Connects to the network, and connects again if the connection is lost. If there is a second one,
+/// it is used when the first one fails, which is always the first one to be tried.
 fn stay_connected(mut wifi: Wifi, settings: &Settings) {
     const MIN_WAIT_MS: u64 = 5_000;
     const MAX_WAIT_MS: u64 = 60_000;
     /// With a weak signal, a correct password may also fail once in a while.
     const MAX_REJECTIONS: usize = 3;
     let mut wait = MIN_WAIT_MS;
-    let mut rejections = 0;
+    let mut logins: Vec<_> = settings.logins.iter().map(|login| (login, 0)).collect();
     let mut has_shown_networks = false;
-    loop {
-        note!("wifi", "connecting to {}...", settings.ssid);
-        let error = match wifi.connect(settings) {
-            Ok(network) => {
-                note!(
-                    "wifi",
-                    "connected (channel {}, {} dBm)",
-                    network.channel,
-                    network.signal
-                );
-                (wait, rejections) = (MIN_WAIT_MS, 0);
-                link::connected(&network, wifi.mac_address());
-                let result = serve_network(&mut wifi, settings);
-                link::disconnected();
-                match result {
-                    Ok(()) => return,
-                    Err(error) => error,
+    while !logins.is_empty() {
+        let (mut was_connected, mut is_missing) = (false, false);
+        for (login, rejections) in &mut logins {
+            note!("wifi", "connecting to {}...", login.ssid);
+            let error = match wifi.connect(login) {
+                Ok(network) => {
+                    note!(
+                        "wifi",
+                        "connected (channel {}, {} dBm)",
+                        network.channel,
+                        network.signal
+                    );
+                    (wait, *rejections, was_connected) = (MIN_WAIT_MS, 0, true);
+                    let is_second = !ptr::eq(*login, &settings.logins[0]);
+                    link::connected(&network, is_second, wifi.mac_address());
+                    let result = serve_network(&mut wifi, settings, is_second);
+                    link::disconnected();
+                    match result {
+                        Ok(()) => return,
+                        Err(error) => error,
+                    }
+                }
+                Err(error) => error,
+            };
+            warning!("wifi", "{error}");
+            is_missing |= error.is_not_found();
+            if error.is_settings() {
+                *rejections += 1;
+                if *rejections == MAX_REJECTIONS {
+                    let file = settings::FILE;
+                    error!("wifi", "not trying {} again; check {file}", login.ssid);
                 }
             }
-            Err(error) => error,
-        };
-        warning!("wifi", "{error}");
+            if was_connected {
+                break;
+            }
+        }
+        logins.retain(|(_, rejections)| *rejections < MAX_REJECTIONS);
         // To find out whether the name is wrong, or the signal does not arrive.
-        if error.is_not_found() && !has_shown_networks {
+        if is_missing && !was_connected && !has_shown_networks {
             has_shown_networks = true;
             if let Err(error) = show_networks(&mut wifi) {
                 warning!("wifi", "{error}");
             }
         }
-        if error.is_settings() {
-            rejections += 1;
-            if rejections == MAX_REJECTIONS {
-                return error!("wifi", "not trying again; check {}", settings::FILE);
-            }
+        if !logins.is_empty() {
+            sched::sleep_ms(wait);
+            wait = (wait * 2).min(MAX_WAIT_MS);
         }
-        sched::sleep_ms(wait);
-        wait = (wait * 2).min(MAX_WAIT_MS);
     }
 }
 
 /// Makes the network available until the connection is lost or the board is about to restart.
-fn serve_network(wifi: &mut Wifi, settings: &Settings) -> Result<(), wifi::Error> {
+fn serve_network(wifi: &mut Wifi, settings: &Settings, is_second: bool) -> Result<(), wifi::Error> {
     socket::start(net::Host::new(
         wifi.mac_address(),
         settings.hostname.clone(),
-        settings.address,
+        // It may not be good for the second network, and then nobody could reach the board.
+        settings.address.filter(|_| !is_second),
         settings.time_server.clone(),
         random_number,
     ));

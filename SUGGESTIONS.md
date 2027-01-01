@@ -9,17 +9,15 @@ stands power cuts, hangs and bad updates.
 | #  | Suggestion                                              | What for                    | Size   |
 | -- | ------------------------------------------------------- | --------------------------- | ------ |
 | 1  | [Automatic tests](#1-automatic-tests) (started)         | Changing things without fear | Medium |
-| 2  | [A second Wi-Fi network](#2-a-second-wi-fi-network)     | Not losing the board        | Small  |
-| 3  | [MQTT](#3-mqtt)                                         | Home automation             | Medium |
-| 4  | [PWM and SPI](#4-pwm-and-spi)                           | More devices                | Medium |
-| 5  | [HTTPS for the programs](#5-https-for-the-programs)     | Services on the internet    | Large  |
-| 6  | [Permissions for each program](#6-permissions-for-each-program) | Security            | Medium |
-| 7  | [Version of the system calls](#7-version-of-the-system-calls) | Clear errors          | Small  |
-| 8  | [Watching the size of the kernel](#8-watching-the-size-of-the-kernel) | Room to grow | Small  |
+| 2  | [MQTT](#2-mqtt)                                         | Home automation             | Medium |
+| 3  | [PWM and SPI](#3-pwm-and-spi)                           | More devices                | Medium |
+| 4  | [HTTPS for the programs](#4-https-for-the-programs)     | Services on the internet    | Large  |
+| 5  | [Permissions for each program](#5-permissions-for-each-program) | Security            | Medium |
+| 6  | [Version of the system calls](#6-version-of-the-system-calls) | Clear errors          | Small  |
+| 7  | [Watching the size of the kernel](#7-watching-the-size-of-the-kernel) | Room to grow | Small  |
 
-They are in the order in which I would do them. The first one protects everything else. The next one
-is short, and useful from the first day. HTTPS is the one that opens the most doors, but also the
-longest.
+They are in the order in which I would do them. The first one protects everything else. HTTPS is the
+one that opens the most doors, but also the longest.
 
 ## Protecting the work
 
@@ -34,25 +32,19 @@ act as servers.
 
 ## Using it every day
 
-### 2. A second Wi-Fi network
-
-Only one fits in the settings. If the router is changed, or its password, the board is out of reach
-and the card has to be taken out. With a second network, used when the first one fails, it would
-still be there.
-
-### 3. MQTT
+### 2. MQTT
 
 The usual way of sending measurements to Home Assistant and similar systems, inside the home
 network. It is a simple protocol over TCP, which the programs already have: it could be a module of
 the library of the programs, with an example, without touching the kernel. Without encryption, it is
 only for a trusted network.
 
-### 4. PWM and SPI
+### 3. PWM and SPI
 
 Programs have pins and I2C. With PWM they could also dim a LED or move a servo, and with SPI, use
 many small screens and faster sensors.
 
-### 5. HTTPS for the programs
+### 4. HTTPS for the programs
 
 The greatest limitation: almost no service on the internet accepts connections without encryption.
 
@@ -63,13 +55,13 @@ the kernel would not grow.
 
 ## Security
 
-### 6. Permissions for each program
+### 5. Permissions for each program
 
 Any program can use the network and the pins, and read almost the whole card, except the settings
 and `system`. The section "Programs" of the page could have a choice for each one: network, pins, files
 of others. It matters more the day programs written by others are run.
 
-### 7. Version of the system calls
+### 6. Version of the system calls
 
 If the system calls change, an old program with a new kernel can fail without explaining why. Each
 program could carry the version it was built for, and the kernel would say "it was built for another
@@ -77,7 +69,7 @@ version" instead of starting it.
 
 ## Maintenance
 
-### 8. Watching the size of the kernel
+### 7. Watching the size of the kernel
 
 It takes up 770 KiB of the 1 MiB reserved for it on the card. There is room, but it should be known
 before it runs out: `make` could show the size, and warn from 900 KiB on.

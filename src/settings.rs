@@ -20,10 +20,12 @@ pub const OLD_FILE: &str = "wifi.txt";
 pub const MISPLACED_FILE: &str = "system/settings.txt";
 
 /// Names of all the settings.
-const NAMES: [&str; 18] = [
+const NAMES: [&str; 20] = [
     "wifi.country",
     "wifi.ssid",
     "wifi.password",
+    "wifi.ssid2",
+    "wifi.password2",
     "net.hostname",
     "net.address",
     "net.gateway",
@@ -41,16 +43,22 @@ const NAMES: [&str; 18] = [
     "serial.colors",
 ];
 
-/// Settings of the network and the time.
+/// A Wi-Fi network that the board can use.
 // Without `Debug`, so that the password does not end up on the screen by mistake.
+pub struct Login {
+    pub ssid: String,
+    pub password: String,
+}
+
+/// Settings of the network and the time.
 pub struct Settings {
     /// Two-letter code, such as ES. It determines the channels and power allowed.
     pub country: [u8; 2],
-    pub ssid: String,
-    pub password: String,
+    /// The first network and, if there is one, the second, for when the first one fails.
+    pub logins: Vec<Login>,
     /// Name of the board on the network, without `mdns::DOMAIN`.
     pub hostname: String,
-    /// Fixed address. If there is none, the router is asked for one.
+    /// Fixed address in the first network. If there is none, the router is asked for one.
     pub address: Option<Config>,
     /// Name or address of the server that is asked for the time.
     pub time_server: String,
@@ -79,6 +87,8 @@ pub enum Error {
     Country,
     Ssid,
     Password,
+    SecondSsid,
+    SecondPassword,
     HostName,
     Address,
     Gateway,
@@ -100,6 +110,8 @@ impl fmt::Display for Error {
             Error::Country => "\"wifi.country\" is missing: a two-letter code",
             Error::Ssid => "\"wifi.ssid\" is missing: from 1 to 32 bytes",
             Error::Password => "\"wifi.password\" is missing: from 8 to 63 characters",
+            Error::SecondSsid => "\"wifi.ssid2\" must be from 1 to 32 bytes",
+            Error::SecondPassword => "\"wifi.password2\" must be from 8 to 63 characters",
             Error::HostName => {
                 "\"net.hostname\" must be up to 63 letters without accents, numbers and hyphens"
             }
@@ -133,16 +145,28 @@ impl Settings {
         if !country.iter().all(u8::is_ascii_alphabetic) {
             return Err(Error::Country);
         }
-        let ssid = value("wifi.ssid").unwrap_or_default();
-        if !(1..=32).contains(&ssid.len()) {
-            return Err(Error::Ssid);
-        }
-        let password = value("wifi.password").unwrap_or_default();
-        if !(8..=63).contains(&password.len()) {
-            return Err(Error::Password);
-        }
         // If they are left blank, it is as if they were not there.
         let optional = |key| value(key).filter(|value| !value.is_empty());
+        let login = |ssid, password, wrong_ssid, wrong_password| {
+            let ssid = optional(ssid).filter(|ssid| ssid.len() <= 32);
+            let password = optional(password).filter(|text| (8..=63).contains(&text.len()));
+            Ok(Login {
+                ssid: ssid.ok_or(wrong_ssid)?.into(),
+                password: password.ok_or(wrong_password)?.into(),
+            })
+        };
+        let mut logins = Vec::new();
+        logins.push(login(
+            "wifi.ssid",
+            "wifi.password",
+            Error::Ssid,
+            Error::Password,
+        )?);
+        let (ssid, password) = ("wifi.ssid2", "wifi.password2");
+        if optional(ssid).or(optional(password)).is_some() {
+            let (wrong_ssid, wrong_password) = (Error::SecondSsid, Error::SecondPassword);
+            logins.push(login(ssid, password, wrong_ssid, wrong_password)?);
+        }
         // It can also be written as it is used.
         let hostname = optional("net.hostname").unwrap_or(mdns::DEFAULT_NAME);
         let hostname = hostname.strip_suffix(mdns::DOMAIN).unwrap_or(hostname);
@@ -171,8 +195,7 @@ impl Settings {
         access(file)?;
         Ok(Self {
             country,
-            ssid: ssid.into(),
-            password: password.into(),
+            logins,
             hostname: hostname.into(),
             address,
             time_server: time_server.into(),

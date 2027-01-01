@@ -10,6 +10,12 @@ El país (`wifi.country`) decideix els canals i la potència amb què pot emetre
 contrasenya queda **sense xifrar**: la pot llegir qui tingui la targeta, però no els
 programes. Si pots, fes servir una xarxa de convidats.
 
+Hi pot haver una segona xarxa, amb `wifi.ssid2` i `wifi.password2`: si canvia el router, o la seva
+contrasenya, encara es pot arribar a la placa per allà. Sempre prova primer la primera, i la segona només
+si no s'hi pot connectar. Llavors es queda a la segona fins que es talla la connexió o la placa es
+reinicia. A la segona xarxa l'adreça la dona sempre el router, perquè una de fixa potser no hi serviria:
+s'hi pot arribar pel nom. L'apartat "Wi-Fi" de la pàgina diu quina fa servir.
+
 Si no hi ha `settings.txt`, o no troba la xarxa, fa una llista de les xarxes de 2,4 GHz que
 troba, de més forta a més fluixa. Per buscar-les només escolta: no emet res.
 

@@ -21,8 +21,9 @@ El codi, els missatges i la pàgina d'administració són en anglès.
 - **Actualitzacions per xarxa.** El kernel, els programes i la configuració es canvien sense treure la
   targeta. Un kernel nou o una configuració nova primer es proven: si la placa no torna a la xarxa,
   recupera sola els anteriors.
-- **Xarxa.** Wi-Fi de 2,4 GHz amb WPA2, adreça automàtica o fixa, un nom com `zeroos.local`, i hora
-  d'internet. Els programes es poden connectar a servidors i fer de servidor.
+- **Xarxa.** Wi-Fi de 2,4 GHz amb WPA2, una segona xarxa per quan falli la primera, adreça
+  automàtica o fixa, un nom com `zeroos.local`, i hora d'internet. Els programes es poden connectar
+  a servidors i fer de servidor.
 - **Es cuida sola.** Desa un registre a la targeta, es reinicia després d'un error fatal o si es penja,
   i està feta perquè un tall de corrent no deixi fitxers a mitges.
 - **Pantalla.** Els missatges surten per HDMI, en colors, i pel port sèrie, però no calen ni l'una ni l'altre.

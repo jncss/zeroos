@@ -11,7 +11,7 @@ use crate::{
     random,
     scan::{self, Event, Network},
     sched,
-    settings::Settings,
+    settings::Login,
     timer,
     wpa::{self, Cipher, Handshake, Key},
 };
@@ -436,7 +436,7 @@ impl Wifi {
     }
 
     /// Finds the network in `settings` and joins it. Returns where it has connected.
-    pub fn connect(&mut self, settings: &Settings) -> Result<Network, Error> {
+    pub fn connect(&mut self, login: &Login) -> Result<Network, Error> {
         const SCANS: usize = 3; // some may be missed in a single pass
         // The access point may not answer the first time: if the board was unplugged, it
         // still takes it as connected.
@@ -448,14 +448,14 @@ impl Wifi {
             let networks = self.scan()?;
             found = networks
                 .into_iter()
-                .find(|network| network.name == settings.ssid);
+                .find(|network| network.name == login.ssid);
             if found.is_some() {
                 break;
             }
         }
         let network = found.ok_or(Cause::NotFound).step(STEP)?;
         for attempt in 1.. {
-            let Err(cause) = self.join(&network, &settings.password) else {
+            let Err(cause) = self.join(&network, &login.password) else {
                 break;
             };
             self.disconnect();

@@ -53,6 +53,8 @@ const SETTINGS = [
   { title: 'Wi-Fi', fields: [
     { name: 'wifi.ssid', label: 'Network name' },
     { name: 'wifi.password', label: 'Password', isSecret: true, hint: 'From 8 to 63 characters. WPA2.' },
+    { name: 'wifi.ssid2', label: 'Second network', hint: 'Optional: for when the first one fails. There, the router gives the address.' },
+    { name: 'wifi.password2', label: 'Password of the second one', isSecret: true },
     { name: 'wifi.country', label: 'Country', hint: 'Two letters, such as ES.' },
   ] },
   { title: 'Network', note: 'Without a fixed address, the router gives one.', fields: [

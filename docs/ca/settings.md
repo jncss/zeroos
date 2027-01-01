@@ -11,6 +11,8 @@ amb `#` són comentaris. El fitxer es pot canviar a "Settings", a la pàgina d'a
 | `wifi.country`     | País, amb dues lletres, com `ES`                     | Obligatori                    |
 | `wifi.ssid`        | Nom de la xarxa Wi-Fi                                | Obligatori                    |
 | `wifi.password`    | La seva contrasenya                                  | Obligatori                    |
+| `wifi.ssid2`       | Una segona xarxa, per quan falli la primera          | Només n'hi ha una             |
+| `wifi.password2`   | La seva contrasenya                                  | Obligatori si hi ha `wifi.ssid2` |
 | `net.hostname`     | Nom a la xarxa, sense `.local`                       | `zeroos`                      |
 | `net.address`      | Adreça IP fixa, com `192.168.1.50/24`                | La dona el router             |
 | `net.gateway`      | El router, amb una adreça fixa                       | Només arriba a la seva xarxa  |

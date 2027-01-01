@@ -19,6 +19,8 @@ pub struct Link {
     /// In dBm.
     pub signal: i16,
     pub security: Security,
+    /// Whether it is the second network of the settings, because the first one has failed.
+    pub is_second: bool,
     /// When it connected, in milliseconds since the board started.
     pub since: u64,
 }
@@ -44,7 +46,7 @@ static SCAN: Mutex<Scan> = Mutex::new(Scan {
 static IS_SCAN_WANTED: AtomicBool = AtomicBool::new(false);
 static IS_SIGNAL_WANTED: AtomicBool = AtomicBool::new(false);
 
-pub fn connected(network: &Network, mac_address: [u8; 6]) {
+pub fn connected(network: &Network, is_second: bool, mac_address: [u8; 6]) {
     MAC_ADDRESS.with(|address| *address = Some(mac_address));
     let link = Link {
         name: network.name.clone(),
@@ -52,6 +54,7 @@ pub fn connected(network: &Network, mac_address: [u8; 6]) {
         channel: network.channel,
         signal: network.signal,
         security: network.security,
+        is_second,
         since: timer::uptime_ms(),
     };
     LINK.with(|current| *current = Some(link));

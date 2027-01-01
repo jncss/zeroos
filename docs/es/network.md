@@ -10,6 +10,12 @@ El país (`wifi.country`) decide los canales y la potencia con que puede emitir.
 contraseña queda **sin cifrar**: la puede leer quien tenga la tarjeta, pero no los programas.
 Si puedes, usa una red de invitados.
 
+Puede haber una segunda red, con `wifi.ssid2` y `wifi.password2`: si cambia el router, o su contraseña,
+todavía se puede llegar a la placa por ella. Siempre prueba antes la primera, y la segunda solo si no se
+puede conectar. Entonces se queda en la segunda hasta que se corta la conexión o la placa se reinicia. En
+la segunda red la dirección la da siempre el router, porque una fija quizá no serviría allí: se puede
+llegar por el nombre. El apartado "Wi-Fi" de la página dice cuál usa.
+
 Si no hay `settings.txt`, o no encuentra la red, hace una lista de las redes de 2,4 GHz que
 encuentra, de más fuerte a más débil. Para buscarlas solo escucha: no emite nada.
 

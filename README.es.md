@@ -22,8 +22,9 @@ El código, los mensajes y la página de administración están en inglés.
 - **Actualizaciones por red.** El kernel, los programas y la configuración se cambian sin sacar la
   tarjeta. Un kernel nuevo o una configuración nueva primero se prueban: si la placa no vuelve a la
   red, recupera sola los anteriores.
-- **Red.** Wi-Fi de 2,4 GHz con WPA2, dirección automática o fija, un nombre como `zeroos.local`, y hora
-  de internet. Los programas se pueden conectar a servidores y hacer de servidor.
+- **Red.** Wi-Fi de 2,4 GHz con WPA2, una segunda red para cuando falle la primera, dirección
+  automática o fija, un nombre como `zeroos.local`, y hora de internet. Los programas se pueden
+  conectar a servidores y hacer de servidor.
 - **Se cuida sola.** Guarda un registro en la tarjeta, se reinicia después de un error fatal o si se
   cuelga, y está hecha para que un corte de corriente no deje archivos a medias.
 - **Pantalla.** Los mensajes salen por HDMI, en colores, y por el puerto serie, pero no hacen falta ni una ni otro.

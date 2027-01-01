@@ -20,8 +20,9 @@ a keyboard.
 - **Updates over the network.** The kernel, the programs and the settings are changed without taking
   out the card. A new kernel, or new settings, are tried out first: if the board does not come back to
   the network with them, it returns to the previous ones by itself.
-- **Network.** 2.4 GHz Wi-Fi with WPA2, automatic or fixed address, a name such as `zeroos.local`, and
-  time from the internet. Programs can connect to servers and be servers.
+- **Network.** 2.4 GHz Wi-Fi with WPA2, a second network for when the first one fails, automatic or
+  fixed address, a name such as `zeroos.local`, and time from the internet. Programs can connect to
+  servers and be servers.
 - **It looks after itself.** It keeps a log on the card, restarts after a fatal error or if it hangs,
   and is written so that a power cut does not leave files halfway.
 - **Screen.** The messages come out through HDMI, in colours, and through the serial port, but neither is needed.

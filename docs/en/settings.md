@@ -11,6 +11,8 @@ with `#` are comments. The file can be changed in "Settings", on the administrat
 | `wifi.country`     | Country, with two letters, such as `ES`         | Required                        |
 | `wifi.ssid`        | Name of the Wi-Fi network                       | Required                        |
 | `wifi.password`    | Its password                                    | Required                        |
+| `wifi.ssid2`       | A second network, for when the first one fails  | There is only one               |
+| `wifi.password2`   | Its password                                    | Required if there is `wifi.ssid2` |
 | `net.hostname`     | Name on the network, without `.local`           | `zeroos`                        |
 | `net.address`      | Fixed IP address, such as `192.168.1.50/24`     | The router gives one            |
 | `net.gateway`      | The router, with a fixed address                | It only reaches its own network |

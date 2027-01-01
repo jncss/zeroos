@@ -38,8 +38,9 @@ fn the_example_can_be_used() {
 fn settings_are_read() {
     let settings = Settings::parse(&with("")).unwrap();
     assert_eq!(settings.country, *b"ES");
-    assert_eq!(settings.ssid, "my network");
-    assert_eq!(settings.password, "with = and spaces");
+    assert_eq!(settings.logins.len(), 1);
+    assert_eq!(settings.logins[0].ssid, "my network");
+    assert_eq!(settings.logins[0].password, "with = and spaces");
     assert_eq!(
         (&*settings.hostname, &*settings.time_server),
         ("zeroos", "pool.ntp.org")
@@ -50,9 +51,30 @@ fn settings_are_read() {
     // As some editors of Windows save it.
     let windows = format!("\u{FEFF}{}", START.replace('\n', "\r\n"));
     assert_eq!(
-        Settings::parse(windows.as_bytes()).unwrap().ssid,
+        Settings::parse(windows.as_bytes()).unwrap().logins[0].ssid,
         "my network"
     );
+}
+
+#[test]
+fn there_can_be_a_second_network() {
+    let second = "wifi.ssid2=another\nwifi.password2=";
+    let settings = Settings::parse(&with(&format!("{second}12345678"))).unwrap();
+    let logins: Vec<_> = settings.logins.iter().map(|login| &*login.ssid).collect();
+    assert_eq!(logins, ["my network", "another"]);
+    assert_eq!(settings.logins[1].password, "12345678");
+    // Left blank, it is as if it was not there.
+    let blank = Settings::parse(&with("wifi.ssid2=\nwifi.password2=")).unwrap();
+    assert_eq!(blank.logins.len(), 1);
+
+    assert_eq!(error("wifi.ssid2=another"), Some(Error::SecondPassword));
+    assert_eq!(
+        error(&format!("{second}short")),
+        Some(Error::SecondPassword)
+    );
+    assert_eq!(error("wifi.password2=12345678"), Some(Error::SecondSsid));
+    let long = format!("wifi.ssid2={}\nwifi.password2=12345678", "x".repeat(33));
+    assert_eq!(error(&long), Some(Error::SecondSsid));
 }
 
 #[test]

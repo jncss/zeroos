@@ -172,6 +172,7 @@ fn wifi() -> String {
         .number("channel", link.channel)
         .number("signal", link.signal)
         .text("security", &format!("{}", link.security))
+        .number("second", link.is_second)
         .number("seconds", (timer::uptime_ms() - link.since) / 1000)
         .end()
 }

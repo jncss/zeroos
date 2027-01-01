@@ -5,6 +5,10 @@
 wifi.country=ES
 wifi.ssid=your-network
 wifi.password=your-password
+# Optional: a second network, for when the board cannot connect to the first one. There, the router
+# always gives the address.
+#wifi.ssid2=another-network
+#wifi.password2=its-password
 
 # Optional: name of the board on the network, with letters, numbers and hyphens. Without it, zeroos: the
 # board is then reached as zeroos.local. With several boards, give each one its own.

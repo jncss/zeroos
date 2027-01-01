@@ -10,6 +10,12 @@ The country determines the channels and power it may use to transmit. The passwo
 encrypted**: anyone who has the card can read it, although programs cannot. If you can, use a
 guest network.
 
+There can be a second network, with `wifi.ssid2` and `wifi.password2`: if the router is changed, or its
+password, the board can still be reached through it. The first one is always tried first, and the second
+one only if it cannot connect. The board then stays on the second one until that connection is lost or it
+restarts. In the second network, the router always gives the address, as a fixed one may not be good
+there: the board can be reached by its name. The "Wi-Fi" section of the page tells which one it is using.
+
 If there is no `settings.txt`, or the network is not found, it lists the 2.4 GHz networks it
 finds, from strongest to weakest. To find them it only listens: it does not transmit anything.
 
