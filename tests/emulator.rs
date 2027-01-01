@@ -552,10 +552,34 @@ fn check_card(directory: &str, card: &str) -> Check {
     let output = Command::new("fsck.fat").args(["-n", &partition]).output();
     let output = output.expect("fsck.fat");
     let text = String::from_utf8_lossy(&output.stdout);
-    match output.status.success() {
+    match output.status.success() || text.lines().all(is_expected_after_a_cut) {
         true => Ok(()),
         false => Err(format!("the card is damaged: {text}")),
     }
+}
+
+/// Whether what `fsck.fat` says is normal after unplugging the board. The kernel writes in an order
+/// (see src/fat/write.rs) in which the power can be cut at any time without losing anything, but
+/// depending on the moment it leaves:
+///
+/// - The two copies of the table with a difference, as one is written after the other.
+/// - Clusters that nobody uses, or after the end of a file.
+fn is_expected_after_a_cut(line: &str) -> bool {
+    let starts = [
+        "fsck.fat ",
+        "FATs differ but appear to be intact.",
+        "  Using first FAT.",
+        "Reclaimed ",
+        "  Truncating file to ",
+        "Free cluster summary uninitialized",
+        "Leaving filesystem unchanged.",
+        // The name of a file: what is wrong with it comes in the next lines.
+        "/",
+    ];
+    line.is_empty()
+        || starts.iter().any(|start| line.starts_with(start))
+        || line.starts_with("  File size is ") && line.contains("cluster chain length is > ")
+        || line.contains(" files, ") && line.ends_with(" clusters")
 }
 
 /// A program that writes where the kernel is.
