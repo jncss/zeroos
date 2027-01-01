@@ -5,7 +5,7 @@ use crate::{
     lock::Mutex,
     process::{Exit, Group, Process},
     sched,
-    settings::{self, Needs},
+    settings::{self, Needs, Permissions},
     socket, timer, trial,
 };
 use alloc::{format, string::String, sync::Arc, vec::Vec};
@@ -95,6 +95,15 @@ pub fn start_all() -> Result<(), fat::Error> {
     let file = trial::settings().unwrap_or_default();
     if let Err(error) = settings::check_delays(&file) {
         warning!("programs", "{}: {error}", settings::FILE);
+    }
+    for name in settings::limited(&file) {
+        // With a wrong name, it would seem that the right one is limited.
+        if exists(name) == Ok(false) {
+            warning!(
+                "programs",
+                "{name} has limits in the settings, but is not on the card"
+            );
+        }
     }
     for (place, name) in startup(&file)?.into_iter().enumerate() {
         let needs = settings::needs(&file, &name);
@@ -198,7 +207,7 @@ pub fn follow(from: &str, to: Option<&str>) {
 }
 
 /// Name of a program from the path of its file, if it is one.
-fn name_of(path: &str) -> Option<&str> {
+pub fn name_of(path: &str) -> Option<&str> {
     let mut names = path.split('/').filter(|name| !name.is_empty());
     let (directory, file) = (names.next()?, names.next()?);
     let (name, extension) = file.rsplit_once('.')?;
@@ -231,6 +240,8 @@ pub struct Info {
     pub place: Option<usize>,
     /// What it waits for when it starts with the board.
     pub needs: Needs,
+    /// From its next start on.
+    pub permissions: Permissions,
     pub state: &'static str,
     /// For how many seconds.
     pub seconds: u64,
@@ -261,6 +272,7 @@ pub fn all() -> Result<Vec<Info>, String> {
                 name: program.name.clone(),
                 place: place(&program.name),
                 needs: settings::needs(&file, &program.name),
+                permissions: settings::permissions(&file, &program.name),
                 state,
                 seconds: (timer::uptime_ms() - program.since) / 1000,
                 failures: program.failures,
@@ -276,6 +288,7 @@ pub fn all() -> Result<Vec<Info>, String> {
             name: name.clone(),
             place: place(name),
             needs: settings::needs(&file, name),
+            permissions: settings::permissions(&file, name),
             state: "idle",
             seconds: 0,
             failures: 0,

@@ -3,6 +3,7 @@
 //! It can read everything except what is private, and write only in its own directory, inside
 //! `DIRECTORY`. As programs can use the network, what is private is whatever could give away the
 //! password of the Wi-Fi network or the key of the updates, and what other programs have saved.
+//! The settings can also confine a program to its own directory.
 
 use crate::{abi, clock, fat, programs, settings, update::PIECE_SIZE};
 use alloc::{format, string::String, vec::Vec};
@@ -23,29 +24,31 @@ const MAX_SIZE: usize = 64 << 20;
 pub struct Folder {
     /// In lowercase, as the card does not distinguish it.
     owner: String,
+    /// It cannot read anything else.
+    is_confined: bool,
 }
 
 impl Folder {
     /// The one of the program in the file `path`. If it is not one of those of the board, it
     /// uses the one of `parent`, the program that starts it: otherwise, a program could save
     /// another one with any name, and use the directory of whoever has that name.
-    pub fn new(path: &str, parent: Option<&Folder>) -> Self {
+    pub fn new(path: &str, parent: Option<&Folder>, is_confined: bool) -> Self {
         let names: Vec<String> = fat::names(path).collect();
-        match (names.as_slice(), parent) {
-            ([directory, file], _) if directory == programs::DIRECTORY => Self {
-                owner: file.strip_suffix(".elf").unwrap_or(file).into(),
-            },
-            (_, Some(parent)) => parent.clone(),
-            (_, None) => Self {
-                owner: String::new(), // nothing can be saved there
-            },
-        }
+        let owner = match (names.as_slice(), parent) {
+            ([directory, file], _) if directory == programs::DIRECTORY => {
+                file.strip_suffix(".elf").unwrap_or(file).into()
+            }
+            (_, Some(parent)) => parent.owner.clone(),
+            (_, None) => String::new(), // nothing can be saved there
+        };
+        Self { owner, is_confined }
     }
 
     /// The one of a program, by its name.
     fn of(program: &str) -> Self {
         Self {
             owner: fat::names(program).collect(),
+            is_confined: false,
         }
     }
 
@@ -70,16 +73,17 @@ impl Folder {
     /// Path of something that the program wants to read, from the root of the card.
     pub fn to_read(&self, path: &str) -> Result<String, abi::Error> {
         let path = self.absolute(path);
-        let is_private = self.depth(&path).is_none()
-            && fat::names(&path).enumerate().any(|(depth, name)| {
+        let is_private = || {
+            fat::names(&path).enumerate().any(|(depth, name)| {
                 (depth == 0 && (name == SYSTEM || name == DIRECTORY))
                     // Computers keep there what has been deleted, for example.
                     || name.starts_with('.')
                     // Also the copies that some editors make, such as `settings.txt~`.
                     || name.starts_with(settings::FILE)
                     || name.starts_with(settings::OLD_FILE)
-            });
-        match is_private {
+            })
+        };
+        match self.depth(&path).is_none() && (self.is_confined || is_private()) {
             true => Err(abi::Error::Forbidden),
             false => Ok(path),
         }

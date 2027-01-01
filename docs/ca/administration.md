@@ -14,7 +14,7 @@ altre port, de l'1 al 49151, hi ha `admin.port`. Sense usuari i contrasenya no h
 | Apartat  | Per a què serveix                                                                        |
 | -------- | ---------------------------------------------------------------------------------------- |
 | Overview | Estat de la placa: càrrega, memòria, temperatura, targeta, xarxa                         |
-| Programs | Engegar-los, aturar-los, afegir-ne, treure'n i triar quins arrenquen sols                |
+| Programs | Engegar-los, aturar-los, afegir-ne, treure'n, triar quins arrenquen sols i què poden fer servir |
 | Schedule | El que la placa fa sola a certes hores: mira [Tasques programades](schedule.md) |
 | Files    | Pujar, baixar, editar, canviar de nom, copiar, moure i esborrar fitxers                  |
 | Wi-Fi    | La connexió actual i les xarxes properes                                                 |
@@ -29,7 +29,7 @@ També pot reiniciar la placa i apagar-la; per tornar-la a engegar, desendolla-l
 Un kernel nou i una configuració nova queden a prova, com amb `make update`: la placa es reinicia, i
 la pàgina els confirma sola si pot tornar a entrar. Si no, la placa torna als anteriors al cap de 3
 minuts. Si canvia l'adreça o el port, la pàgina dona l'enllaç nou, on has d'entrar i prémer "Keep".
-Els programes que arrenquen sols es desen sense reiniciar.
+Els programes que arrenquen sols i el que poden fer servir es desen sense reiniciar.
 
 El que la placa necessita per arrencar es pot llegir però no canviar a "Files": la carpeta `system`,
 els fitxers del firmware, `settings.txt`, que es canvia a "Settings", i `crontab.txt`, a "Schedule".

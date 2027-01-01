@@ -14,7 +14,7 @@ port, from 1 to 49151, there is `admin.port`. Without a user and a password ther
 | Section  | What it is for                                                              |
 | -------- | --------------------------------------------------------------------------- |
 | Overview | State of the board: load, memory, temperature, card, network                |
-| Programs | Starting, stopping, adding and removing them, and which start by themselves |
+| Programs | Starting, stopping, adding and removing them, which start by themselves, and what they can use |
 | Schedule | What the board does by itself at certain times: see [Schedule](schedule.md)   |
 | Files    | Uploading, downloading, editing, renaming, copying, moving, removing files  |
 | Wi-Fi    | The current connection, and the networks nearby                             |
@@ -29,7 +29,7 @@ It can also restart the board and turn it off; to start it again, unplug it and 
 A new kernel and new settings are on trial, as with `make update`: the board restarts, and the page
 confirms them by itself if it can sign in again. Otherwise, the board goes back to the previous ones
 after 3 minutes. If the address or the port changes, the page gives the link to the new one, where
-you have to sign in and press "Keep". Which programs start by themselves is saved without a restart.
+you have to sign in and press "Keep". Which programs start by themselves, and what they can use, is saved without a restart.
 
 What the board needs to start can be read but not changed in "Files": the `system` directory, the
 files of the firmware, `settings.txt`, which is changed in "Settings", and `crontab.txt`, in "Schedule".

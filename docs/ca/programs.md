@@ -27,6 +27,29 @@ Mentre un programa espera la xarxa o l'hora, els de darrere passen; mentre esper
 s'esperen. L'hora ve d'internet, just després de la xarxa: si no n'hi ha, un programa
 que espera l'hora no arrenca, si no es reinicia a mà.
 
+## Què pot fer servir cadascun
+
+Els programes poden fer servir la xarxa, els pins i gairebé tota la targeta. Abans d'engegar-ne un que hagi
+fet algú altre, se li pot treure el que no necessita, a "Programs" de la pàgina d'administració o a la
+configuració:
+
+    programs.no-network=lamp
+    programs.no-pins=lamp,web
+    programs.no-files=lamp
+
+- **Xarxa**: connexions, ports i buscar noms. Encara pot saber la data i l'hora.
+- **Pins**: també el que hi ha connectat, com els aparells I2C i SPI, i el LED de la placa.
+- **Fitxers dels altres**: només té la seva carpeta. No pot llegir la resta de la targeta ni engegar-ne
+  altres programes.
+
+El que s'ha tret dona `Error::Forbidden`. Els programes que engegui tampoc no ho poden fer servir, encara que
+puguin quan arrenquen sols. Cada canvi compta a partir del proper cop que s'engegui el programa: per aturar el
+que fa ara, reinicia'l. Si un programa s'esborra de la targeta, els seus límits s'obliden.
+
+La configuració, `system` i el que han desat els altres programes no ho pot llegir cap programa.
+
+## Escriure'n
+
 A `programs` només n'hi ha un: `hello`, el més petit, que escriu "Hello, world!". A `examples` n'hi
 ha un de breu per a cada cosa que poden fer els programes:
 

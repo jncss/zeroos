@@ -205,7 +205,8 @@ pub enum Error {
     Lost,
     /// Programs cannot open `system`, the directories of other programs in `data`, anything whose
     /// name starts with a dot, the settings, nor the pins that the board needs. They can only write
-    /// files in their own directory.
+    /// files in their own directory. The settings of the board can also take away from a program the
+    /// network, the pins, or everything on the card but its own directory.
     Forbidden,
     /// Another program, or the kernel, already uses the port, the pin or the I2C device.
     InUse,
@@ -263,7 +264,7 @@ impl fmt::Display for Error {
             Error::Timeout => "there is no answer",
             Error::Refused => "the other end refuses it",
             Error::Lost => "the connection has been lost",
-            Error::Forbidden => "programs are not allowed to use it",
+            Error::Forbidden => "the program is not allowed to use it",
             Error::InUse => "it is already in use",
             Error::Full => "there is no space left for it",
         })

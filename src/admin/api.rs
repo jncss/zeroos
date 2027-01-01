@@ -213,12 +213,17 @@ fn list_programs() -> Result<String, String> {
     let list = json::list(programs.iter().map(|program| {
         let own = tasks.iter();
         let own = own.filter(|task| task.program != 0 && task.program == program.mark);
+        let can = Object::new()
+            .number("network", program.permissions.network)
+            .number("pins", program.permissions.pins)
+            .number("files", program.permissions.files);
         Object::new()
             .text("name", &program.name)
             .option("place", program.place)
             .number("network", program.needs.network)
             .number("time", program.needs.time)
             .number("delay", program.needs.delay)
+            .raw("can", &can.end())
             .text("state", program.state)
             .number("seconds", program.seconds)
             .number("failures", program.failures)

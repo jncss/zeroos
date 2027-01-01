@@ -36,6 +36,11 @@ wifi.password=your-password
 #programs.time=web
 # Optional: seconds that some of them wait after the previous one has started, up to 3600.
 #programs.delay=web:5
+# Optional: programs that cannot use the network, or the pins and what is connected to them, or anything
+# on the card but their own files. Those that they start cannot either. It counts from their next start.
+#programs.no-network=hello
+#programs.no-pins=hello,web
+#programs.no-files=web
 
 # Optional: key to update the board over the network. "make key" creates it. Without this
 # line, the board does not accept updates.

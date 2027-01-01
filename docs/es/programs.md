@@ -27,6 +27,28 @@ Mientras un programa espera a la red o a la hora, los de detrás pasan; mientras
 esperan. La hora viene de internet, justo después de la red: si no hay, un programa que
 espera la hora no arranca, si no se reinicia a mano.
 
+## Qué puede usar cada uno
+
+Los programas pueden usar la red, los pines y casi toda la tarjeta. Antes de arrancar uno hecho por otros, se
+le puede quitar lo que no necesita, en "Programs" de la página de administración o en la configuración:
+
+    programs.no-network=lamp
+    programs.no-pins=lamp,web
+    programs.no-files=lamp
+
+- **Red**: conexiones, puertos y buscar nombres. Todavía puede saber la fecha y la hora.
+- **Pines**: también lo que hay conectado, como los aparatos I2C y SPI, y el LED de la placa.
+- **Archivos de los demás**: solo tiene su carpeta. No puede leer el resto de la tarjeta ni arrancar otros
+  programas de ella.
+
+Lo que se ha quitado da `Error::Forbidden`. Los programas que arranque tampoco pueden usarlo, aunque puedan
+cuando arrancan solos. Cada cambio cuenta a partir de la próxima vez que arranque el programa: para detener lo
+que hace ahora, reinícialo. Si un programa se borra de la tarjeta, sus límites se olvidan.
+
+La configuración, `system` y lo que han guardado los demás programas no lo puede leer ningún programa.
+
+## Escribirlos
+
 En `programs` solo hay uno: `hello`, el más pequeño, que escribe "Hello, world!". En `examples` hay
 uno breve para cada cosa que pueden hacer los programas:
 

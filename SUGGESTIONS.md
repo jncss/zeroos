@@ -10,7 +10,6 @@ stands power cuts, hangs and bad updates.
 | -- | ------------------------------------------------------- | --------------------------- | ------ |
 | 1  | [Automatic tests](#1-automatic-tests) (started)         | Changing things without fear | Medium |
 | 2  | [HTTPS for the programs](#2-https-for-the-programs)     | Services on the internet    | Large  |
-| 3  | [Permissions for each program](#3-permissions-for-each-program) | Security            | Medium |
 
 They are in the order in which I would do them. The first one protects everything else. HTTPS is the
 one that opens the most doors, but also the longest.
@@ -37,14 +36,6 @@ of trusted authorities. Of all that, the kernel only has the hash functions and 
 put it in the library of the programs, not in the kernel: a fault would only affect one program, and
 the kernel would not grow.
 
-## Security
-
-### 3. Permissions for each program
-
-Any program can use the network and the pins, and read almost the whole card, except the settings
-and `system`. The section "Programs" of the page could have a choice for each one: network, pins, files
-of others. It matters more the day programs written by others are run.
-
 ## Not checked on a real board yet
 
 These work in the emulator, or have only been checked in part:
@@ -57,4 +48,5 @@ These work in the emulator, or have only been checked in part:
   without Home Assistant.
 - PWM, which the emulator does not have: only with a made-up chip. And SPI, which has only been tried
   without any device.
+- What is taken away from a program, with a network: the emulator does not have one.
 - A Zero 2 W with the 43436S Wi-Fi chip.

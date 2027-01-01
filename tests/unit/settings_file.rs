@@ -1,6 +1,6 @@
 //! `settings.txt`.
 
-use crate::settings::{self, Error, Settings};
+use crate::settings::{self, Error, Permissions, Settings};
 
 const START: &str = "wifi.country=es\nwifi.ssid=my network\nwifi.password=with = and spaces\n";
 
@@ -142,6 +142,44 @@ fn programs_wait_for_what_is_asked() {
             .count(),
         0
     );
+}
+
+#[test]
+fn programs_cannot_use_what_is_taken_away() {
+    let file = with(
+        "programs.no-network= WEB ,hello\nprograms.no-pins=hello\n#programs.no-files=web\n\
+         programs.no-files=",
+    );
+    let can = |file: &[u8], name| {
+        let can = settings::permissions(file, name);
+        (can.network, can.pins, can.files)
+    };
+    assert_eq!(can(&file, "web"), (false, true, true));
+    assert_eq!(can(&file, "Hello"), (false, false, true));
+    assert_eq!(can(&file, "webs"), (true, true, true));
+    assert_eq!(can(b"", "web"), (true, true, true));
+    assert_eq!(settings::check(&file), Ok(()));
+    let limited: Vec<_> = settings::limited(&file).collect();
+    assert_eq!(limited, ["WEB", "hello", "hello"]);
+    // Not even in a file that is not right.
+    let broken = [b"# caf\xE9\n", file.as_slice()].concat();
+    assert_eq!(can(&broken, "web"), (false, true, true));
+
+    let (web, hello) = (
+        settings::permissions(&file, "web"),
+        settings::permissions(&with("programs.no-files=hello"), "hello"),
+    );
+    let both = Permissions {
+        network: false,
+        pins: true,
+        files: false,
+    };
+    assert_eq!((web.and(hello), hello.and(web)), (both, both));
+    assert_eq!(web.and(Permissions::ALL), web);
+
+    // With another name, they still cannot.
+    let renamed = settings::rename_program(&file, "web", Some("page")).unwrap();
+    assert_eq!(can(renamed.as_bytes(), "page"), (false, true, true));
 }
 
 #[test]

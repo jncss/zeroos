@@ -24,7 +24,7 @@ type Check = Result<(), String>;
 /// A test: its name and what it does with a directory for its files.
 type Test = (&'static str, fn(&str) -> Check);
 
-const TESTS: [Test; 6] = [
+const TESTS: [Test; 7] = [
     ("programs run, fail alone and keep their files", programs),
     (
         "programs made outside the project run, unless they are for another version",
@@ -34,6 +34,7 @@ const TESTS: [Test; 6] = [
         "wrong settings are told and do not stop the board",
         wrong_settings,
     ),
+    ("programs cannot use what the settings take away", limits),
     ("programs use the SPI bus", spi),
     ("the serial port has colours if they are asked for", colors),
     ("without a card, the kernel starts", no_card),
@@ -133,12 +134,7 @@ fn spi(directory: &str) -> Check {
 }
 
 fn outside(directory: &str) -> Check {
-    // Inside the project, Cargo would find its configuration, and not only that of the program.
-    let outside = env::temp_dir().join(format!("zeroos-test-{}", std::process::id()));
-    fs::create_dir_all(&outside).unwrap();
-    let image = build_outside(&outside);
-    let _ = fs::remove_dir_all(&outside);
-    let image = image?;
+    let image = build_outside("outside", None)?;
 
     let mut newer = image.clone();
     let owner = image.windows(8).position(|part| part == b"ZeroOS\0\0");
@@ -158,8 +154,100 @@ fn outside(directory: &str) -> Check {
     board.expect_not("FATAL ")
 }
 
-/// Creates a program as anybody would, but with the library of this project, and builds it.
-fn build_outside(directory: &Path) -> Result<Vec<u8>, String> {
+/// Tries everything that can be taken away, and tells how much of it is forbidden. Then it starts
+/// another program with the result.
+const CURIOUS: &str = r#"
+#![no_std]
+#![no_main]
+extern crate alloc;
+use programs::{Error, file, i2c, net, pin, println, process, spi};
+programs::program!(main);
+
+fn count<const N: usize>(errors: [Option<Error>; N]) -> usize {
+    errors.iter().filter(|error| **error == Some(Error::Forbidden)).count()
+}
+
+fn main() -> Result<(), Error> {
+    let network = count([
+        net::wait(0).err(),
+        net::resolve("192.168.1.1").err(),
+        net::Connection::open("192.168.1.1", 80).err(),
+        net::Listener::open(8000).err(),
+    ]);
+    let pins = count([
+        pin::Input::open(17, pin::Pull::None).err(),
+        pin::Output::open(pin::BOARD_LED, true).err(),
+        pin::Pwm::open(18, 50).err(),
+        i2c::Device::open(0x48).err(),
+        spi::Device::open(0, 1_000_000, 0).err(),
+    ]);
+    let files = count([
+        file::read("/config.txt").err(),
+        file::read("/PROGRAMS//free.elf").err(),
+        file::list("/").err(),
+    ]);
+    // Its own files are always there.
+    file::write("own.txt", "mine")?;
+    assert_eq!(file::read("own.txt")?, b"mine");
+    assert_eq!(file::list("")?.len(), 1);
+    assert_eq!(file::read("/settings.txt").err(), Some(Error::Forbidden));
+
+    let parent = process::arguments();
+    println!("{parent}forbidden: {network} {pins} {files}");
+    if parent.is_empty() {
+        let parent = alloc::format!("from {network} {pins} {files}, ");
+        match process::start("/programs/free.elf", &parent) {
+            Ok(child) => drop(child.wait()?),
+            Err(error) => println!("no other program: {error}"),
+        }
+    }
+    Ok(())
+}
+"#;
+
+fn limits(directory: &str) -> Check {
+    let image = build_outside("curious", Some(CURIOUS))?;
+    let card = new_card(
+        directory,
+        "programs.startup=free,offline,closed\nprograms.no-network=OFFLINE,wrong\n\
+         programs.no-pins=offline\nprograms.no-files=closed\n",
+    );
+    for name in ["free", "offline", "closed"] {
+        let file = format!("{directory}/{name}.elf");
+        fs::write(&file, &image).unwrap();
+        copy(&card, &file, &format!("programs/{name}.elf"));
+    }
+    let mut board = Board::start(directory, "board", Some(&card));
+    for name in ["free", "offline", "closed"] {
+        board.wait(20, name, "ended with code 0")?;
+    }
+    board.expect("      ", "free |", "forbidden: 0 0 0")?;
+    board.expect("      ", "free |", "from 0 0 0, forbidden: 0 0 0")?;
+    board.expect("      ", "offline |", "forbidden: 4 5 0")?;
+    // The other one could use everything, but not for this one.
+    board.expect("      ", "free |", "from 4 5 0, forbidden: 4 5 0")?;
+    board.expect("      ", "closed |", "forbidden: 0 0 3")?;
+    board.expect(
+        "      ",
+        "closed |",
+        "no other program: the program is not allowed to use it",
+    )?;
+    board.expect("WARN  ", "programs", "wrong has limits in the settings")?;
+    board.expect_not("FATAL ")
+}
+
+/// Creates a program as anybody would, but with the library of this project, and builds it. Without
+/// `source`, it is left as it is created.
+fn build_outside(name: &str, source: Option<&str>) -> Result<Vec<u8>, String> {
+    // Inside the project, Cargo would find its configuration, and not only that of the program.
+    let directory = env::temp_dir().join(format!("zeroos-test-{}-{name}", std::process::id()));
+    fs::create_dir_all(&directory).unwrap();
+    let image = build_in(&directory, name, source);
+    let _ = fs::remove_dir_all(&directory);
+    image
+}
+
+fn build_in(directory: &Path, name: &str, source: Option<&str>) -> Result<Vec<u8>, String> {
     let here = env::current_dir().unwrap();
     let run = |command: &mut Command| {
         let output = command.output().map_err(|error| error.to_string())?;
@@ -169,13 +257,16 @@ fn build_outside(directory: &Path) -> Result<Vec<u8>, String> {
         }
     };
     let mut board = Command::new(here.join("build/zboard"));
-    run(board.args(["new", "outside"]).current_dir(directory))?;
-    let project = directory.join("outside");
+    run(board.args(["new", name]).current_dir(directory))?;
+    let project = directory.join(name);
     let manifest = fs::read_to_string(project.join("Cargo.toml")).unwrap();
     let online = "git = \"https://github.com/jncss/zeroos\"";
     assert!(manifest.contains(online));
     let local = format!("path = {:?}", here.join("programs"));
     fs::write(project.join("Cargo.toml"), manifest.replace(online, &local)).unwrap();
+    if let Some(source) = source {
+        fs::write(project.join("src/main.rs"), source).unwrap();
+    }
     let cargo = |arguments: &[&str]| {
         let mut cargo = Command::new("cargo");
         run(cargo.args(arguments).arg("--offline").current_dir(&project))
@@ -183,8 +274,8 @@ fn build_outside(directory: &Path) -> Result<Vec<u8>, String> {
     // What the editor does, and then what "zboard install" does.
     cargo(&["check", "--all-targets"])?;
     cargo(&["build", "--release"])?;
-    let built = "target/aarch64-unknown-none-softfloat/release/outside";
-    fs::read(project.join(built)).map_err(|error| format!("{built}: {error}"))
+    let built = format!("target/aarch64-unknown-none-softfloat/release/{name}");
+    fs::read(project.join(&built)).map_err(|error| format!("{built}: {error}"))
 }
 
 fn wrong_settings(directory: &str) -> Check {

@@ -20,7 +20,7 @@ pub const OLD_FILE: &str = "wifi.txt";
 pub const MISPLACED_FILE: &str = "system/settings.txt";
 
 /// Names of all the settings.
-const NAMES: [&str; 20] = [
+const NAMES: [&str; 23] = [
     "wifi.country",
     "wifi.ssid",
     "wifi.password",
@@ -36,6 +36,9 @@ const NAMES: [&str; 20] = [
     "programs.network",
     "programs.time",
     "programs.delay",
+    "programs.no-network",
+    "programs.no-pins",
+    "programs.no-files",
     "update.key",
     "admin.port",
     "admin.user",
@@ -244,6 +247,64 @@ pub fn needs(file: &[u8], program: &str) -> Needs {
     }
 }
 
+/// What a program can use, besides its own files.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Permissions {
+    pub network: bool,
+    /// Also what is connected to them.
+    pub pins: bool,
+    /// The rest of the card, except what is private. Without it, it cannot start other programs of the
+    /// card either.
+    pub files: bool,
+}
+
+impl Permissions {
+    pub const ALL: Self = Self {
+        network: true,
+        pins: true,
+        files: true,
+    };
+
+    /// Only what both have.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            network: self.network && other.network,
+            pins: self.pins && other.pins,
+            files: self.files && other.files,
+        }
+    }
+}
+
+/// Everything that the settings do not take away from a program.
+pub fn permissions(file: &[u8], program: &str) -> Permissions {
+    // A strange character in any other line must not give it everything.
+    let text = String::from_utf8_lossy(file);
+    let can = |key| {
+        let mut names = names(text.as_bytes(), key).into_iter().flatten();
+        !names.any(|name| name.eq_ignore_ascii_case(program))
+    };
+    let [network, pins, files] = LIMITS.map(can);
+    Permissions {
+        network,
+        pins,
+        files,
+    }
+}
+
+const LIMITS: [&str; 3] = [
+    "programs.no-network",
+    "programs.no-pins",
+    "programs.no-files",
+];
+
+/// Names of the programs that cannot use something. They may be repeated.
+pub fn limited(file: &[u8]) -> impl Iterator<Item = &str> {
+    LIMITS
+        .into_iter()
+        .filter_map(|key| names(file, key))
+        .flatten()
+}
+
 /// Whether all the delays are well written. Those that are not do not count.
 pub fn check_delays(file: &[u8]) -> Result<(), Error> {
     match delays(file).all(|delay| delay.is_some()) {
@@ -268,11 +329,14 @@ fn delays(file: &[u8]) -> impl Iterator<Item = Option<(&str, u32)>> {
 /// The file when a program has another name or, without `new_name`, when it is not there any more.
 /// Returns `None` if the file does not name it.
 pub fn rename_program(file: &[u8], name: &str, new_name: Option<&str>) -> Option<String> {
-    const WITH_PROGRAMS: [&str; 4] = [
+    const WITH_PROGRAMS: [&str; 7] = [
         "programs.startup",
         "programs.network",
         "programs.time",
         "programs.delay",
+        "programs.no-network",
+        "programs.no-pins",
+        "programs.no-files",
     ];
     // Some of them have something else after the name: see `delays`.
     let split = |item: &str| {

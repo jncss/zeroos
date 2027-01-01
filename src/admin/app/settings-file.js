@@ -72,6 +72,9 @@ const SETTINGS = [
     { name: 'programs.network', label: 'Wait for the network', hint: 'Those of them that start when the board has an address. Names separated by commas.' },
     { name: 'programs.time', label: 'Wait for the time', hint: 'Those of them that start when the board knows the date and time. Names separated by commas.' },
     { name: 'programs.delay', label: 'Delays', hint: 'Seconds that some of them wait after the previous one, such as web:5,client:30.' },
+    { name: 'programs.no-network', label: 'Without network', hint: 'Those that cannot use the network. Names separated by commas. It is also in Programs.' },
+    { name: 'programs.no-pins', label: 'Without pins', hint: 'Those that cannot use the pins, nor what is connected to them. Names separated by commas.' },
+    { name: 'programs.no-files', label: 'Without the files of others', hint: 'Those that can only use their own files, and cannot start other programs. Names separated by commas.' },
   ] },
   { title: 'Administration', note: 'This page.', fields: [
     { name: 'admin.user', label: 'User' },

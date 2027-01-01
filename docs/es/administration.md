@@ -14,7 +14,7 @@ otro puerto, del 1 al 49151, está `admin.port`. Sin usuario y contraseña no ha
 | Apartado | Para qué sirve                                                                            |
 | -------- | ----------------------------------------------------------------------------------------- |
 | Overview | Estado de la placa: carga, memoria, temperatura, tarjeta, red                             |
-| Programs | Ponerlos en marcha, pararlos, añadir, quitar y elegir cuáles arrancan solos               |
+| Programs | Ponerlos en marcha, pararlos, añadir, quitar, elegir cuáles arrancan solos y qué pueden usar |
 | Schedule | Lo que la placa hace sola a ciertas horas: mira [Tareas programadas](schedule.md) |
 | Files    | Subir, bajar, editar, cambiar de nombre, copiar, mover y borrar archivos                  |
 | Wi-Fi    | La conexión actual y las redes cercanas                                                   |
@@ -29,7 +29,7 @@ También puede reiniciar la placa y apagarla; para volver a encenderla, desench�
 Un kernel nuevo y una configuración nueva quedan a prueba, como con `make update`: la placa se
 reinicia, y la página los confirma sola si puede volver a entrar. Si no, la placa vuelve a los
 anteriores al cabo de 3 minutos. Si cambia la dirección o el puerto, la página da el enlace nuevo,
-donde tienes que entrar y pulsar "Keep". Los programas que arrancan solos se guardan sin reiniciar.
+donde tienes que entrar y pulsar "Keep". Los programas que arrancan solos y lo que pueden usar se guardan sin reiniciar.
 
 Lo que la placa necesita para arrancar se puede leer pero no cambiar en "Files": la carpeta `system`,
 los archivos del firmware, `settings.txt`, que se cambia en "Settings", y `crontab.txt`, en "Schedule".

@@ -9,10 +9,11 @@ use crate::{
     data::Folder,
     elf, fat, heap, i2c, irq,
     pins::Pin,
-    pwm, sched,
+    programs, pwm, sched,
+    settings::{self, Permissions},
     socket::{self, Listener, Socket},
     space::{self, AddressSpace, USER},
-    spi, timer,
+    spi, timer, trial,
 };
 use alloc::{string::String, sync::Arc, vec, vec::Vec};
 use core::{
@@ -291,6 +292,7 @@ pub struct Process {
     name: String,
     arguments: String,
     folder: Folder,
+    permissions: Permissions,
     handles: [Option<Handle>; abi::MAX_HANDLES],
     /// The last one, as fields are dropped in order: when it is no longer counted, its ports and
     /// pins are already free.
@@ -317,14 +319,16 @@ const RUNNING: usize = usize::MAX;
 
 impl Process {
     /// Loads a program from the microSD card. `parent` is the directory of the program that
-    /// starts it, if there is one.
+    /// starts it, if there is one, and what it can use: it cannot give any more to others.
     pub fn load(
         path: &str,
         arguments: String,
         group: &Arc<Group>,
-        parent: Option<&Folder>,
+        parent: Option<(&Folder, Permissions)>,
     ) -> Result<Self, Error> {
         let member = Member::new(group);
+        let permissions = permissions(path, parent.map(|(_, permissions)| permissions))?;
+        let parent = parent.map(|(folder, _)| folder);
         let mut space = AddressSpace::new()?;
         let image = fat::read(path)?;
         let program = elf::parse(&image).ok_or(Error::NotExecutable)?;
@@ -347,7 +351,8 @@ impl Process {
             },
             name: name_of(path).into(),
             arguments,
-            folder: Folder::new(path, parent),
+            folder: Folder::new(path, parent, !permissions.files),
+            permissions,
             handles: [const { None }; abi::MAX_HANDLES],
             member,
         })
@@ -364,6 +369,7 @@ impl Process {
             name: &self.name,
             arguments: &self.arguments,
             folder: &self.folder,
+            permissions: self.permissions,
             handles: &mut self.handles,
             group,
         };
@@ -385,6 +391,7 @@ struct Running<'a> {
     name: &'a str,
     arguments: &'a str,
     folder: &'a Folder,
+    permissions: Permissions,
     handles: &'a mut [Option<Handle>; abi::MAX_HANDLES],
     group: &'a Arc<Group>,
 }
@@ -439,6 +446,15 @@ impl Running<'_> {
         number: usize,
         [a, b, c, d]: [usize; 4],
     ) -> Result<usize, abi::Error> {
+        let is_allowed = match number {
+            abi::ADDRESS | abi::RESOLVE | abi::CONNECT | abi::LISTEN => self.permissions.network,
+            abi::OPEN_PIN | abi::OPEN_PWM | abi::OPEN_I2C | abi::OPEN_SPI => self.permissions.pins,
+            // For files, see `Folder`. The others need the number of something already open.
+            _ => true,
+        };
+        if !is_allowed {
+            return Err(abi::Error::Forbidden);
+        }
         match number {
             abi::WRITE => {
                 let mut buffer = [0; abi::MAX_WRITE];
@@ -515,8 +531,8 @@ impl Running<'_> {
             abi::START => {
                 let path = self.folder.to_read(&read_text(space, a, b)?)?;
                 let arguments = read_text(space, c, d)?;
-                let (group, folder) = (self.group, self.folder);
-                self.open(|_| Ok(Handle::Child(start(path, arguments, group, folder)?)))
+                let (group, parent) = (self.group, (self.folder, self.permissions));
+                self.open(|_| Ok(Handle::Child(start(path, arguments, group, parent)?)))
             }
             abi::WAIT => match self.handle(a)? {
                 Handle::Child(result) => loop {
@@ -673,6 +689,21 @@ impl Running<'_> {
     }
 }
 
+/// What a program can use, when another one that can use `parent` starts it, or the kernel itself.
+fn permissions(path: &str, parent: Option<Permissions>) -> Result<Permissions, Error> {
+    let parent = parent.unwrap_or(Permissions::ALL);
+    // Those that other programs have saved have no name in the settings.
+    let Some(name) = programs::name_of(path) else {
+        return Ok(parent);
+    };
+    match trial::settings() {
+        Ok(file) => Ok(settings::permissions(&file, name).and(parent)),
+        Err(fat::Error::NotFound) => Ok(parent),
+        // It could be one of those that cannot use everything.
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Result of a call that can only go well or have some wrong argument.
 fn check(is_valid: bool) -> Result<usize, abi::Error> {
     is_valid.then_some(0).ok_or(abi::Error::Invalid)
@@ -710,7 +741,7 @@ fn start(
     path: String,
     arguments: String,
     group: &Arc<Group>,
-    parent: &Folder,
+    parent: (&Folder, Permissions),
 ) -> Result<Arc<AtomicUsize>, Error> {
     let process = Process::load(&path, arguments, group, Some(parent))?;
     let result = Arc::new(AtomicUsize::new(RUNNING));

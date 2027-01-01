@@ -28,6 +28,28 @@ While a program waits for the network or the time, those after it go ahead; whil
 delay, they wait too. The time comes from the internet, just after the network: without it, a
 program that waits for the time does not start, unless it is restarted by hand.
 
+## What each one can use
+
+Programs can use the network, the pins and almost the whole card. Before running one made by others, what
+it does not need can be taken away from it, in "Programs", on the administration page, or in the settings:
+
+    programs.no-network=lamp
+    programs.no-pins=lamp,web
+    programs.no-files=lamp
+
+- **Network**: connections, ports and looking up names. It can still know the date and time.
+- **Pins**: also what is connected to them, such as I2C and SPI devices, and the LED of the board.
+- **Files of others**: it only has its own directory. It cannot read the rest of the card, nor start other
+  programs from it.
+
+What is taken away gives `Error::Forbidden`. The programs that it starts cannot use it either, even if they
+can when they start by themselves. Each change counts from the next start of the program: to stop what it is
+doing now, restart it. If a program is removed from the card, its limits are forgotten.
+
+The settings, `system` and what other programs have saved cannot be read by any program.
+
+## Writing them
+
 There is only one in `programs`: `hello`, the smallest one, which prints "Hello, world!". In
 `examples` there is a short one for each thing that programs can do:
 
