@@ -1,0 +1,84 @@
+# Pàgina d'administració
+
+[ZeroOS](../../README.ca.md) · [English](../en/administration.md) · **Català** · [Español](../es/administration.md)
+
+La placa té una pàgina web per administrar-la des de qualsevol navegador. Per activar-la, afegeix un
+usuari i una contrasenya, de 8 a 64 caràcters, a `settings.txt`:
+
+    admin.user=admin
+    admin.password=...
+
+Després obre `http://zeroos.local:88/`, o el mateix amb l'adreça de la placa. Per a un
+altre port, de l'1 al 49151, hi ha `admin.port`. Sense usuari i contrasenya no hi ha pàgina.
+
+| Apartat  | Per a què serveix                                                                        |
+| -------- | ---------------------------------------------------------------------------------------- |
+| Overview | Estat de la placa: càrrega, memòria, temperatura, targeta, xarxa                         |
+| Programs | Engegar-los, aturar-los, afegir-ne, treure'n i triar quins arrenquen sols                |
+| Schedule | El que la placa fa sola a certes hores: mira [Tasques programades](schedule.md) |
+| Files    | Pujar, baixar, editar, canviar de nom, copiar, moure i esborrar fitxers                  |
+| Wi-Fi    | La connexió actual i les xarxes properes                                                 |
+| Settings | `settings.txt`, com a formulari o com a text                                             |
+| Update   | Instal·lar un kernel i programes                                                         |
+| Backup   | Una còpia del que és teu a la targeta, en un sol fitxer, i recuperar-la                  |
+| Console  | El que diu la placa, a mesura que surt; «Screen» mostra una còpia exacta de la seva pantalla, també sense monitor |
+| Logs     | Els missatges de cada arrencada: tots, només els problemes o els d'un sol origen         |
+
+També pot reiniciar la placa i apagar-la; per tornar-la a engegar, desendolla-la i endolla-la.
+
+Un kernel nou i una configuració nova queden a prova, com amb `make update`: la placa es reinicia, i
+la pàgina els confirma sola si pot tornar a entrar. Si no, la placa torna als anteriors al cap de 3
+minuts. Si canvia l'adreça o el port, la pàgina dona l'enllaç nou, on has d'entrar i prémer "Keep".
+Els programes que arrenquen sols es desen sense reiniciar.
+
+El que la placa necessita per arrencar es pot llegir però no canviar a "Files": la carpeta `system`,
+els fitxers del firmware, `settings.txt`, que es canvia a "Settings", i `crontab.txt`, a "Schedule".
+
+Per moure una cosa a una altra carpeta, prem "Move" al costat, o marca'n unes quantes en una pantalla
+ampla i prem "Move" a dalt. Així, un programa de `examples`, o de qualsevol altra carpeta, es
+passa a `programs` quan cal.
+
+"Copy" va igual, només amb fitxers, i deixa l'original on era. Si és un de sol, se li pot posar un altre
+nom: a la mateixa carpeta, proposa `hello-copy.elf`. La placa fa la còpia sola, sense passar per la
+xarxa. Els fitxers que la placa necessita per arrencar també es poden copiar.
+
+Els fitxers de text de fins a 1 MiB s'obren en un editor prement-ne el nom. El codi hi surt en colors:
+Rust, C, JavaScript, Python, shell, HTML, CSS, JSON, TOML i YAML, fins a 100 KiB.
+
+Si un programa s'esborra o es mou fora de `programs`, també es treu de la configuració, perquè la placa no
+provi d'engegar-lo; si canvia de nom, també hi canvia. Les tasques de "Schedule" s'hi queden, marcades
+amb "not on the card".
+
+Si se'n va el corrent just mentre es canvia un nom o es mou una cosa, pot quedar amb tots dos noms.
+No es perd res, però revisa la targeta en un ordinador (`fsck.fat` o `chkdsk`) abans d'esborrar-ne
+cap.
+
+Els fitxers de més d'1 MiB s'envien i es copien a trossos, amb un nom acabat en `.part` fins que són complets.
+Quan s'envien, el registre diu quant ha trigat, i en què s'ha gastat el temps: rebre els trossos,
+comprovar-los, escriure'ls a la targeta o esperar el següent. "Cancel" atura la transferència i
+esborra el que havia arribat o s'havia copiat; si ja hi havia un fitxer amb aquest nom, es queda com estava. Els més
+petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja no s'envien.
+
+"Backup" baixa en un sol fitxer ZIP, que qualsevol ordinador pot obrir, el que triïs: la configuració, les
+tasques programades, els programes, el que han desat i, si vols, els altres fitxers de la targeta. Per
+recuperar-ho, deixa anar el fitxer a la mateixa secció: pots tornar a triar, i el fitxer es comprova
+sencer abans de canviar res. El que la targeta té amb els mateixos noms se substitueix, i la resta es
+queda. La configuració va al final, a prova si cal. El fitxer porta a dins les contrasenyes i la clau,
+sense xifrar: guarda'l en un lloc segur.
+
+Per passar a una altra targeta, fes-la amb `make sdcard`, amb la Wi-Fi i l'usuari i la contrasenya de la
+pàgina al seu `settings.txt`. Quan s'obri la pàgina, recupera la còpia. El kernel i el firmware no hi són.
+
+Les mides compten de 1024 en 1024, en KiB i MiB. Un gestor de fitxers que compti de 1000 en 1000
+mostra un número més gran per al mateix fitxer: 71,0 MB són 67,7 MiB.
+
+La pàgina forma part del kernel, i no fa servir HTTPS. En lloc d'això, la contrasenya no viatja mai
+per la xarxa: el navegador només demostra que la sap, i tots dos extrems en treuen una clau per xifrar
+i signar tot el que es demanen i es responen. Després de 5 contrasenyes dolentes des de la mateixa
+adreça, ha d'esperar 30 segons, i una sessió s'acaba al cap de 10 minuts sense fer-se servir. Tot i
+així:
+
+- Qui enregistri una entrada pot provar contrasenyes al seu ordinador. Tria'n una de llarga.
+- Sense HTTPS, el navegador no pot saber si algú de la xarxa ha canviat la pàgina abans d'arribar-hi.
+  Fes-la servir només en una xarxa de confiança, i no obris el port a internet.
+- Qui tingui la targeta pot llegir la contrasenya, com la de la Wi-Fi.

@@ -1,0 +1,84 @@
+# Página de administración
+
+[ZeroOS](../../README.es.md) · [English](../en/administration.md) · [Català](../ca/administration.md) · **Español**
+
+La placa tiene una página web para administrarla desde cualquier navegador. Para activarla, añade un
+usuario y una contraseña, de 8 a 64 caracteres, a `settings.txt`:
+
+    admin.user=admin
+    admin.password=...
+
+Después abre `http://zeroos.local:88/`, o lo mismo con la dirección de la placa. Para
+otro puerto, del 1 al 49151, está `admin.port`. Sin usuario y contraseña no hay página.
+
+| Apartado | Para qué sirve                                                                            |
+| -------- | ----------------------------------------------------------------------------------------- |
+| Overview | Estado de la placa: carga, memoria, temperatura, tarjeta, red                             |
+| Programs | Ponerlos en marcha, pararlos, añadir, quitar y elegir cuáles arrancan solos               |
+| Schedule | Lo que la placa hace sola a ciertas horas: mira [Tareas programadas](schedule.md) |
+| Files    | Subir, bajar, editar, cambiar de nombre, copiar, mover y borrar archivos                  |
+| Wi-Fi    | La conexión actual y las redes cercanas                                                   |
+| Settings | `settings.txt`, como formulario o como texto                                              |
+| Update   | Instalar un kernel y programas                                                            |
+| Backup   | Una copia de lo que es tuyo en la tarjeta, en un solo archivo, y recuperarla              |
+| Console  | Lo que dice la placa, a medida que sale; «Screen» muestra una copia exacta de su pantalla, también sin monitor |
+| Logs     | Los mensajes de cada arranque: todos, solo los problemas o los de un solo origen          |
+
+También puede reiniciar la placa y apagarla; para volver a encenderla, desenchúfala y enchúfala.
+
+Un kernel nuevo y una configuración nueva quedan a prueba, como con `make update`: la placa se
+reinicia, y la página los confirma sola si puede volver a entrar. Si no, la placa vuelve a los
+anteriores al cabo de 3 minutos. Si cambia la dirección o el puerto, la página da el enlace nuevo,
+donde tienes que entrar y pulsar "Keep". Los programas que arrancan solos se guardan sin reiniciar.
+
+Lo que la placa necesita para arrancar se puede leer pero no cambiar en "Files": la carpeta `system`,
+los archivos del firmware, `settings.txt`, que se cambia en "Settings", y `crontab.txt`, en "Schedule".
+
+Para mover algo a otra carpeta, pulsa "Move" a su lado, o marca varias cosas en una pantalla ancha y
+pulsa "Move" arriba. Así, un programa de `examples`, o de cualquier otra carpeta, se pasa a
+`programs` cuando hace falta.
+
+"Copy" funciona igual, solo con archivos, y deja el original donde estaba. Si es uno solo, se le puede poner
+otro nombre: en la misma carpeta, propone `hello-copy.elf`. La placa hace la copia sola, sin pasar por la
+red. Los archivos que la placa necesita para arrancar también se pueden copiar.
+
+Los archivos de texto de hasta 1 MiB se abren en un editor pulsando su nombre. El código sale en colores:
+Rust, C, JavaScript, Python, shell, HTML, CSS, JSON, TOML y YAML, hasta 100 KiB.
+
+Si un programa se borra o se mueve fuera de `programs`, también se quita de la configuración, para que la
+placa no intente arrancarlo; si cambia de nombre, también cambia allí. Las tareas de "Schedule" se quedan,
+marcadas con "not on the card".
+
+Si se va la corriente justo mientras se cambia un nombre o se mueve algo, puede quedar con los dos
+nombres. No se pierde nada, pero revisa la tarjeta en un ordenador (`fsck.fat` o `chkdsk`) antes de
+borrar ninguno.
+
+Los archivos de más de 1 MiB se envían y se copian a trozos, con un nombre acabado en `.part` hasta que están
+completos. Cuando se envían, el registro dice cuánto ha tardado, y en qué se ha gastado el tiempo: recibir
+los trozos, comprobarlos, escribirlos en la tarjeta o esperar el siguiente. "Cancel" detiene la
+transferencia y borra lo que había llegado o se había copiado; si ya había un archivo con ese nombre, se queda como
+estaba. Los más pequeños se envían de una vez: el que se está enviando llega, y los siguientes ya no
+se envían.
+
+"Backup" descarga en un solo archivo ZIP, que cualquier ordenador puede abrir, lo que elijas: la
+configuración, las tareas programadas, los programas, lo que han guardado y, si quieres, los demás
+archivos de la tarjeta. Para recuperarlo, suelta el archivo en la misma sección: puedes volver a elegir, y
+el archivo se comprueba entero antes de cambiar nada. Lo que la tarjeta tiene con los mismos nombres se
+sustituye, y el resto se queda. La configuración va al final, a prueba si hace falta. El archivo lleva
+dentro las contraseñas y la clave, sin cifrar: guárdalo en un lugar seguro.
+
+Para pasar a otra tarjeta, hazla con `make sdcard`, con la Wi-Fi y el usuario y la contraseña de la
+página en su `settings.txt`. Cuando se abra la página, recupera la copia. El kernel y el firmware no están.
+
+Los tamaños cuentan de 1024 en 1024, en KiB y MiB. Un gestor de archivos que cuente de 1000 en 1000
+muestra un número mayor para el mismo archivo: 71,0 MB son 67,7 MiB.
+
+La página forma parte del kernel, y no usa HTTPS. En su lugar, la contraseña no viaja nunca por la
+red: el navegador solo demuestra que la sabe, y ambos extremos sacan de ella una clave para cifrar y
+firmar todo lo que se piden y se responden. Tras 5 contraseñas erróneas desde la misma dirección, tiene
+que esperar 30 segundos, y una sesión termina tras 10 minutos sin usarse. Aun así:
+
+- Quien grabe una entrada puede probar contraseñas en su ordenador. Elige una larga.
+- Sin HTTPS, el navegador no puede saber si alguien de la red ha cambiado la página antes de llegar.
+  Úsala solo en una red de confianza, y no abras el puerto a internet.
+- Quien tenga la tarjeta puede leer la contraseña, como la de la Wi-Fi.

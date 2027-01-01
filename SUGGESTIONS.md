@@ -15,8 +15,7 @@ stands power cuts, hangs and bad updates.
 | 5  | [HTTPS for the programs](#5-https-for-the-programs)     | Services on the internet    | Large  |
 | 6  | [Permissions for each program](#6-permissions-for-each-program) | Security            | Medium |
 | 7  | [Version of the system calls](#7-version-of-the-system-calls) | Clear errors          | Small  |
-| 8  | [A shorter README](#8-a-shorter-readme)                | Finding things              | Medium |
-| 9  | [Watching the size of the kernel](#9-watching-the-size-of-the-kernel) | Room to grow | Small  |
+| 8  | [Watching the size of the kernel](#8-watching-the-size-of-the-kernel) | Room to grow | Small  |
 
 They are in the order in which I would do them. The first one protects everything else. The next one
 is short, and useful from the first day. HTTPS is the one that opens the most doors, but also the
@@ -78,12 +77,7 @@ version" instead of starting it.
 
 ## Maintenance
 
-### 8. A shorter README
-
-It has more than 940 lines, in three languages. The introduction and the first steps could stay
-there, and the rest go to a `docs/` directory, with one file per subject.
-
-### 9. Watching the size of the kernel
+### 8. Watching the size of the kernel
 
 It takes up 770 KiB of the 1 MiB reserved for it on the card. There is room, but it should be known
 before it runs out: `make` could show the size, and warn from 900 KiB on.

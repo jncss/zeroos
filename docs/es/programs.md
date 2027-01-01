@@ -1,0 +1,219 @@
+# Programas
+
+[ZeroOS](../../README.es.md) · [English](../en/programs.md) · [Català](../ca/programs.md) · **Español**
+
+Al arrancar, el kernel pone en marcha los programas de la carpeta `programs` de la microSD:
+los archivos acabados en `.elf`. Para elegirlos, pon sus nombres en `settings.txt`:
+
+    programs.startup=hello,web
+
+Arrancan uno detrás de otro, en este orden, y después funcionan todos a la vez. Sin esta línea, arrancan
+todos, tal como están en la tarjeta; sin nada después del `=`, ninguno. Se ejecutan en modo
+usuario (EL0): cada uno solo ve su memoria, y el kernel lo detiene si intenta hacer algo
+más. Si un programa falla (el kernel lo detiene, o acaba con un código distinto de 0), el kernel
+lo vuelve a arrancar: al cabo de 1 segundo, luego de 2, de 4, y así hasta 5 minutos, o de 1
+segundo otra vez si había funcionado un minuto. Los que arranca otro programa son cosa suya.
+
+Los programas arrancan unos segundos antes de que haya red. Cada uno también puede esperar a que la placa
+tenga dirección, a que sepa la fecha y la hora, o a ambas cosas, y después unos segundos más (hasta 3600)
+desde que ha arrancado el anterior. El orden y todo esto se cambian en "Programs", en la página de
+administración, o en la configuración:
+
+    programs.network=web,client
+    programs.time=client
+    programs.delay=web:5
+
+Mientras un programa espera a la red o a la hora, los de detrás pasan; mientras espera su retardo, también
+esperan. La hora viene de internet, justo después de la red: si no hay, un programa que
+espera la hora no arranca, si no se reinicia a mano.
+
+En `programs` solo hay uno: `hello`, el más pequeño, que escribe "Hello, world!". En `examples` hay
+uno breve para cada cosa que pueden hacer los programas:
+
+| Ejemplo     | Qué enseña                                                            |
+|-------------|-----------------------------------------------------------------------|
+| `time`      | La fecha y la hora, y medir cuánto tarda algo                         |
+| `memory`    | La memoria dinámica: listas y textos                                  |
+| `storage`   | Guardar archivos, y contar cuántas veces se ha arrancado              |
+| `processes` | Arrancar otros programas y esperar su resultado                       |
+| `client`    | Conectarse a un servidor de internet, `example.com`                   |
+| `server`    | Recibir conexiones, en el puerto 8081                                 |
+| `web`       | Una página web con un botón, en el puerto 8080                        |
+| `blink`     | El LED verde de la placa: lo hace parpadear                           |
+| `led`       | Salidas: hace parpadear un LED, en el GPIO 17                         |
+| `button`    | Entradas: avisa cuando se pulsa un botón, en el GPIO 27               |
+| `i2c`       | I2C: busca los aparatos conectados                                    |
+
+En la tarjeta, los ejemplos están en la carpeta `examples`, donde no se arrancan. Al lado de cada uno
+está el código fuente, como `web.rs`, que se puede leer en "Files" de la
+[página de administración](administration.md). Para usar un ejemplo, mueve desde ahí su archivo
+`.elf` a `programs`. `make` también los deja en `build/examples`, y los puede poner con los programas, en la tarjeta o en una
+placa:
+
+    make sdcard EXAMPLES="web led"
+    make update EXAMPLES=web
+
+Para hacer uno nuevo, copia `hello.rs`, o un ejemplo, a `programs/src/bin` con un nombre propio:
+
+    #![no_std]
+    #![no_main]
+
+    use programs::println;
+
+    programs::program!(main);
+
+    fn main() {
+        println!("Hello, world!");
+    }
+
+`make sdcard` lo compila y lo deja en `build/sdcard/programs`. Para que el editor no marque
+errores falsos, añádelo también a `programs/Cargo.toml`, como `hello`.
+
+`main` también puede devolver un error. Entonces se escribe, y el programa acaba con el código 1:
+
+    use programs::{Error, file};
+
+    fn main() -> Result<(), Error> {
+        file::write("estado.txt", "on")?;
+        Ok(())
+    }
+
+La biblioteca, `programs`, ofrece:
+
+    extern crate alloc; // para usar Vec, String, format!...
+    use programs::{file, process};
+
+    let datos = file::read("/config.txt")?;              // todo el archivo
+    let mut archivo = file::File::open("/grande.bin")?;  // o a trozos
+    let leidos = archivo.read(&mut buffer)?;
+    for entrada in file::list("/programs")? { /* name, size, is_directory */ }
+
+    let hijo = process::start("/programs/hello.elf", "argumentos")?;
+    let resultado = hijo.wait()?;                        // Exit::Code(0) si ha ido bien
+    let texto = process::arguments();                    // en el otro programa
+
+Cada programa también puede guardar archivos, en su carpeta de la tarjeta:
+
+    file::write("estado.txt", "encendido")?;             // el archivo entero, hasta 1 MiB
+    file::append("medidas.txt", "21.5\n")?;              // al final, o lo crea
+    let estado = file::read("estado.txt")?;
+    file::remove("estado.txt")?;
+    for entrada in file::list("")? { /* lo que ha guardado */ }
+
+Las rutas que no empiezan por `/` están dentro de esa carpeta, que para `hello` es `/data/hello`.
+El kernel la crea cuando hace falta. Un programa solo puede escribir allí, y los demás no pueden
+leerla. Si se corta la corriente, cada archivo queda como era antes o después del cambio, nunca a
+medias. Los nombres pueden tener letras sin acentos, cifras, `-`, `_` y `.`, pero no pueden
+empezar ni acabar por un punto.
+
+Cada programa puede tener 256 archivos y 64 MiB. Las fechas de los archivos son de 1980 hasta que
+la placa sabe la hora. Escribir desgasta la tarjeta: en lugar de guardar cada medida, junta unas
+cuantas y guárdalas una vez por minuto, por ejemplo.
+
+Para saber la fecha y la hora:
+
+    use programs::time::Time;
+
+    let time = Time::wait(30_000)?;                 // hasta que se sepa, en ms
+    println!("{}", time.local());                   // 2026-05-04 17:30:00
+    let hour = time.local().hour;
+
+La placa no tiene reloj propio: pide la hora a un servidor de internet cuando se conecta a la red.
+Por eso tarda unos segundos en saberla, y sin internet no la sabe nunca. `Time::now()` no espera,
+y da `None` hasta entonces. `local` usa la zona horaria de la configuración. Para medir cuánto
+dura algo, usa `uptime_ms`, que nunca da saltos.
+
+Y, para usar la red:
+
+    use programs::net::{self, Connection};
+
+    let direccion = net::wait(60_000)?;                  // hasta que haya red, en ms
+    let mut conexion = Connection::open("example.com", 80)?; // o una dirección IP
+    conexion.send(b"GET / HTTP/1.0\r\nHost: example.com\r\n\r\n")?;
+    let respuesta = conexion.receive_to_end()?;          // hasta que el otro acabe
+    let recibidos = conexion.receive(&mut buffer)?;      // o a trozos: 0 es el final
+
+`receive` espera 30 segundos como máximo, o lo que diga `conexion.timeout_ms`. Si la placa
+pierde la Wi-Fi, las conexiones se pierden: dan `Error::Lost`, y hay que abrir otras nuevas
+después de `net::wait`. Nada va cifrado: no se pueden leer páginas `https`, y lo que se envía se
+puede ver por el camino.
+
+Los programas también pueden ser servidores:
+
+    use programs::net::Listener;
+
+    let listener = Listener::open(8080)?;           // menos de 49152, y no el de la página
+    let mut connection = listener.accept()?;        // espera a que alguien se conecte
+    let (address, port) = connection.remote()?;
+
+El puerto sigue abierto cuando la Wi-Fi se pierde y vuelve, y queda libre cuando el programa
+acaba. Hasta 8 conexiones pueden esperar a que las acepten; las siguientes tienen que volver a
+probar. Para atender varias a la vez, `accept_within(10)` espera 10 ms como máximo, y `receive`
+no espera si `timeout_ms` es 0. Para páginas web, la biblioteca ya lo hace:
+
+    use programs::web::{Answer, Server};
+
+    let mut server = Server::open(8080)?;
+    loop {
+        server.attend(1000, |request| match (request.method, request.path) {
+            ("GET", "/") => Answer::page("<h1>Hola</h1>".into()),
+            _ => Answer::not_found(),
+        })?;
+    }
+
+Ten en cuenta que cualquiera de la red puede conectarse a un servidor.
+
+Los programas también pueden usar los pines del conector de 40:
+
+    use programs::pin::{Input, Output, Pull};
+
+    let mut led = Output::open(17, false)?;         // GPIO 17, apagado
+    led.set(true);
+    let button = Input::open(27, Pull::Up)?;        // el botón va entre el pin y GND
+    if !button.is_high() { /* está pulsado */ }
+
+El LED verde de la placa es una salida más, y no hay que conectar nada:
+
+    use programs::pin::BOARD_LED;
+
+    let mut led = Output::open(BOARD_LED, true)?;   // encendido, como cuando no lo usa ningún programa
+
+Los pines son los GPIO del 2 al 13 y del 16 al 27; los demás son de la placa, del puerto serie o
+de lo que identifica las placas que se enchufan encima. El 2 y el 3 tienen una resistencia fija
+hacia arriba. Cada pin solo es de un programa a la vez.
+Cuando el programa acaba, aunque sea por un error, o si el kernel se detiene, el pin vuelve a ser
+una entrada. La biblioteca mira el nivel cuando se le pide, y `sleep_ms` tarda como mínimo 10 ms:
+no sirve para señales rápidas.
+
+**Los pines van a 3,3 V: 5 V estropean la placa.** Cada salida da como mucho 16 mA: un LED
+necesita una resistencia, por ejemplo de 330 ohmios, y un motor o un relé no se pueden conectar
+directamente.
+
+Los sensores, las pantallas pequeñas y otros aparatos se pueden conectar por I2C, con dos hilos
+que comparten todos:
+
+    use programs::i2c::Device;
+
+    let mut sensor = Device::open(0x48)?;           // la dirección del aparato
+    let mut value = [0; 2];
+    sensor.write_read(&[0], &mut value)?;           // pide el registro 0, y lo lee
+    sensor.write(&[1, 0x60])?;                      // escribe en el registro 1
+
+SDA va al GPIO 2 y SCL al GPIO 3, y no hacen falta resistencias, porque la placa ya las tiene. El
+aparato también debe funcionar a 3,3 V. Su dirección, de 0x08 a 0x77, está en su documentación, y
+el ejemplo `i2c` muestra cuáles responden. Si no hay nada, la transferencia da `Error::NotFound`.
+Cada dirección solo es de un programa a la vez, y mientras hay una abierta esos dos pines no se
+pueden usar para nada más. Se pueden enviar o leer hasta 4096 bytes de una vez, a 100 kHz, o a
+400 kHz con `Device::open_fast`. Los aparatos que retienen el reloj para pedir tiempo quizá no
+funcionen bien, por un defecto del chip de la placa.
+
+Todo esto se hace con llamadas al kernel, descritas en `programs/src/abi.rs`. Los límites
+son:
+
+- 255 programas en marcha, y 16 archivos, carpetas, programas, conexiones, puertos,
+  pines o aparatos I2C abiertos por cada uno. Entre todos, 32 conexiones.
+- 64 KiB de pila por programa.
+- Toda la memoria libre menos 32 MiB, que quedan reservados para el kernel. Cada zona mide como
+  mucho 128 MiB, y ocupa una potencia de dos.
+- `f32` y `f64` funcionan, pero calculados por software: no se pueden usar los registros de
+  coma flotante.

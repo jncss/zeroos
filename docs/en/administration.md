@@ -1,0 +1,83 @@
+# Administration page
+
+[ZeroOS](../../README.md) · **English** · [Català](../ca/administration.md) · [Español](../es/administration.md)
+
+The board has a web page to manage it from any browser. To turn it on, add a user and a password,
+from 8 to 64 characters, to `settings.txt`:
+
+    admin.user=admin
+    admin.password=...
+
+Then open `http://zeroos.local:88/`, or the same with the address of the board. For another
+port, from 1 to 49151, there is `admin.port`. Without a user and a password there is no page.
+
+| Section  | What it is for                                                              |
+| -------- | --------------------------------------------------------------------------- |
+| Overview | State of the board: load, memory, temperature, card, network                |
+| Programs | Starting, stopping, adding and removing them, and which start by themselves |
+| Schedule | What the board does by itself at certain times: see [Schedule](schedule.md)   |
+| Files    | Uploading, downloading, editing, renaming, copying, moving, removing files  |
+| Wi-Fi    | The current connection, and the networks nearby                             |
+| Settings | `settings.txt`, as a form or as text                                        |
+| Update   | Installing a kernel and programs                                            |
+| Backup   | A copy of what is yours on the card, in a single file, and putting it back  |
+| Console  | What the board says, as it comes out; "Screen" shows an exact copy of its screen, also without a monitor |
+| Logs     | The messages of each start: all, only the problems or those of one origin   |
+
+It can also restart the board and turn it off; to start it again, unplug it and plug it in.
+
+A new kernel and new settings are on trial, as with `make update`: the board restarts, and the page
+confirms them by itself if it can sign in again. Otherwise, the board goes back to the previous ones
+after 3 minutes. If the address or the port changes, the page gives the link to the new one, where
+you have to sign in and press "Keep". Which programs start by themselves is saved without a restart.
+
+What the board needs to start can be read but not changed in "Files": the `system` directory, the
+files of the firmware, `settings.txt`, which is changed in "Settings", and `crontab.txt`, in "Schedule".
+
+To move something to another folder, press "Move" next to it, or mark several things on a wide
+screen and press "Move" above. This way, a program of `examples`, or of any other folder, is
+moved to `programs` when it is needed.
+
+"Copy" works the same way, only with files, and leaves the original where it was. A single file can be
+given another name: in the same folder, `hello-copy.elf` is suggested. The board copies it by itself, so
+it does not go through the network. The files that the board needs to start can be copied too.
+
+Text files of up to 1 MiB open in an editor by pressing their name. Code is shown in colours: Rust, C,
+JavaScript, Python, shell, HTML, CSS, JSON, TOML and YAML, up to 100 KiB.
+
+If a program is removed or moved out of `programs`, it is also taken out of the settings, so that the
+board does not try to start it; if its name changes, it changes there too. The jobs of "Schedule" stay,
+marked as "not on the card".
+
+If the power goes out just while something is being renamed or moved, it may be left with both names.
+Nothing is lost, but check the card on a computer (`fsck.fat` or `chkdsk`) before removing either
+of them.
+
+Files over 1 MiB are sent and copied in pieces, under a name that ends in `.part` until they are complete. When
+they are sent, the log says how long it took, and what took the time: receiving the pieces, checking them, writing
+them on the card, or waiting for the next one. "Cancel" stops the transfer and removes what had
+arrived or been copied; if there was already a file with that name, it stays as it was. Smaller files are sent in
+one go: the one on its way arrives, and those after it are not sent.
+
+"Backup" downloads in a single ZIP file, which any computer can open, what you choose: the settings, the
+schedule, the programs, what they have saved and, if you want, the other files of the card. To put it
+back, drop the file in the same section: you can choose again, and the whole file is checked before
+anything changes. What the card has with the same names is replaced, and the rest stays. The settings
+come last, on trial if needed. The file has the passwords and the key inside, without encryption: keep it
+somewhere safe.
+
+To move to another card, make it with `make sdcard`, with the Wi-Fi and the user and password of the page
+in its `settings.txt`. When the page opens, restore the backup. The kernel and the firmware are not in it.
+
+Sizes count by 1024, in KiB and MiB. A file manager that counts by 1000 shows a larger number for
+the same file: 71.0 MB are 67.7 MiB.
+
+The page is part of the kernel, and does not use HTTPS. Instead, the password never goes over the
+network: the browser only proves that it knows it, and both ends get a key from it to encrypt and
+sign everything they ask and answer. After 5 wrong passwords from the same address, it has to wait
+for 30 seconds, and a session ends after 10 minutes without use. Even so:
+
+- Whoever records a sign-in can try out passwords on their own computer. Choose a long one.
+- Without HTTPS, the browser cannot know whether somebody on the network has changed the page before
+  it arrives. Use it only on a network that you trust, and do not open the port to the internet.
+- Whoever has the card can read the password, like the one of the Wi-Fi.

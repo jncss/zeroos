@@ -1,0 +1,217 @@
+# Programes
+
+[ZeroOS](../../README.ca.md) · [English](../en/programs.md) · **Català** · [Español](../es/programs.md)
+
+En arrencar, el kernel engega els programes de la carpeta `programs` de la microSD:
+els fitxers acabats en `.elf`. Per triar-los, posa'n els noms al `settings.txt`:
+
+    programs.startup=hello,web
+
+S'engeguen un darrere l'altre, en aquest ordre, i després funcionen tots alhora. Sense aquesta línia,
+s'engeguen tots, tal com són a la targeta; sense res després del `=`, cap. S'executen en mode
+usuari (EL0): cadascun només veu la seva memòria, i el kernel l'atura si prova de fer res
+més. Si un programa falla (el kernel l'atura, o acaba amb un codi diferent de 0), el kernel el
+torna a engegar: al cap d'1 segon, després de 2, de 4, i així fins a 5 minuts, o d'1 segon un
+altre cop si havia funcionat un minut. Els que engega un altre programa són cosa seva.
+
+Els programes s'engeguen uns segons abans que hi hagi xarxa. Cadascun també pot esperar que la placa
+tingui adreça, que sàpiga la data i l'hora, o totes dues coses, i després uns segons més (fins a 3600) des
+que ha arrencat l'anterior. L'ordre i tot això es canvien a "Programs", a la pàgina d'administració, o a
+la configuració:
+
+    programs.network=web,client
+    programs.time=client
+    programs.delay=web:5
+
+Mentre un programa espera la xarxa o l'hora, els de darrere passen; mentre espera el seu retard, també
+s'esperen. L'hora ve d'internet, just després de la xarxa: si no n'hi ha, un programa
+que espera l'hora no arrenca, si no es reinicia a mà.
+
+A `programs` només n'hi ha un: `hello`, el més petit, que escriu "Hello, world!". A `examples` n'hi
+ha un de breu per a cada cosa que poden fer els programes:
+
+| Exemple     | Què ensenya                                                           |
+|-------------|-----------------------------------------------------------------------|
+| `time`      | La data i l'hora, i mesurar quant triga una cosa                      |
+| `memory`    | La memòria dinàmica: llistes i textos                                 |
+| `storage`   | Desar fitxers, i comptar quantes vegades s'ha engegat                 |
+| `processes` | Engegar altres programes i esperar-ne el resultat                     |
+| `client`    | Connectar-se a un servidor d'internet, `example.com`                  |
+| `server`    | Rebre connexions, al port 8081                                        |
+| `web`       | Una pàgina web amb un botó, al port 8080                              |
+| `blink`     | El LED verd de la placa: hi fa pampallugues                           |
+| `led`       | Sortides: fa pampallugues amb un LED, al GPIO 17                      |
+| `button`    | Entrades: avisa quan es prem un botó, al GPIO 27                      |
+| `i2c`       | I2C: busca els aparells connectats                                    |
+
+A la targeta, els exemples són a la carpeta `examples`, on no s'engeguen. Al costat de cadascun hi
+ha el codi font, com `web.rs`, que es pot llegir a "Files" de la
+[pàgina d'administració](administration.md). Per fer servir un exemple, mou des d'allà el seu
+fitxer `.elf` a `programs`. `make` també els deixa a `build/examples`, i els pot posar amb els programes, a la targeta o a una placa:
+
+    make sdcard EXAMPLES="web led"
+    make update EXAMPLES=web
+
+Per fer-ne un de nou, copia `hello.rs`, o un exemple, a `programs/src/bin` amb un nom propi:
+
+    #![no_std]
+    #![no_main]
+
+    use programs::println;
+
+    programs::program!(main);
+
+    fn main() {
+        println!("Hello, world!");
+    }
+
+`make sdcard` el compila i el deixa a `build/sdcard/programs`. Perquè l'editor no hi
+marqui errors falsos, afegeix-lo també a `programs/Cargo.toml`, com el `hello`.
+
+`main` també pot retornar un error. Llavors s'escriu, i el programa acaba amb el codi 1:
+
+    use programs::{Error, file};
+
+    fn main() -> Result<(), Error> {
+        file::write("estat.txt", "on")?;
+        Ok(())
+    }
+
+La biblioteca, `programs`, ofereix:
+
+    extern crate alloc; // per fer servir Vec, String, format!...
+    use programs::{file, process};
+
+    let dades = file::read("/config.txt")?;           // tot el fitxer
+    let mut fitxer = file::File::open("/gran.bin")?;  // o a trossos
+    let llegits = fitxer.read(&mut buffer)?;
+    for entrada in file::list("/programs")? { /* name, size, is_directory */ }
+
+    let fill = process::start("/programs/hello.elf", "arguments")?;
+    let resultat = fill.wait()?;                      // Exit::Code(0) si ha anat bé
+    let text = process::arguments();                  // a l'altre programa
+
+Cada programa també pot desar fitxers, a la seva carpeta de la targeta:
+
+    file::write("estat.txt", "engegat")?;             // el fitxer sencer, fins a 1 MiB
+    file::append("mesures.txt", "21.5\n")?;           // al final, o el crea
+    let estat = file::read("estat.txt")?;
+    file::remove("estat.txt")?;
+    for entrada in file::list("")? { /* el que ha desat */ }
+
+Els camins que no comencen amb `/` són dins d'aquesta carpeta, que per a `hello` és
+`/data/hello`. El kernel la crea quan cal. Un programa només pot escriure allà, i els altres no la
+poden llegir. Si es talla el corrent, cada fitxer queda com era abans o després del canvi, mai a
+mitges. Els noms poden tenir lletres sense accents, xifres, `-`, `_` i `.`, però no poden començar
+ni acabar amb un punt.
+
+Cada programa pot tenir 256 fitxers i 64 MiB. Les dates dels fitxers són de 1980 fins que la placa
+sap l'hora. Escriure desgasta la targeta: en lloc de desar cada mesura, ajunta'n unes quantes i
+desa-les un cop per minut, per exemple.
+
+Per saber la data i l'hora:
+
+    use programs::time::Time;
+
+    let time = Time::wait(30_000)?;                 // fins que se sàpiga, en ms
+    println!("{}", time.local());                   // 2026-05-04 17:30:00
+    let hour = time.local().hour;
+
+La placa no té rellotge propi: demana l'hora a un servidor d'internet quan es connecta a la
+xarxa. Per això triga uns segons a saber-la, i sense internet no la sap mai. `Time::now()` no
+espera, i dona `None` fins llavors. `local` fa servir la zona horària de la configuració. Per
+mesurar quant dura una cosa, fes servir `uptime_ms`, que no fa mai salts.
+
+I, per fer servir la xarxa:
+
+    use programs::net::{self, Connection};
+
+    let adreca = net::wait(60_000)?;                  // fins que hi hagi xarxa, en ms
+    let mut connexio = Connection::open("example.com", 80)?; // o una adreça IP
+    connexio.send(b"GET / HTTP/1.0\r\nHost: example.com\r\n\r\n")?;
+    let resposta = connexio.receive_to_end()?;        // fins que l'altre acabi
+    let rebuts = connexio.receive(&mut buffer)?;      // o a trossos: 0 és el final
+
+`receive` espera 30 segons com a màxim, o el que digui `connexio.timeout_ms`. Si la placa
+perd la Wi-Fi, les connexions es perden: donen `Error::Lost`, i se n'han d'obrir de noves
+després de `net::wait`. Res no va xifrat: no es poden llegir pàgines `https`, i el que s'envia
+es pot veure pel camí.
+
+Els programes també poden ser servidors:
+
+    use programs::net::Listener;
+
+    let listener = Listener::open(8080)?;           // menys de 49152, i no el de la pàgina
+    let mut connection = listener.accept()?;        // espera que algú es connecti
+    let (address, port) = connection.remote()?;
+
+El port continua obert quan la Wi-Fi es perd i torna, i queda lliure quan el programa acaba. Fins
+a 8 connexions poden esperar que les acceptin; les següents ho han de tornar a provar. Per
+atendre'n unes quantes alhora, `accept_within(10)` espera 10 ms com a màxim, i `receive` no
+espera si `timeout_ms` és 0. Per a pàgines web, la biblioteca ja ho fa:
+
+    use programs::web::{Answer, Server};
+
+    let mut server = Server::open(8080)?;
+    loop {
+        server.attend(1000, |request| match (request.method, request.path) {
+            ("GET", "/") => Answer::page("<h1>Hola</h1>".into()),
+            _ => Answer::not_found(),
+        })?;
+    }
+
+Tingues en compte que qualsevol de la xarxa es pot connectar a un servidor.
+
+Els programes també poden fer servir els pins del connector de 40:
+
+    use programs::pin::{Input, Output, Pull};
+
+    let mut led = Output::open(17, false)?;         // GPIO 17, apagat
+    led.set(true);
+    let button = Input::open(27, Pull::Up)?;        // el botó va entre el pin i GND
+    if !button.is_high() { /* està premut */ }
+
+El LED verd de la placa és una sortida més, i no cal connectar-hi res:
+
+    use programs::pin::BOARD_LED;
+
+    let mut led = Output::open(BOARD_LED, true)?;   // encès, com quan no el fa servir cap programa
+
+Els pins són els GPIO del 2 al 13 i del 16 al 27; els altres són de la placa, del port sèrie o del
+que identifica les plaques que s'hi endollen a sobre. El 2 i el 3 tenen una resistència fixa cap
+amunt. Cada pin només és d'un programa alhora. Quan
+el programa acaba, encara que sigui per un error, o si el kernel s'atura, el pin torna a ser una
+entrada. La biblioteca mira el nivell quan se li demana, i `sleep_ms` triga com a mínim 10 ms: no
+serveix per a senyals ràpids.
+
+**Els pins van a 3,3 V: 5 V fan malbé la placa.** Cada sortida dona com a molt 16 mA: un LED
+necessita una resistència, per exemple de 330 ohms, i un motor o un relé no s'hi poden connectar
+directament.
+
+Els sensors, les pantalles petites i altres aparells es poden connectar per I2C, amb dos fils que
+comparteixen tots:
+
+    use programs::i2c::Device;
+
+    let mut sensor = Device::open(0x48)?;           // l'adreça de l'aparell
+    let mut value = [0; 2];
+    sensor.write_read(&[0], &mut value)?;           // demana el registre 0, i el llegeix
+    sensor.write(&[1, 0x60])?;                      // escriu al registre 1
+
+SDA va al GPIO 2 i SCL al GPIO 3, i no calen resistències, perquè la placa ja les té. L'aparell
+també ha de funcionar a 3,3 V. La seva adreça, de 0x08 a 0x77, és a la documentació que porta, i
+l'exemple `i2c` mostra quines responen. Si no hi ha res, la transferència dona `Error::NotFound`.
+Cada adreça només és d'un programa alhora, i mentre n'hi ha una d'oberta aquests dos pins no es
+poden fer servir per a res més. Es poden enviar o llegir fins a 4096 bytes de cop, a 100 kHz, o a
+400 kHz amb `Device::open_fast`. Els aparells que aguanten el rellotge per demanar temps potser no
+funcionen bé, per un defecte del xip de la placa.
+
+Tot això es fa amb crides al kernel, descrites a `programs/src/abi.rs`. Els límits són:
+
+- 255 programes en marxa, i 16 fitxers, carpetes, programes, connexions, ports,
+  pins o aparells I2C oberts per cadascun. Entre tots, 32 connexions.
+- 64 KiB de pila per programa.
+- Tota la memòria lliure menys 32 MiB, que queden reservats per al kernel. Cada zona fa
+  com a molt 128 MiB, i ocupa una potència de dos.
+- `f32` i `f64` funcionen, però calculats per programa: no es poden fer servir els
+  registres de coma flotant.
