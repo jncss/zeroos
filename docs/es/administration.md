@@ -61,12 +61,20 @@ ser la de un programa, en `/data`, o cualquier otra que haya hecho goisam:
   varios filtros a la vez.
 - Pulsa un registro para verlo entero, cambiarlo, copiarlo o borrarlo. Desde ahí también puedes ir al registro al que se
   refiere, y a los que se refieren a él.
-- "Structure" enseña los campos y los índices, que aquí no se pueden cambiar.
+- Los registros salen en páginas, y la placa solo lee los de la que se ve: tarda lo mismo con diez registros que con cien
+  mil. En una tabla grande, "Count all" dice cuántos hay, y entonces también se puede ir a la última página.
+- "Structure" enseña los campos y los índices, para añadirlos, cambiarles el nombre o borrarlos, y para decir a qué tabla se
+  refiere un campo. También se crean tablas, se les cambia el nombre, se vacían y se borran.
 
 Mientras tanto, los programas pueden seguir usando la base de datos: se turnan con la página. Cada cambio se guarda en la tarjeta
 enseguida, todo o nada, y no se puede deshacer. Si un programa ha cambiado un registro después de que lo abrieras, el tuyo no se guarda
 encima. La clave de un registro no se puede cambiar: cópialo, y borra el viejo. Con un registro se van los que se refieren a él en cascada,
 5.000 como máximo. Las fechas son en tiempo universal (UTC). De lo que ocupa más de 96 KiB solo se ve una parte, y se queda como está.
+
+La estructura tiene algunos límites. La clave de una tabla y el tipo de un campo se eligen al crearlos, y después no cambian. Un campo que
+se refiere a otra tabla necesita un índice, que se añade si no está, y todos sus valores ya tienen que estar en la otra tabla. Con un
+campo se van los índices que solo lo tienen a él. Crear un índice en una tabla grande tarda unos segundos, y un programa que mientras
+tanto quiera usar la base de datos puede dejar de esperar, al cabo de 10 segundos.
 
 "Rename" y "Remove" están en "Programs", para los que no están en marcha. Un programa con otro nombre conserva
 lo que ha guardado, y la configuración y las tareas de "Schedule" cambian con él. Si se borra o se mueve a

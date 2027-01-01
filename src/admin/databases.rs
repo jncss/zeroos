@@ -8,6 +8,8 @@
 //! Numbers go as texts, as JavaScript cannot hold all of them, and those with decimals as their bits, in hexadecimal.
 //! So do bytes, and the keys and positions of the records.
 
+mod structure;
+
 use super::{
     api::text,
     files,
@@ -56,18 +58,22 @@ pub fn run(action: &str, path: &str, content: &[u8]) -> Result<String, String> {
         "db-record" => database.read(|view| record(view, &request, &mut problem)),
         "db-save" => database.change(|changes| save(changes, &request, &mut problem)),
         "db-remove" => database.change(|changes| remove(changes, &request, &mut problem)),
+        "db-change" => {
+            database.change(|changes| structure::change(changes, &request, &mut problem))
+        }
         _ => return Err("the kernel does not know how to do it".into()),
     };
     let result = result.map_err(|error| problem.unwrap_or_else(|| explain(error)));
-    let what = match action {
-        "db-save" => "saved",
-        "db-remove" => "removed",
-        _ => return result,
-    };
     let table = text_of(&request, "table");
-    match &result {
-        Ok(_) => note!("admin", "{path}: record of \"{table}\" {what}"),
-        Err(error) => warning!("admin", "{path}: {error}"),
+    match (action, &result) {
+        ("db-save" | "db-remove" | "db-change", Err(error)) => warning!("admin", "{path}: {error}"),
+        ("db-save", _) => note!("admin", "{path}: record of \"{table}\" saved"),
+        ("db-remove", _) => note!("admin", "{path}: record of \"{table}\" removed"),
+        ("db-change", Ok(what)) => {
+            note!("admin", "{path}: table \"{table}\": {what}");
+            return Ok("{}".into());
+        }
+        _ => {}
     }
     result
 }
@@ -89,6 +95,8 @@ fn open(path: &str) -> Result<Database, String> {
 fn explain(error: Error) -> String {
     match error {
         Error::File(SystemError::Timeout) => "a program is using the database: try again".into(),
+        // There is no struct here.
+        Error::Definition(what) => what,
         error => text(error),
     }
 }
@@ -293,7 +301,8 @@ fn read_search(schema: &Schema, request: &Json, problem: &mut Problem) -> Result
     })
 }
 
-/// Some records of a search, after a position. `next` is where the following ones start, if there can be any.
+/// Some records of a search, after a position. `next` is where the following ones start, if there can be any; `first`
+/// and `last` are the positions of those that are here, to go on from them in any of the two directions.
 fn rows(view: &View, request: &Json, problem: &mut Problem) -> Result<String, Error> {
     let table = text_of(request, "table");
     let schema = view.schema(table)?;
@@ -305,15 +314,21 @@ fn rows(view: &View, request: &Json, problem: &mut Problem) -> Result<String, Er
     let end = timer::uptime_ms() + SEARCH_MS;
     let after = bytes_of(request, "after");
     let (mut rows, mut last, mut next) = (Vec::new(), None, None);
+    let mut ends: Option<(String, String)> = None;
     view.search(table, &search, after.as_deref(), &mut |found| {
         if last.is_some() && (rows.len() == max || timer::uptime_ms() >= end) {
             next = last.take();
             return Ok(false);
         }
-        last = Some(to_hex(found.position));
+        let position = to_hex(found.position);
+        last = Some(position.clone());
         let Some(row) = found.read()? else {
             return Ok(true);
         };
+        ends = Some((
+            ends.take().map_or(position.clone(), |(first, _)| first),
+            position,
+        ));
         let cells = json::list(row.iter().map(|value| match show(value, MAX_CELL) {
             None => "null".into(),
             Some((text, None)) => json::text(&text),
@@ -327,12 +342,15 @@ fn rows(view: &View, request: &Json, problem: &mut Problem) -> Result<String, Er
     })?;
     let index = view.order_of(table, &search)?;
     let index = index.and_then(|at| schema.definition.indexes.get(at));
+    let (first, last) = ends.unwrap_or_default();
     Ok(Object::new()
         .raw(
             "index",
             &index.map_or("null".into(), |index| json::text(&index.name)),
         )
         .raw("rows", &json::list(rows.into_iter()))
+        .text("first", &first)
+        .text("last", &last)
         .text("next", &next.unwrap_or_default())
         .end())
 }

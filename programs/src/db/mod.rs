@@ -4,6 +4,7 @@
 //!
 //! - `record`: the values of a record, as bytes; `key`: those of a key, as bytes that sort like them.
 //! - `tree`: sorted keys with their values, in as many trees as needed; `node`: a page of a tree.
+//! - `adapt`: tables for the structs of the programs; `structure`: changes to those of any file.
 //! - `pages`: pages and transactions; `free`: the pages that can be used again.
 //!
 //! Pages that are in use are never modified. A transaction writes its pages in free ones, and then the meta
@@ -39,6 +40,8 @@ mod query;
 pub mod record;
 #[doc(hidden)]
 pub mod schema;
+#[doc(hidden)]
+pub mod structure;
 mod table;
 #[doc(hidden)]
 pub mod tree;

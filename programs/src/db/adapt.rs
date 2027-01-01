@@ -50,17 +50,8 @@ fn wanted(name: &str, columns: &[Column]) -> Result<Definition, Error> {
     let mut key = Parts::default();
     let mut indexes: Vec<(&str, bool, Parts)> = Vec::new();
     for (at, column) in columns.iter().enumerate() {
-        let mut field = Field {
-            name: column.name().into(),
-            kind: column.kind,
-            is_nullable: column.is_nullable,
-            is_serial: false,
-            reference: None,
-            is_time: column.is_time,
-            default: None,
-            added: 1,
-            dropped: 0,
-        };
+        let mut field = Field::new(column.name(), column.kind);
+        (field.is_nullable, field.is_time) = (column.is_nullable, column.is_time);
         for mark in column.marks {
             match mark {
                 Mark::Key(choices) => key.add(at, choices),
@@ -162,9 +153,7 @@ fn adapt_fields(new: &mut Definition, wanted: &Definition) -> Result<(), Error> 
                 ));
             }
             if !is_added {
-                let next = new.version.checked_add(1);
-                let error = || Error::Definition("the table has changed too many times".into());
-                new.version = next.ok_or_else(error)?;
+                new.next_version()?;
                 is_added = true;
             }
             let mut field = field.clone();
@@ -235,16 +224,12 @@ impl Changes<'_> {
     pub(super) fn adapt(&mut self, name: &str, columns: &[Column]) -> Result<(), Error> {
         let wanted = wanted(name, columns)?;
         wanted.validate().map_err(Error::Definition)?;
-        let Some(mut table) = self.view().find_table(name)? else {
-            self.check_targets(&wanted)?;
-            let mut table = Table::new(wanted);
-            table.is_altered = true;
-            self.set_table(table);
-            return Ok(());
+        let Some(table) = self.view().find_table(name)? else {
+            return self.add_table(wanted);
         };
 
-        let old = table.schema.clone();
-        let mut new = old.definition.clone();
+        let old = &table.schema.definition;
+        let mut new = old.clone();
         rename(&mut new, &wanted, columns);
         if new.describe(&new.key) != wanted.describe(&wanted.key) {
             return Err(Error::Definition(
@@ -259,6 +244,28 @@ impl Changes<'_> {
             }
         }
         let (trees, dropped) = adapt_indexes(&mut new, &wanted, columns, &table.indexes);
+        self.alter(table, new, &trees, dropped)
+    }
+
+    /// The definition must be right, and there must be no table with its name.
+    pub(super) fn add_table(&mut self, definition: Definition) -> Result<(), Error> {
+        self.check_targets(&definition)?;
+        let mut table = Table::new(definition);
+        table.is_altered = true;
+        self.set_table(table);
+        Ok(())
+    }
+
+    /// Changes what a table is like. `trees` has those of the indexes, where the new ones have none, and `dropped`, those
+    /// of the indexes that are gone.
+    pub(super) fn alter(
+        &mut self,
+        mut table: Table,
+        new: Definition,
+        trees: &[Option<PageId>],
+        dropped: Vec<PageId>,
+    ) -> Result<(), Error> {
+        let old = table.schema.clone();
         if new == old.definition {
             return Ok(());
         }

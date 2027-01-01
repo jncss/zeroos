@@ -1,9 +1,5 @@
 /* ---------- The records of a database ---------- */
 
-/** Asks the board for something of the database in a file. */
-const askDatabase = async (path, action, request = {}) =>
-  JSON.parse(decoder.decode(await board.ask(action, [path], utf8(JSON.stringify(request)))));
-
 const TESTS = {
   contains: 'contains', starts: 'starts with', equal: 'is', different: 'is not', less: 'less than', 'up-to': 'up to', more: 'more than', from: 'from', null: 'is empty (null)', 'not-null': 'is not empty (null)',
 };
@@ -16,11 +12,6 @@ const testText = ({ field, test, shown }) => `${field} ${TESTS[test]}${hasValue(
 
 /** Asks for a condition that the records have to fulfil, or returns nothing. */
 async function askCondition(fields, old) {
-  const chooser = (options, value) => {
-    const element = h('select', {}, options.map(([key, text]) => h('option', { value: key }, text)));
-    if (value !== undefined) element.value = value;
-    return element;
-  };
   const field = chooser(fields.map(({ name }, i) => [i, name]), old && fields.findIndex(({ name }) => name === old.field));
   const holder = h('div', { class: 'form' });
   let test, input;

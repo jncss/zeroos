@@ -280,9 +280,9 @@ globalThis.steps = (() => {
       const ask = (action, request) => askDatabase('/shop.db', action, request);
       await open('Files');
       await press('shop.db', () => row('shop.db'));
-      await until('the tables', () => document.querySelector('h1').textContent === 'Database' && all('.logs aside button').length === 2);
+      await until('the tables', () => document.querySelector('h1').textContent === 'Database' && all('.logs aside button').length === 3);
       if (document.querySelector('nav [aria-current]').textContent !== 'Files') throw new Error('the menu does not show where it is');
-      await until('the clients', () => cells('1').length && document.querySelector('.tools').innerText.includes('records'));
+      await until('the clients', () => cells('1').length && document.querySelector('.pager').innerText.includes('records'));
       const before = all('tbody tr').length;
 
       // A new one, which is then changed, copied and removed.
@@ -361,14 +361,188 @@ globalThis.steps = (() => {
       write(inDialog().querySelector('textarea'), 'ÀNGE');
       await press('Show', inDialog);
       await until('only those', () => all('.chip')[0]?.textContent === 'name contains ÀNGE' && all('tbody tr').length === 1);
-      await press('Structure');
-      await until('the fields', () => document.querySelector('main').innerText.includes('numbered by itself'));
+
+      // Pages: with these there are 60 readings, and 50 of them in the first one.
+      for (let i = 0; i < 19; i++) {
+        await ask('db-save', { table: 'readings', new: true, values: { sensor: 'attic', at: String(i), client: String(1 + i % 2) } });
+      }
+      const inList = (name) => all('.logs aside button').find((element) => element.firstChild.textContent === name);
+      const pageIs = (text, count) => until(`"${text}"`, () => document.querySelector('.pager')?.innerText.includes(text) && all('tbody tr').length === count);
+      const shownRows = () => all('tbody tr').map((row) => row.innerText);
+      inList('readings').click();
+      await pageIs('1–50 of 60 records', 50);
+      const firstPage = shownRows();
+      if (!buttonIn(document, 'Last page') || buttonIn(document, 'Previous page')) throw new Error('the first page does not have the right buttons');
+      await press('Next page');
+      await pageIs('51–60 of 60 records', 10);
+      const lastPage = shownRows();
+      if (new Set([...firstPage, ...lastPage]).size !== 60 || buttonIn(document, 'Next page')) throw new Error('the pages do not have all the records');
+      await press('Previous page');
+      await pageIs('1–50 of 60 records', 50);
+      if (shownRows().join() !== firstPage.join()) throw new Error('the first page is not the same when going back');
+      await press('Last page');
+      await pageIs('51–60 of 60 records', 10);
+      if (shownRows().join() !== lastPage.join()) throw new Error('the last page is not the same');
+      const sizes = document.querySelector('.pager select');
+      sizes.value = '25';
+      sizes.dispatchEvent(new Event('change'));
+      await pageIs('1–25 of 60 records', 25);
+      await press('Last page');
+      await pageIs('51–60 of 60 records', 10);
+      await press('Previous page');
+      await pageIs('26–50 of 60 records', 25);
+      if (shownRows().join() !== firstPage.slice(25).join()) throw new Error('the page in the middle is not right');
+      await press('Read again');
+      await pageIs('26–50 of 60 records', 25);
+      await press('client');
+      await pageIs('1–25 of 60 records', 25);
+      const clients = () => all('tbody tr').map((row) => row.cells[5].innerText).join('');
+      if (!/^1+2*$/.test(clients())) throw new Error('it is not sorted by the client');
+      await press('client');
+      await until('the other order', () => /^2+1*$/.test(clients()));
+      inList('clients').click();
+      await until('the clients', () => cells('1').length);
       // What is not a database, or cannot be touched, is not opened as one.
       for (const [path, why] of [['/programs/hello.elf', 'protected'], ['/examples/hello.elf', 'not a database'], ['/none.db', 'not found'], ['/examples', 'not a file']]) {
         const error = await askDatabase(path, 'db-tables').then(() => null, (error) => error);
         if (!error?.message.includes(why)) throw new Error(`${path}: ${error?.message ?? 'it opens'}`);
       }
       if ((await board.json('files', '/')).some(({ name }) => name === 'none.db')) throw new Error('a database has been made');
+    },
+
+    /** Goes on from `database`: changes what the tables are like. */
+    async structure() {
+      const text = () => document.querySelector('main').innerText;
+      const shows = (what) => until(`"${what}"`, () => !inDialog() && text().includes(what));
+      const labelled = (name) => until(`"${name}"`, () => inDialog()?.querySelector(`[aria-label="${name}"]`));
+      const field = (name) => until(`the field "${name}"`, () => all('label', inDialog() ?? document.head).find((label) => label.firstChild.textContent.startsWith(name))?.querySelector('input, select, textarea'));
+      const choose = (select, name) => {
+        select.value = [...select.options].find((option) => option.text === name).value;
+        select.dispatchEvent(new Event('change'));
+      };
+      const rename = async (old, name, where = () => row(old)) => {
+        await press('Rename', where);
+        write(await field('New name'), name);
+        await press('Rename', inDialog);
+        await until(`"${name}"`, () => !inDialog() && text().includes(name));
+      };
+      const remove = async (name, done) => {
+        await press('Remove', () => row(name));
+        await press('Remove', inDialog);
+        await told(done);
+      };
+      const refused = async (what) => {
+        await until(`"${what}"`, () => inDialog()?.textContent.includes(what));
+        await press('Cancel', inDialog);
+      };
+      await press('Structure');
+      await shows('numbered by itself');
+
+      await press('New table');
+      write(await field('Name'), 'towns');
+      choose(await labelled('Type'), 'text');
+      write(await labelled('Name of the field'), 'code');
+      await press('Create', inDialog);
+      await told('Table created');
+      await until('the new table', () => text().includes('It has no index') && row('code')?.innerText.includes('key'));
+      await press('New table');
+      write(await field('Name'), 'towns');
+      await press('Create', inDialog);
+      await refused('There is already a table "towns"');
+
+      await press('Add field');
+      write(await field('Name'), 'people');
+      choose(await field('Type'), 'positive number');
+      write(await field('Value for'), '-1');
+      await press('Add', inDialog);
+      await until('that it is wrong', () => inDialog()?.textContent.includes('it must be from 0'));
+      write(await field('Value for'), '7');
+      await press('Add', inDialog);
+      await told('Field added');
+      await rename('people', 'inhabitants');
+      await press('Records');
+      await until('no records', () => text().includes('The table has no records'));
+      await press('Add');
+      write(await labelled('code'), 'Vic');
+      write(await labelled('inhabitants'), '47000');
+      await press('Add', inDialog);
+      await told('Record added');
+
+      // The clients that there are have this city, or none.
+      all('.logs aside button').find((element) => element.firstChild.textContent === 'clients').click();
+      await until('the clients', () => all('tbody tr').length > 1);
+      await press('Structure');
+      await press('Refer to another table', () => row('name'));
+      choose(await field('Table'), 'towns');
+      await press('Save', inDialog);
+      await refused('Some values of "name" are not in "towns"');
+      await press('Refer to another table', () => row('city'));
+      choose(await field('Table'), 'towns');
+      await press('Save', inDialog);
+      await told('Field changed');
+      await shows('refers to towns');
+      const tools = () => document.querySelector('.tools');
+      await rename('clients', 'customers', tools);
+
+      await press('Add index');
+      choose(await labelled('Field'), 'name');
+      choose(await labelled('Order'), 'descending, A = a = à');
+      await press('Another field', inDialog);
+      choose(inDialog().querySelectorAll('[aria-label="Field"]')[1], 'id');
+      (await field('Without repeated values')).click();
+      await press('Add', inDialog);
+      await told('Index added');
+      await until('the index', () => row('name_id'));
+      await rename('name_id', 'both');
+      if (!row('both').innerText.includes('name, descending, A = a = à + id')) throw new Error(`the index is ${row('both').innerText}`);
+      await remove('both', 'both has been removed');
+      await press('Remove', () => all('.part')[1] && [...all('tr', all('.part')[1])].find((row) => row.cells[0].innerText === 'city'));
+      await press('Remove', inDialog);
+      await told('it needs an index');
+
+      // What others refer to stays, until they no longer do.
+      const table = async (name) => {
+        all('.logs aside button').find((element) => element.firstChild.textContent === name).click();
+        await until(`the table "${name}"`, () => document.querySelector('.logs aside [aria-current]')?.firstChild.textContent === name);
+      };
+      await table('towns');
+      await press('Empty', tools);
+      await press('Empty', inDialog);
+      await told('There are records that refer to it in customers.city');
+      await table('customers');
+      await press('Remove', () => row('city'));
+      await until('that the index goes too', () => inDialog()?.textContent.includes('the index city is removed too'));
+      await press('Remove', inDialog);
+      await told('city has been removed');
+      await until('no city', () => !row('city'));
+      await table('towns');
+      await press('Empty', tools);
+      await press('Empty', inDialog);
+      await told('towns is empty');
+
+      // Whole numbers can be seen as dates.
+      await press('Add field');
+      write(await field('Name'), 'since');
+      choose(await field('Type'), 'whole number');
+      await press('Add', inDialog);
+      await told('Field added');
+      await press('Show as dates', () => row('since'));
+      await told('Field changed');
+      await until('the dates', () => row('since').cells[1].innerText === 'date');
+
+      for (const name of ['readings', 'customers', 'towns']) {
+        await table(name);
+        await press('Remove', tools);
+        await until('how many it has', () => /It has \d+ records/.test(inDialog()?.textContent));
+        await press('Remove', inDialog);
+        await told(`${name} has been removed`);
+      }
+      await shows('The database has no tables');
+      await press('New table');
+      write(await field('Name'), 'last');
+      await press('Create', inDialog);
+      await told('Table created');
+      await until('its key', () => row('id')?.innerText.includes('numbered by itself'));
     },
 
     async settings() {

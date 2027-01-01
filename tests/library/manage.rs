@@ -4,6 +4,7 @@ use super::{
     db::{
         Database, Error, Value, View, checksum,
         manage::{Order, Search, Test, simplified},
+        structure::IndexField,
     },
     db_tests::{Random, file},
     time::Time,
@@ -371,5 +372,21 @@ fn damaged_files_do_not_stop_it() {
             let key = changes.save_row("shops", None, row)?;
             changes.remove_row("shops", &key)
         });
+        let _ = match random.below(7) {
+            0 => db.change(|changes| changes.drop_table("sales")),
+            1 => db.change(|changes| changes.clear_table("shops")),
+            2 => db.change(|changes| changes.rename_table("shops", "other")),
+            3 => db.change(|changes| changes.drop_field("sales", "shop")),
+            4 => db.change(|changes| changes.rename_field("sales", "name", "who")),
+            5 => db.change(|changes| changes.drop_index("sales", "amount_name")),
+            _ => {
+                let field = IndexField {
+                    name: "since".into(),
+                    is_descending: false,
+                    is_text: false,
+                };
+                db.change(|changes| changes.add_index("sales", "since", false, &[field]))
+            }
+        };
     }
 }

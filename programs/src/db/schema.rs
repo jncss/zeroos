@@ -76,6 +76,21 @@ pub struct Index {
 }
 
 impl Field {
+    /// One without anything special, as those that a new table has.
+    pub fn new(name: &str, kind: Kind) -> Self {
+        Self {
+            name: name.into(),
+            kind,
+            is_nullable: false,
+            is_serial: false,
+            reference: None,
+            is_time: false,
+            default: None,
+            added: 1,
+            dropped: 0,
+        }
+    }
+
     /// The default value is saved in this way.
     fn default_layout(&self) -> Layout {
         let field = record::Field {
@@ -108,6 +123,14 @@ impl Definition {
     pub fn field(&self, name: &str) -> Option<usize> {
         let is_it = |field: &Field| field.dropped == 0 && field.name == name;
         self.fields.iter().position(is_it)
+    }
+
+    /// Before adding or dropping fields: the records that there are stay with the version before.
+    pub fn next_version(&mut self) -> Result<(), Error> {
+        let next = self.version.checked_add(1);
+        let error = || Error::Definition("the table has changed too many times".into());
+        self.version = next.ok_or_else(error)?;
+        Ok(())
     }
 
     /// The fields of a key, in a way that can be compared with those of another definition.
@@ -182,7 +205,7 @@ impl Definition {
             if field.dropped == 0 {
                 check_name(&reference.table)?;
                 // Otherwise, all the records would have to be read to remove one of the other table.
-                if !self.keys().any(|parts| leads(parts, at)) {
+                if !self.is_indexed(at) {
                     let name = &field.name;
                     return Err(format!(
                         "the field \"{name}\" refers to another table: it needs an index"
@@ -191,6 +214,11 @@ impl Definition {
             }
         }
         Ok(())
+    }
+
+    /// Whether the records with each value of a field are together in some index, or in the table.
+    pub fn is_indexed(&self, field: usize) -> bool {
+        self.keys().any(|parts| leads(parts, field))
     }
 
     fn keys(&self) -> impl Iterator<Item = &[Part]> {

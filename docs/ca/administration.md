@@ -61,12 +61,20 @@ ser la d'un programa, a `/data`, o qualsevol altra que hagi fet goisam:
   uns quants filtres alhora.
 - Prem un registre per veure'l sencer, canviar-lo, copiar-lo o esborrar-lo. Des d'allà també pots anar al registre a què es
   refereix, i als que s'hi refereixen.
-- "Structure" ensenya els camps i els índexs, que aquí no es poden canviar.
+- Els registres surten en pàgines, i la placa només llegeix els de la que es veu: triga el mateix amb deu registres que amb
+  cent mil. En una taula gran, "Count all" diu quants n'hi ha, i llavors també es pot anar a l'última pàgina.
+- "Structure" ensenya els camps i els índexs, per afegir-ne, canviar-los el nom o esborrar-los, i per dir a quina taula es
+  refereix un camp. També s'hi creen taules, se'ls canvia el nom, es buiden i s'esborren.
 
 Mentrestant, els programes poden continuar fent servir la base de dades: fan torns amb la pàgina. Cada canvi es desa a la targeta de
 seguida, tot o res, i no es pot desfer. Si un programa ha canviat un registre després que l'obrissis, el teu no s'hi desa a sobre. La
 clau d'un registre no es pot canviar: copia'l, i esborra el vell. Amb un registre se'n van els que s'hi refereixen en cascada, 5.000 com
 a màxim. Les dates són en temps universal (UTC). Del que fa més de 96 KiB només se'n veu una part, i es queda com està.
+
+L'estructura té alguns límits. La clau d'una taula i el tipus d'un camp es trien quan es creen, i després no canvien. Un camp que es
+refereix a una altra taula necessita un índex, que s'afegeix si no hi és, i tots els seus valors ja han de ser a l'altra taula. Amb un
+camp se'n van els índexs que només el tenen a ell. Crear un índex en una taula gran triga uns segons, i un programa que mentrestant
+vulgui fer servir la base de dades pot deixar d'esperar, al cap de 10 segons.
 
 "Rename" i "Remove" són a "Programs", per als que no estan en marxa. Un programa amb un altre nom conserva
 el que ha desat, i la configuració i les tasques de "Schedule" canvien amb ell. Si s'esborra o es mou a una

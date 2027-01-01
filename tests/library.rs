@@ -33,6 +33,8 @@ mod mqtt;
 mod server;
 #[path = "library/servers.rs"]
 mod server_tests;
+#[path = "library/structure.rs"]
+mod structure_tests;
 #[path = "library/tables.rs"]
 mod table_tests;
 #[path = "../programs/src/tls/mod.rs"]

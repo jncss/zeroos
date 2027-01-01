@@ -60,12 +60,20 @@ of a program, in `/data`, or any other that goisam has made:
   be used at once.
 - Press a record to see all of it, change it, copy it or remove it. From there you can also go to the record that it refers
   to, and to those that refer to it.
-- "Structure" shows the fields and the indexes, which cannot be changed here.
+- The records are in pages, and the board only reads those of the page that is seen: it takes the same with ten records
+  as with a hundred thousand. In a large table, "Count all" tells how many there are, and then the last page can be seen too.
+- "Structure" shows the fields and the indexes, to add, rename or remove them, and to tell which table a field refers to.
+  Tables are made, renamed, emptied and removed there too.
 
 The programs can go on using the database meanwhile: they take turns with the page. Each change is saved on the card at once,
 whole or not at all, and cannot be undone. If a program has changed a record since you opened it, yours is not saved over it. The key
 of a record cannot be changed: copy it, and remove the old one. With a record go those that refer to it in cascade, 5,000 at
 most. Dates are in universal time (UTC). What is longer than 96 KiB can only be seen in part, and is kept as it is.
+
+The structure has some limits. The key of a table and the type of a field are chosen when they are made, and do not change
+later. A field that refers to another table needs an index, which is added if it is missing, and all its values must
+already be there. With a field go the indexes that only have it. An index in a large table takes some seconds to be made, and
+a program that wants to use the database meanwhile may give up waiting, after 10 seconds.
 
 "Rename" and "Remove" are in "Programs", for those that are not running. A program with another name keeps what
 it has saved, and the settings and the jobs of "Schedule" change with it. If it is removed or moved to

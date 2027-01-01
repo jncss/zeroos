@@ -65,7 +65,8 @@ const board = {
   },
 
   /** Asks for something. The answer is made of bytes. */
-  async ask(action, parameters = [], content = new Uint8Array(0), isRetry = false) {
+  /** `limit` is how long it can take, in milliseconds. */
+  async ask(action, parameters = [], content = new Uint8Array(0), limit = 60000, isRetry = false) {
     const session = this.session;
     if (!session) throw new Failure('signed-out', 'You have to sign in');
     const count = ++session.count;
@@ -73,11 +74,11 @@ const board = {
     applyMask(session.mask, 0, count, body);
     const signature = hex(session.sign(utf8(`request\n${action}\n${count}\n`), body));
     const headers = { 'X-Session': session.number, 'X-Count': count, 'X-Signature': signature };
-    const answer = await request(`/api/${action}`, { method: 'POST', headers, body }, 60000);
+    const answer = await request(`/api/${action}`, { method: 'POST', headers, body }, limit);
     if (answer.code === 401 && !isRetry && this.identity) {
       // The board has restarted, or the session has not been used for some time.
       if (this.session === session) await this.signInAgain();
-      return this.ask(action, parameters, content, true);
+      return this.ask(action, parameters, content, limit, true);
     }
     if (answer.code === 401) throw new Failure('signed-out', 'The session has ended');
     const expected = hex(session.sign(utf8(`answer\n${answer.code}\n${count}\n`), answer.content));
