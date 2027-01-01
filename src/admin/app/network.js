@@ -6,6 +6,7 @@ const NETWORK_TOOLS = {
   ping: ['Ping', 'Whether somebody answers, and how long they take', pingTool],
   route: ['Traceroute', 'The routers on the way to somewhere', routeTool],
   names: ['Name lookup', 'What the name servers know about a name or an address', lookupTool],
+  port: ['Port', 'Whether a device accepts connections on a port', portTool],
   devices: ['Devices', 'Who there is on the local network', devicesTool],
   arp: ['ARP table', 'The devices that the board has talked to lately', neighborsTool],
 };
@@ -219,4 +220,44 @@ function lookupTool(view, target) {
   view.main.append(holder);
   if (target) form.requestSubmit();
   else host.focus();
+}
+
+/** What usually attends to each one. */
+const USUAL_PORTS = { 21: 'FTP', 22: 'SSH', 25: 'mail', 53: 'names', 80: 'web', 443: 'https', 445: 'shared folders', 554: 'cameras', 631: 'printers', 1883: 'MQTT', 3306: 'MySQL', 3389: 'remote desktop',
+  5432: 'PostgreSQL', 5900: 'VNC', 8080: 'web', 9100: 'printers' };
+
+function portTool(view, target) {
+  const MAX_ROWS = 50;
+  const OUTCOMES = {
+    open: ['open', 'good', 'Something accepts connections'],
+    closed: ['closed', 'bad', 'The device is there, but nothing attends to this port'],
+    silence: ['no answer', 'warn', 'The device is off, or something does not let the connection through'],
+  };
+  const host = hostInput('', 'example.com or 192.168.1.1');
+  const port = h('input', { type: 'number', min: 1, max: 65535, required: true, placeholder: '80', list: 'usual-ports' });
+  /** It can come with the port, such as `http://zeroos.local:88/`. */
+  const fill = (text) => {
+    const [, name, number] = text.trim().match(/^((?:[a-z]+:\/\/)?[^/?#:]+):(\d+)(?:[/?#].*)?$/i) ?? [, text];
+    host.value = name;
+    if (number) port.value = number;
+  };
+  host.addEventListener('change', () => fill(host.value));
+  fill(target);
+  const rows = [], holder = h('div', {});
+  const form = toolForm(view, 'Check', 'play', [labelled('Name or address', host), labelled('Port', port),
+    h('datalist', { id: 'usual-ports' }, Object.entries(USUAL_PORTS).map(([number, what]) => h('option', { value: number }, what)))], async () => {
+    const name = hostOf(host.value), number = Number(port.value);
+    const { address } = await board.json('net-resolve', name);
+    const { outcome, time } = await board.json('net-connect', address, number);
+    if (view.isOver) return;
+    const [state, kind, meaning] = OUTCOMES[outcome];
+    rows.unshift(h('tr', {}, h('td', {}, h('div', { class: 'name' }, name), name !== address && h('div', { class: 'mono muted small' }, address)),
+      h('td', {}, h('div', {}, number), USUAL_PORTS[number] && h('div', { class: 'muted small' }, USUAL_PORTS[number])),
+      h('td', {}, badge(state, kind), h('div', { class: 'muted small' }, meaning)), h('td', { class: 'right nowrap wide-only' }, outcome === 'silence' ? '—' : milliseconds(time))));
+    rows.length = Math.min(rows.length, MAX_ROWS);
+    holder.replaceChildren(card('Results', null, table(['Device', 'Port', 'Result', ['Time', 'right wide-only']], rows)));
+  });
+  view.main.append(holder);
+  if (target && port.value) form.requestSubmit();
+  else (target ? port : host).focus();
 }

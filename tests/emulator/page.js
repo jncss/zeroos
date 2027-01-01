@@ -673,6 +673,29 @@ globalThis.steps = (() => {
       await press('Look up', () => document.querySelector('main form'));
       await told('The name does not exist');
 
+      await tab('Port');
+      const knock = async (host, port, ...texts) => {
+        const before = rows().length;
+        await fill('Name or address', host);
+        // As when going to the next field.
+        document.querySelector('main label input').dispatchEvent(new Event('change'));
+        if (port) await fill('Port', port);
+        await press('Check', () => document.querySelector('main form'));
+        const [row] = await until(`the answer of ${host}`, () => rows().length > before && rows());
+        if (!texts.every((text) => row.join('\n').includes(text))) throw new Error(`${host}: ${row.join()}`);
+        await until('that it has finished', () => buttonIn(document.querySelector('main form'), 'Check'));
+      };
+      // The port can come with the name.
+      await knock('http://zeroos-emulator.local:88/', '', 'zeroos-emulator.local\n127.0.0.1', '88', 'open', 'ms');
+      await knock('192.168.77.1', '22', '22\nSSH', 'closed', 'nothing attends');
+      await knock('9.9.9.9', '443', 'no answer', '—');
+      await fill('Name or address', 'missing.test');
+      await press('Check', () => document.querySelector('main form'));
+      await told('The name does not exist');
+      if (rows().length !== 3) throw new Error(`the results are ${rows().join('\n')}`);
+      location.hash = '#network/port/192.168.77.50:88';
+      await until('the port of the address', () => rows().length === 1 && rows()[0].join().includes('open'));
+
       await tab('Devices');
       await shown('Press “Scan”');
       await press('Scan');

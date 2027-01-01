@@ -18,7 +18,7 @@ altre port, de l'1 al 49151, hi ha `admin.port`. Sense usuari i contrasenya no h
 | Schedule | El que la placa fa sola a certes hores: mira [Tasques programades](schedule.md) |
 | Files    | Pujar, baixar, editar, canviar de nom, copiar, moure i esborrar fitxers                  |
 | Wi-Fi    | La connexió actual i les xarxes properes                                                 |
-| Network  | Diagnòstic, ping, traceroute, consulta de noms, i qui hi ha a la xarxa local             |
+| Network  | Diagnòstic, ping, traceroute, noms, ports, i els aparells de la xarxa local              |
 | Settings | `settings.txt`, com a formulari o com a text                                             |
 | Update   | Instal·lar un kernel i programes                                                         |
 | Backup   | Una còpia del que és teu a la targeta, en un sol fitxer, i recuperar-la                  |
@@ -102,6 +102,8 @@ petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja 
 - **Traceroute** ensenya els encaminadors que hi ha fins a un lloc. Els que no responen surten sense nom.
 - **Name lookup** pregunta al servidor de noms, o a un altre, per un nom o una adreça: les seves adreces, els servidors de
   correu, els textos, etc.
+- **Port** diu si un aparell accepta connexions en un port TCP: obert, tancat o sense resposta, que sol voler dir que
+  l'aparell està apagat o que hi ha un tallafoc pel mig. Un port obert no diu quin programa l'atén.
 - **Devices** pregunta per totes les adreces de la xarxa local, i així també troba els aparells que no responen als pings, amb la seva
   adreça MAC i, si es pot saber, el nom. Hi poden faltar mòbils adormits. En una xarxa de més de
   1.024 adreces només busca les més properes a la placa, i en moltes xarxes de convidats només troba el router.

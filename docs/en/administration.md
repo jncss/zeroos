@@ -18,7 +18,7 @@ port, from 1 to 49151, there is `admin.port`. Without a user and a password ther
 | Schedule | What the board does by itself at certain times: see [Schedule](schedule.md)   |
 | Files    | Uploading, downloading, editing, renaming, copying, moving, removing files  |
 | Wi-Fi    | The current connection, and the networks nearby                             |
-| Network  | Diagnosis, ping, traceroute, names, and who there is on the local network   |
+| Network  | Diagnosis, ping, traceroute, names, ports, devices of the local network     |
 | Settings | `settings.txt`, as a form or as text                                        |
 | Update   | Installing a kernel and programs                                            |
 | Backup   | A copy of what is yours on the card, in a single file, and putting it back  |
@@ -101,6 +101,8 @@ one go: the one on its way arrives, and those after it are not sent.
 - **Traceroute** shows the routers on the way to a place. Those that do not answer are left without a name.
 - **Name lookup** asks the name server, or another one, about a name or an address: its addresses, mail servers,
   texts, and so on.
+- **Port** says whether a device accepts connections on a TCP port: open, closed, or no answer, which usually means that the
+  device is off or that a firewall is in the way. An open port does not say which program attends to it.
 - **Devices** asks for every address of the local network, which also finds those that do not answer to pings, with their MAC
   address and, if it can be known, their name. Sleeping phones may be missing. In a network larger than
   1,024 addresses, only those closest to the board are searched, and in many guest networks only the router is found.
