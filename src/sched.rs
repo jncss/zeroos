@@ -318,6 +318,15 @@ pub fn must_leave() -> bool {
     })
 }
 
+/// The program that the current task is running, as in `TaskInfo::program`.
+pub fn current_program() -> usize {
+    with_scheduler(|scheduler| {
+        let current = scheduler.cores[smp::core_id()].current;
+        // SAFETY: if there is one, it is alive because it is running.
+        unsafe { current.as_ref() }.map_or(0, |task| task.must_leave as usize)
+    })
+}
+
 /// What is known about a task, for whoever manages the board.
 pub struct TaskInfo {
     pub number: u64,

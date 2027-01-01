@@ -391,6 +391,15 @@ pub fn all() -> Result<Vec<Info>, String> {
     })
 }
 
+/// Name of the program with this `Group::mark`, which must be running.
+pub fn with_mark(mark: usize) -> Option<String> {
+    STARTED.with(|programs| {
+        let mut programs = programs.iter();
+        let program = programs.find(|program| program.group.mark() == mark)?;
+        Some(program.name.clone())
+    })
+}
+
 /// One line for each program, with these fields separated by tabs: name; `startup` if it starts
 /// with the board; state; for how many seconds; how many times it has failed; how many programs
 /// started by it are running; and how it ended or, if it is `held`, what it waits for.

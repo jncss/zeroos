@@ -7,6 +7,7 @@ const NETWORK_TOOLS = {
   route: ['Traceroute', 'The routers on the way to somewhere', routeTool],
   names: ['Name lookup', 'What the name servers know about a name or an address', lookupTool],
   port: ['Port', 'Whether a device accepts connections on a port', portTool],
+  connections: ['Connections', 'Who the board is connected to, and which program it is', connectionsTool],
   devices: ['Devices', 'Who there is on the local network', devicesTool],
   arp: ['ARP table', 'The devices that the board has talked to lately', neighborsTool],
 };

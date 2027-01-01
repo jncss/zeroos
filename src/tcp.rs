@@ -915,9 +915,44 @@ impl Owned {
         self.is_pending && self.id == listener && self.connection.state == State::Open
     }
 
+    fn info(&self) -> Info {
+        let connection = &self.connection;
+        let state = match connection.state {
+            State::Requesting | State::Opening => "opening",
+            State::Open if self.is_pending => "pending",
+            State::Open if connection.is_closing => "closing",
+            State::Open if connection.is_finished => "left",
+            State::Open => "open",
+            State::Finished => "finished",
+            State::Closed => "lost",
+        };
+        Info {
+            id: self.id,
+            port: connection.port,
+            remote: connection.remote,
+            state,
+            received: connection.received(),
+            outgoing: connection.outgoing.len(),
+        }
+    }
+
     fn is_needed(&self) -> bool {
         self.connection.state != State::Closed || !self.is_released && !self.is_pending
     }
+}
+
+/// What is known about a connection, for whoever manages the board.
+pub struct Info {
+    /// The one given to `open` or `take` or, if it is pending, that of the listener.
+    pub id: u64,
+    /// The one of the board.
+    pub port: u16,
+    pub remote: (Ipv4Addr, u16),
+    pub state: &'static str,
+    /// Bytes that the program has not read yet.
+    pub received: usize,
+    /// Bytes that the other end has not acknowledged yet.
+    pub outgoing: usize,
 }
 
 /// Port where a program accepts connections.
@@ -947,6 +982,11 @@ impl Connections {
         let mut owned = self.owned.iter_mut();
         let found = owned.find(|owned| owned.id == id)?;
         Some(&mut found.connection)
+    }
+
+    /// All of them, from the oldest one.
+    pub fn list(&self) -> impl Iterator<Item = Info> {
+        self.owned.iter().map(Owned::info)
     }
 
     /// Accepts connections to a port, which must be free, until `unlisten` is called. `id` must

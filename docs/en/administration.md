@@ -18,7 +18,7 @@ port, from 1 to 49151, there is `admin.port`. Without a user and a password ther
 | Schedule | What the board does by itself at certain times: see [Schedule](schedule.md)   |
 | Files    | Uploading, downloading, editing, renaming, copying, moving, removing files  |
 | Wi-Fi    | The current connection, and the networks nearby                             |
-| Network  | Diagnosis, ping, traceroute, names, ports, devices of the local network     |
+| Network  | Diagnosis, ping, traceroute, names, ports, connections, local devices       |
 | Settings | `settings.txt`, as a form or as text                                        |
 | Update   | Installing a kernel and programs                                            |
 | Backup   | A copy of what is yours on the card, in a single file, and putting it back  |
@@ -103,6 +103,8 @@ one go: the one on its way arrives, and those after it are not sent.
   texts, and so on.
 - **Port** says whether a device accepts connections on a TCP port: open, closed, or no answer, which usually means that the
   device is off or that a firewall is in the way. An open port does not say which program attends to it.
+- **Connections** shows who the board is connected to now over TCP, with which program and since when, and the ports open on the
+  board. If a program does not read or attend to somebody, it says so. Those of the kernel, such as this page, are under "ZeroOS".
 - **Devices** asks for every address of the local network, which also finds those that do not answer to pings, with their MAC
   address and, if it can be known, their name. Sleeping phones may be missing. In a network larger than
   1,024 addresses, only those closest to the board are searched, and in many guest networks only the router is found.

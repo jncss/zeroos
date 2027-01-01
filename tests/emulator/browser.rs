@@ -71,13 +71,21 @@ pub fn page(directory: &str) -> Check {
 /// Apart from the rest, so that both can be done at once.
 pub fn network(directory: &str) -> Check {
     let browser = find().ok_or(MISSING)?;
-    let router = Router::start(&[ADMIN], &[]);
-    let card = new_card(directory, &format!("{NAME}{ACCOUNT}"));
+    let router = Router::start(&[ADMIN, 8080, 8082], &[]);
+    let card = new_card(directory, &format!("{NAME}{ACCOUNT}programs.startup=chat,web\n"));
+    for name in ["chat", "web"] {
+        let file = format!("build/examples/{name}.elf");
+        copy(&card, &file, &format!("programs/{name}.elf"));
+    }
     let mut board = Board::start_with_network(directory, &card, &router);
     board.wait(20, "net", "name zeroos-emulator.local")?;
     let mut browser = Browser::start(browser, directory, &router.address(ADMIN))?;
     browser.open(&format!("http://{HOST}:{ADMIN}/"))?;
     browser.run("signIn('somebody', 'made-up password', 'Overview')")?;
+    let visits = [8082, 8080, 8080].map(|port| TcpStream::connect(router.address(port)).unwrap());
+    browser.run("connections()")?;
+    drop(visits);
+    browser.run("noConnections()")?;
     browser.run("network()")?;
     browser.run("signOut()")?;
     board.expect_not("FATAL ")

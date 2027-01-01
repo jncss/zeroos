@@ -18,7 +18,7 @@ altre port, de l'1 al 49151, hi ha `admin.port`. Sense usuari i contrasenya no h
 | Schedule | El que la placa fa sola a certes hores: mira [Tasques programades](schedule.md) |
 | Files    | Pujar, baixar, editar, canviar de nom, copiar, moure i esborrar fitxers                  |
 | Wi-Fi    | La connexió actual i les xarxes properes                                                 |
-| Network  | Diagnòstic, ping, traceroute, noms, ports, i els aparells de la xarxa local              |
+| Network  | Diagnòstic, ping, traceroute, noms, ports, connexions i aparells de la xarxa local       |
 | Settings | `settings.txt`, com a formulari o com a text                                             |
 | Update   | Instal·lar un kernel i programes                                                         |
 | Backup   | Una còpia del que és teu a la targeta, en un sol fitxer, i recuperar-la                  |
@@ -104,6 +104,8 @@ petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja 
   correu, els textos, etc.
 - **Port** diu si un aparell accepta connexions en un port TCP: obert, tancat o sense resposta, que sol voler dir que
   l'aparell està apagat o que hi ha un tallafoc pel mig. Un port obert no diu quin programa l'atén.
+- **Connections** ensenya amb qui està connectada ara la placa per TCP, amb quin programa i des de quan, i els ports oberts a la
+  placa. Si un programa no llegeix o no atén algú, ho diu. Les del kernel, com aquesta pàgina, surten amb el nom "ZeroOS".
 - **Devices** pregunta per totes les adreces de la xarxa local, i així també troba els aparells que no responen als pings, amb la seva
   adreça MAC i, si es pot saber, el nom. Hi poden faltar mòbils adormits. En una xarxa de més de
   1.024 adreces només busca les més properes a la placa, i en moltes xarxes de convidats només troba el router.

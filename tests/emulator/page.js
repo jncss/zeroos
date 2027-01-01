@@ -581,6 +581,28 @@ globalThis.steps = (() => {
       for (const file of ['my stock.db', 'empty.db']) await board.json('remove', `/shared/${file}`);
     },
 
+    /** Somebody is in the chat, and two are at the web without asking for anything: it gets tired of them. */
+    async connections() {
+      await open('Network');
+      await press('Connections', () => document.querySelector('.tabs'));
+      const rows = (place) => [...all('main section')[place]?.querySelectorAll('tbody tr') ?? []].map((row) => [...row.cells].map((cell) => cell.innerText.trim()));
+      const tired = 'web\ncomes in by port 8080,closing\nThe program has finished, but the other end has not';
+      const expected = ['chat\ncomes in by port 8082,open', tired, tired];
+      const found = () => rows(0).filter(([program]) => !program.startsWith('ZeroOS')).map(([program, , state]) => [program, state].join()).sort();
+      await until('the connections of the programs', () => found().join('|') === expected.join('|'));
+      await until('the name of the router', () => rows(0)[0][1] === '192.168.77.1\nrouter.home · gateway');
+      if (!rows(0).some(([program]) => program === 'ZeroOS\ncomes in by port 88')) throw new Error('this page is not there');
+      const ports = rows(1).map((cells) => cells.slice(0, 2).join()).join('|');
+      if (ports !== '88,ZeroOS|8080,web|8082,chat') throw new Error(`the ports are ${ports}`);
+      const { connections } = await board.json('net-connections');
+      const chat = connections.find(({ program }) => program === 'chat');
+      if (chat.port !== 8082 || !chat.incoming || chat.seconds > 60 || chat.unread) throw new Error(JSON.stringify(chat));
+    },
+
+    async noConnections() {
+      await until('that they have left', () => !all('main section')[0].innerText.match(/chat|web/) && all('main section')[0].innerText.includes('finished in the last minute'));
+    },
+
     async network() {
       const tab = async (name) => {
         await press(name, () => document.querySelector('.tabs'));

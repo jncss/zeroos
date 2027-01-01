@@ -18,7 +18,7 @@ otro puerto, del 1 al 49151, está `admin.port`. Sin usuario y contraseña no ha
 | Schedule | Lo que la placa hace sola a ciertas horas: mira [Tareas programadas](schedule.md) |
 | Files    | Subir, bajar, editar, cambiar de nombre, copiar, mover y borrar archivos                  |
 | Wi-Fi    | La conexión actual y las redes cercanas                                                   |
-| Network  | Diagnóstico, ping, traceroute, nombres, puertos, y los aparatos de la red local           |
+| Network  | Diagnóstico, ping, traceroute, nombres, puertos, conexiones y aparatos de la red local    |
 | Settings | `settings.txt`, como formulario o como texto                                              |
 | Update   | Instalar un kernel y programas                                                            |
 | Backup   | Una copia de lo que es tuyo en la tarjeta, en un solo archivo, y recuperarla              |
@@ -105,6 +105,8 @@ se envían.
   correo, los textos, etc.
 - **Port** dice si un aparato acepta conexiones en un puerto TCP: abierto, cerrado o sin respuesta, que suele querer decir que
   el aparato está apagado o que hay un cortafuegos por medio. Un puerto abierto no dice qué programa lo atiende.
+- **Connections** enseña con quién está conectada ahora la placa por TCP, con qué programa y desde cuándo, y los puertos abiertos en la
+  placa. Si un programa no lee o no atiende a alguien, lo dice. Las del kernel, como esta página, salen con el nombre "ZeroOS".
 - **Devices** pregunta por todas las direcciones de la red local, y así también encuentra los aparatos que no responden a los pings, con su
   dirección MAC y, si se puede saber, el nombre. Pueden faltar móviles dormidos. En una red de más de
   1.024 direcciones solo busca las más cercanas a la placa, y en muchas redes de invitados solo encuentra el router.

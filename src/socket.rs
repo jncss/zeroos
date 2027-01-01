@@ -28,24 +28,89 @@ const MAX_NAMES: usize = 64;
 static NETWORK: Mutex<Network> = Mutex::new(Network {
     host: None,
     ports: Vec::new(),
+    sockets: Vec::new(),
     names: Vec::new(),
 });
 
 struct Network {
     /// It is only there while the board is connected to the Wi-Fi network.
     host: Option<Host>,
-    /// Identifier of each `Listener`, and its port. They are still there without a network, so
-    /// that programs do not have to do anything when it comes back.
-    ports: Vec<(u64, u16)>,
+    /// Each `Listener`, and its port. They are still there without a network, so that programs do
+    /// not have to do anything when it comes back.
+    ports: Vec<(Owner, u16)>,
+    /// Each `Socket`.
+    sockets: Vec<Owner>,
     /// The same for each `Name`.
     names: Vec<(u64, String)>,
+}
+
+/// Who has a `Listener` or a `Socket`.
+#[derive(Clone, Copy)]
+struct Owner {
+    id: u64,
+    /// `sched::TaskInfo::program`, which is that of a program that is still running.
+    program: usize,
+    /// Since when, in milliseconds since the board started.
+    since: u64,
+}
+
+impl Owner {
+    /// The current task.
+    fn new(id: u64) -> Self {
+        Self {
+            id,
+            program: sched::current_program(),
+            since: timer::uptime_ms(),
+        }
+    }
+}
+
+/// What is known about a port where connections are accepted, for whoever manages the board.
+pub struct PortInfo {
+    pub port: u16,
+    /// `sched::TaskInfo::program` of the program that attends to it.
+    pub program: usize,
+}
+
+/// The same, for a connection.
+pub struct SocketInfo {
+    pub connection: tcp::Info,
+    /// The same as in `PortInfo`. `None` if the program has already left it and it cannot be known.
+    pub program: Option<usize>,
+    /// When the program took it, in milliseconds since the board started, if it still has it.
+    pub since: Option<u64>,
+}
+
+/// The ports where connections are accepted, and all the connections.
+pub fn list() -> (Vec<PortInfo>, Vec<SocketInfo>) {
+    NETWORK.with(|network| {
+        let ports = network.ports.iter().map(|&(owner, port)| PortInfo {
+            port,
+            program: owner.program,
+        });
+        let info = |connection: tcp::Info| {
+            let mut sockets = network.sockets.iter();
+            let owner = sockets.find(|owner| owner.id == connection.id);
+            let mut ports = network.ports.iter();
+            let port = ports.find(|(_, port)| *port == connection.port);
+            SocketInfo {
+                program: owner
+                    .or(port.map(|(owner, _)| owner))
+                    .map(|owner| owner.program),
+                since: owner.map(|owner| owner.since),
+                connection,
+            }
+        };
+        let connections = network.host.iter().flat_map(Host::connections).map(info);
+        (ports.collect(), connections.collect())
+    })
 }
 
 /// Makes the network available to the programs.
 pub fn start(mut host: Host) {
     NETWORK.with(|network| {
-        for &(id, port) in &network.ports {
-            host.listen(id, port);
+        for &(owner, port) in &network.ports {
+            host.listen(owner.id, port);
         }
         for (id, name) in &network.names {
             host.add_name(*id, name.clone());
@@ -156,7 +221,7 @@ pub struct Listener {
 impl Drop for Listener {
     fn drop(&mut self) {
         NETWORK.with(|network| {
-            network.ports.retain(|&(id, _)| id != self.id);
+            network.ports.retain(|(owner, _)| owner.id != self.id);
             if let Some(host) = &mut network.host {
                 host.unlisten(self.id);
             }
@@ -170,12 +235,13 @@ impl Listener {
         if !(1..tcp::FIRST_FREE_PORT).contains(&port) {
             return Err(Error::Invalid);
         }
+        let id = new_id();
+        let owner = Owner::new(id);
         NETWORK.with(|network| {
             if network.ports.iter().any(|&(_, used)| used == port) {
                 return Err(Error::InUse);
             }
-            let id = new_id();
-            network.ports.push((id, port));
+            network.ports.push((owner, port));
             if let Some(host) = &mut network.host {
                 host.listen(id, port);
             }
@@ -188,7 +254,7 @@ impl Listener {
         let id = new_id();
         wait(limit_ms, || {
             let is_taken = with_host(|host| host.take(self.id, id)).unwrap_or(false);
-            is_taken.then_some(Ok(Socket { id }))
+            is_taken.then(|| Ok(Socket::new(id)))
         })
     }
 }
@@ -303,14 +369,25 @@ pub struct Socket {
 
 impl Drop for Socket {
     fn drop(&mut self) {
-        with_host(|host| host.release(self.id));
+        NETWORK.with(|network| {
+            network.sockets.retain(|owner| owner.id != self.id);
+            if let Some(host) = &mut network.host {
+                host.release(self.id);
+            }
+        });
     }
 }
 
 impl Socket {
+    fn new(id: u64) -> Self {
+        let owner = Owner::new(id);
+        NETWORK.with(|network| network.sockets.push(owner));
+        Self { id }
+    }
+
     /// Does not wait until the other end accepts it. Until then, nothing can be sent.
     pub fn start(address: Ipv4Addr, port: u16) -> Result<Self, Error> {
-        let socket = Self { id: new_id() };
+        let socket = Self::new(new_id());
         with_host(|host| host.open(socket.id, (address, port))).ok_or(Error::Unreachable)??;
         Ok(socket)
     }

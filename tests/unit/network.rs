@@ -470,6 +470,51 @@ fn closed_ports_refuse_and_nobody_is_waited_for_forever() {
     assert!(cable.wait(600_000, is_over));
 }
 
+/// Identifier, state, and bytes that have not been read and acknowledged, of each connection.
+fn list(board: &Host) -> Vec<(u64, &'static str, usize, usize)> {
+    let known = board.connections();
+    known
+        .map(|info| (info.id, info.state, info.received, info.outgoing))
+        .collect()
+}
+
+#[test]
+fn what_connections_are_doing_is_known() {
+    let mut cable = Cable::new([board(1, 1, "one"), board(2, 2, "two")], 0);
+    cable.connect();
+    let infos: Vec<_> = cable.boards[1].connections().collect();
+    assert_eq!((infos[0].port, infos[0].remote.0), (WEB, address(1)));
+    assert_eq!(list(&cable.boards[0]), [(CLIENT, "open", 0, 0)]);
+
+    // Nobody takes the second one.
+    cable.boards[0].open(1, (address(2), WEB)).unwrap();
+    assert_eq!(list(&cable.boards[0])[1], (1, "opening", 0, 0));
+    assert!(cable.wait(5_000, |cable| cable.boards[1].has_pending(LISTENER)));
+    assert_eq!(list(&cable.boards[1])[1], (LISTENER, "pending", 0, 0));
+
+    cable.boards[0].owned(CLIENT).unwrap().write(b"hello");
+    assert_eq!(list(&cable.boards[0])[0], (CLIENT, "open", 0, 5));
+    cable.wait(2_000, |_| false);
+    assert_eq!(list(&cable.boards[0])[0], (CLIENT, "open", 0, 0));
+    assert_eq!(list(&cable.boards[1])[0], (SERVER, "open", 5, 0));
+
+    // One end leaves, and then the other one.
+    cable.boards[0].release(CLIENT);
+    cable.wait(2_000, |_| false);
+    assert_eq!(list(&cable.boards[0])[0], (CLIENT, "closing", 0, 0));
+    assert_eq!(list(&cable.boards[1])[0], (SERVER, "left", 5, 0));
+    cable.boards[1].release(SERVER);
+    cable.wait(2_000, |_| false);
+    assert_eq!(list(&cable.boards[0])[0], (CLIENT, "finished", 0, 0));
+    cable.wait(120_000, |_| false);
+    assert_eq!(list(&cable.boards[0]), [(1, "open", 0, 0)]);
+
+    // A program can take a while to notice that it has been lost.
+    cable.losses = 100;
+    cable.boards[0].owned(1).unwrap().write(b"hello");
+    assert!(cable.wait(600_000, |cable| list(&cable.boards[0])[0].1 == "lost"));
+}
+
 #[test]
 fn a_board_connects_to_itself() {
     let mut cable = Cable::new([board(1, 1, "one"), board(2, 2, "two")], 0);

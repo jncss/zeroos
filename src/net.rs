@@ -345,6 +345,11 @@ impl Host {
         self.connections.owned(id)
     }
 
+    /// All the TCP connections, from the oldest one.
+    pub fn connections(&self) -> impl Iterator<Item = tcp::Info> {
+        self.connections.list()
+    }
+
     /// Accepts TCP connections to a port, which must be free, until `unlisten` is called, even
     /// if the address changes. The listener will be called `id`: it must not be in use.
     pub fn listen(&mut self, id: u64, port: u16) {

@@ -1,4 +1,4 @@
-//! What the "Network" section of the page can ask for: pings, names and who there is.
+//! What the "Network" section of the page can ask for: pings, names, connections and who there is.
 
 use super::{
     api::{address as mac_text, text},
@@ -10,8 +10,9 @@ use crate::{
     mdns,
     net::{self, NEIGHBOR_MS},
     probe::{self, Outcome},
+    programs,
     socket::{self, Socket},
-    timer,
+    tcp, timer,
 };
 use alloc::{format, string::String, vec::Vec};
 use core::net::Ipv4Addr;
@@ -35,6 +36,7 @@ pub fn run<'a>(action: &str, mut next: impl FnMut() -> &'a str) -> Result<String
             let name = name_of(parse(next())?).unwrap_or_default();
             Ok(Object::new().text("name", &name).end())
         }
+        "net-connections" => Ok(connections()),
         "net-neighbors" => neighbors(),
         "net-devices" => devices(next() == "scan"),
         _ => Err("the kernel does not know how to do it".into()),
@@ -178,6 +180,47 @@ fn name_of(address: Ipv4Addr) -> Option<String> {
         true => find((address, mdns::PORT)),
         false => None,
     })
+}
+
+/// The TCP connections of the board, and the ports where it accepts them.
+fn connections() -> String {
+    let now = timer::uptime_ms();
+    let (ports, sockets) = socket::list();
+    // The kernel itself has no name.
+    let owner = |object: Object, program: Option<usize>| {
+        let name = program.and_then(|program| match program {
+            0 => Some(String::new()),
+            mark => programs::with_mark(mark),
+        });
+        match name {
+            Some(name) => object.text("program", &name),
+            None => object.raw("program", "null"),
+        }
+    };
+    let ports = json::list(ports.iter().map(|info| {
+        let object = Object::new().number("port", info.port);
+        owner(object, Some(info.program)).end()
+    }));
+    let sockets = json::list(sockets.iter().map(|info| {
+        let connection = &info.connection;
+        let object = Object::new()
+            .number("port", connection.port)
+            .text("address", &text(connection.remote.0))
+            .number("remote", connection.remote.1)
+            .number("incoming", connection.port < tcp::FIRST_FREE_PORT)
+            .text("state", connection.state)
+            .number("unread", connection.received)
+            .number("unsent", connection.outgoing)
+            .option(
+                "seconds",
+                info.since.map(|since| now.saturating_sub(since) / 1000),
+            );
+        owner(object, info.program).end()
+    }));
+    Object::new()
+        .raw("ports", &ports)
+        .raw("connections", &sockets)
+        .end()
 }
 
 fn neighbors() -> Result<String, String> {
