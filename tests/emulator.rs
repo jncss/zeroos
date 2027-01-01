@@ -54,7 +54,7 @@ type Check = Result<(), String>;
 /// A test: its name and what it does with a directory for its files.
 type Test = (&'static str, fn(&str) -> Check);
 
-const TESTS: [Test; 13] = [
+const TESTS: [Test; 14] = [
     ("programs run, fail alone and keep their files", programs),
     (
         "programs made outside the project run, unless they are for another version",
@@ -75,6 +75,10 @@ const TESTS: [Test; 13] = [
     (
         "programs use the network, and are reached through it",
         network::programs,
+    ),
+    (
+        "a program attends to many clients at once, and a slow one does not stop it",
+        network::clients,
     ),
     (
         "the computer manages the programs and their files",

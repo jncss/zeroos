@@ -7,7 +7,7 @@ use std::{
     io::{Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
     process::Command,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering::Relaxed},
     thread,
     time::Duration,
 };
@@ -26,7 +26,7 @@ pub fn programs(directory: &str) -> Check {
         let code = if is_right { "200 OK" } else { "400 Wrong" };
         let _ = write!(visitor, "HTTP/1.0 {code}\r\n\r\n{}", "x".repeat(100_000));
     });
-    let router = Router::start(&[8080, 8081, 8082, ADMIN], &[(80, site)]);
+    let router = Router::start(&[8080, 8081, 8083, ADMIN], &[(80, site)]);
     let settings = "programs.startup=client,web,server,offline\nprograms.no-network=offline\n";
     let card = new_card(directory, &format!("{NAME}{settings}"));
     for (name, file) in [
@@ -58,7 +58,7 @@ pub fn programs(directory: &str) -> Check {
     expect_in(&get(&web, "GET", "/other")?, "404")?;
     repeat(&router.address(8081))?;
     // Nobody is there, and without a password there is no administration page.
-    for port in [8082, ADMIN] {
+    for port in [8083, ADMIN] {
         if get(&router.address(port), "GET", "/").is_ok_and(|answer| !answer.is_empty()) {
             return Err(format!("somebody answers at port {port}"));
         }
@@ -83,6 +83,76 @@ fn repeat(address: &str) -> Check {
     match received.strip_prefix(greeting) == Some(&sent) {
         true => Ok(()),
         false => Err("server: it does not repeat what it receives".into()),
+    }
+}
+
+/// Many people at once in the example "chat", and one of them does not read.
+pub fn clients(directory: &str) -> Check {
+    const PEOPLE: usize = 40;
+    let text = |error: std::io::Error| format!("chat: {error}");
+    let router = Router::start(&[8082, 8080, ADMIN], &[]);
+    let account = "admin.user=somebody\nadmin.password=made-up password\n";
+    let settings = format!("{NAME}{account}programs.startup=chat,web\n");
+    let card = new_card(directory, &settings);
+    for name in ["chat", "web"] {
+        let file = format!("build/examples/{name}.elf");
+        copy(&card, &file, &format!("programs/{name}.elf"));
+    }
+    let mut board = Board::start_with_network(directory, &card, &router);
+    board.wait(20, "net", "name zeroos-emulator.local")?;
+    let hello = "Hello! What you write goes to the others.\n";
+    let arrive = || {
+        let mut person = connect(&router.address(8082))?;
+        expect_text(&mut person, hello)?;
+        Ok(person)
+    };
+    let people = (0..PEOPLE).map(|_| arrive());
+    let mut people = people.collect::<Result<Vec<_>, _>>().map_err(text)?;
+    board.wait(10, "chat |", &format!("{PEOPLE} here now"))?;
+    for writer in [0, PEOPLE / 2, PEOPLE - 1] {
+        let line = format!("I am {writer}\n");
+        // In two parts.
+        let (first, second) = line.split_at(3);
+        people[writer].write_all(first.as_bytes()).map_err(text)?;
+        thread::sleep(Duration::from_millis(50));
+        people[writer].write_all(second.as_bytes()).map_err(text)?;
+        for (number, person) in people.iter_mut().enumerate() {
+            if number != writer {
+                expect_text(person, &line).map_err(text)?;
+            }
+        }
+    }
+    // They do not take up everything: the others, and the page of the board, still answer.
+    expect_in(&get(&router.address(8080), "GET", "/")?, "The count is 0")?;
+    expect_in(&get(&router.address(ADMIN), "GET", "/")?, "200 OK")?;
+
+    people.truncate(2);
+    board.wait(10, "chat |", " 2 here now")?;
+    router.are_deaf.store(true, Relaxed);
+    let _deaf = connect(&router.address(8082)).map_err(text)?;
+    board.wait(10, "chat |", " 3 here now")?;
+    // The first one writes a lot, as fast as the second one reads it. The third one does not read.
+    let lines = ("x".repeat(900) + "\n").repeat(30);
+    let left = || board.output().matches(" 2 here now").count() == 3;
+    for _ in 0..40 {
+        people[0].write_all(lines.as_bytes()).map_err(text)?;
+        expect_text(&mut people[1], &lines).map_err(text)?;
+        if left() {
+            break;
+        }
+    }
+    if !left() {
+        return board.fail("2 here now, for the third time");
+    }
+    board.expect_not("FATAL ")
+}
+
+fn expect_text(peer: &mut TcpStream, expected: &str) -> std::io::Result<()> {
+    let mut received = vec![0; expected.len()];
+    peer.read_exact(&mut received)?;
+    match received == expected.as_bytes() {
+        true => Ok(()),
+        false => Err(std::io::Error::other("it is not what the other one wrote")),
     }
 }
 

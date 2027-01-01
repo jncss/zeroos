@@ -3,17 +3,15 @@
 
 use crate::{
     Error,
-    net::{Connection, Ipv4Addr, Listener},
-    sleep_ms, uptime_ms,
+    net::{Connection, Ipv4Addr, Listener, Watch, wait_any},
+    uptime_ms,
 };
-use alloc::{format, string::String, vec::Vec};
+use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 
 /// Visitors attended to at the same time, so that a slow one does not hold up the others.
 const MAX_VISITORS: usize = 8;
 const MAX_VISIT_MS: u64 = 10_000;
 const MAX_REQUEST: usize = 4 << 10;
-/// With visitors, how long it waits for something to happen.
-const PAUSE_MS: u32 = 10;
 
 pub struct Server {
     listener: Listener,
@@ -39,6 +37,8 @@ struct Visitor {
     connection: Connection,
     address: Ipv4Addr,
     request: Vec<u8>,
+    /// What is left of it to be sent, once there is one.
+    answer: Option<VecDeque<u8>>,
     since: u64,
 }
 
@@ -51,24 +51,37 @@ impl Server {
         })
     }
 
-    /// Attends to the visitors, for about `wait_ms` at most if there is none. It must be called
-    /// over and over. `answer` is called with each request.
+    /// Waits for something from the visitors, for `wait_ms` at most, and attends to it. It must be
+    /// called over and over. `answer` is called with each request.
     pub fn attend(
         &mut self,
         wait_ms: u32,
         mut answer: impl FnMut(&Request) -> Answer,
     ) -> Result<(), Error> {
-        let wait_ms = match self.visitors.len() {
-            0 => wait_ms,
-            _ => wait_ms.min(PAUSE_MS),
-        };
-        if self.visitors.len() == MAX_VISITORS {
-            sleep_ms(wait_ms);
-        } else if let Some(connection) = self.listener.accept_within(wait_ms)? {
+        let mut watches: Vec<_> = self.visitors.iter().map(Visitor::watch).collect();
+        if self.visitors.len() < MAX_VISITORS {
+            watches.push(Watch::accept(&self.listener));
+        }
+        // The first one that has to go, if it does not do anything.
+        let first = self.visitors.iter().map(|visitor| visitor.since).min();
+        let wait_ms = first.map_or(wait_ms, |since| {
+            let left = (since + MAX_VISIT_MS).saturating_sub(uptime_ms());
+            wait_ms.min(left as u32)
+        });
+        let ready = wait_any(&watches, wait_ms)?;
+        let mut all = ready.iter();
+        self.visitors.retain_mut(|visitor| {
+            let is_ready = all.next().is_some_and(|ready| ready.receive || ready.send);
+            match is_ready {
+                true => visitor.attend(&mut answer),
+                false => uptime_ms() - visitor.since < MAX_VISIT_MS,
+            }
+        });
+        if all.next().is_some_and(|ready| ready.receive)
+            && let Some(connection) = self.listener.accept_within(0)?
+        {
             self.visitors.extend(Visitor::new(connection));
         }
-        self.visitors
-            .retain_mut(|visitor| visitor.attend(&mut answer));
         Ok(())
     }
 }
@@ -82,16 +95,27 @@ impl Visitor {
             connection,
             address,
             request: Vec::new(),
+            answer: None,
             since: uptime_ms(),
         })
     }
 
+    fn watch(&self) -> Watch {
+        match self.answer {
+            Some(_) => Watch::send(&self.connection),
+            None => Watch::receive(&self.connection),
+        }
+    }
+
     /// Returns `false` if the visit is over.
     fn attend(&mut self, answer: &mut impl FnMut(&Request) -> Answer) -> bool {
+        if self.answer.is_some() {
+            return self.send();
+        }
         let mut buffer = [0; 1024];
         match self.connection.receive(&mut buffer) {
             Ok(count) if count > 0 => self.request.extend(&buffer[..count]),
-            Err(Error::Timeout) => return uptime_ms() - self.since < MAX_VISIT_MS,
+            Err(Error::Timeout) => return true,
             _ => return false,
         }
         if !self.request.windows(4).any(|end| end == b"\r\n\r\n") {
@@ -101,9 +125,27 @@ impl Visitor {
             Some(request) => answer(&request),
             None => Answer::text("400 Bad Request", "bad request\n"),
         };
-        // If the connection is lost, so be it.
-        let _ = self.connection.send(answer.build().as_bytes());
-        false
+        self.answer = Some(answer.build().into_bytes().into());
+        // A large one does not have to be sent as quickly as it was asked for.
+        self.since = uptime_ms();
+        self.send()
+    }
+
+    /// Sends a part of the answer, without waiting for the visitor to take it.
+    fn send(&mut self) -> bool {
+        let Some(answer) = &mut self.answer else {
+            return true;
+        };
+        match self.connection.send_some(answer.as_slices().0) {
+            Ok(0) => {}
+            Ok(count) => {
+                answer.drain(..count);
+                self.since = uptime_ms();
+            }
+            // If the connection is lost, so be it.
+            Err(_) => return false,
+        }
+        !answer.is_empty()
     }
 
     fn parse(&self) -> Option<Request<'_>> {

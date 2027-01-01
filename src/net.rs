@@ -281,6 +281,11 @@ impl Host {
         self.connections.take(listener, id)
     }
 
+    /// Whether `take` would find something.
+    pub fn has_pending(&self, listener: u64) -> bool {
+        self.connections.has_pending(listener)
+    }
+
     /// Opens a TCP connection, which will be called `id`: it must not be in use.
     pub fn open(&mut self, id: u64, remote: (Ipv4Addr, u16)) -> Result<(), Refusal> {
         let config = self.config().ok_or(Refusal::Unreachable)?;

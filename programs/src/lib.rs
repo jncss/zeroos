@@ -1,4 +1,4 @@
-//! Library for ZeroOS programs: `println!`, date and time, files, other programs, network,
+//! Library for ZeroOS programs: `println!`, date and time, files, other programs, network, servers,
 //! encrypted connections, web pages, MQTT, pins, I2C and SPI devices, random numbers, and dynamic
 //! memory.
 
@@ -17,6 +17,7 @@ pub mod net;
 pub mod pin;
 pub mod process;
 pub mod random;
+pub mod server;
 pub mod spi;
 pub mod time;
 pub mod tls;

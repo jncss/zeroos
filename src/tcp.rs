@@ -32,7 +32,7 @@ const MAX_EARLY: usize = 64;
 /// Data that a program can leave waiting to be sent.
 const MAX_WAITING: usize = 16 * 1024;
 /// Those of the programs, whoever opened them.
-const MAX_OWNED: usize = 32;
+const MAX_OWNED: usize = 128;
 /// Those waiting for a program to take them, for each port.
 const MAX_PENDING: usize = 8;
 /// From here on, ports are for the connections opened from here.
@@ -316,6 +316,16 @@ impl Connection {
     /// Data received and not read yet: at most `WINDOW` bytes.
     pub fn received(&self) -> &[u8] {
         &self.incoming
+    }
+
+    /// Whether there is something to read, or there will not be anything else.
+    pub fn can_receive(&self) -> bool {
+        !self.incoming.is_empty() || self.is_finished || self.is_over()
+    }
+
+    /// Whether there is room for something, or there is no point in waiting for it.
+    pub fn can_send(&self) -> bool {
+        self.room() > 0 || !self.is_open()
     }
 
     /// Takes the first `size` bytes received, which must be there, and makes room for more.
@@ -755,6 +765,11 @@ struct Owned {
 }
 
 impl Owned {
+    /// Whether the listener with this name can take it.
+    fn is_for(&self, listener: u64) -> bool {
+        self.is_pending && self.id == listener && self.connection.state == State::Open
+    }
+
     fn is_needed(&self) -> bool {
         self.connection.state != State::Closed || !self.is_released && !self.is_pending
     }
@@ -805,14 +820,16 @@ impl Connections {
         }
     }
 
+    /// Whether `take` would find something.
+    pub fn has_pending(&self, listener: u64) -> bool {
+        self.owned.iter().any(|owned| owned.is_for(listener))
+    }
+
     /// Takes the oldest connection opened to the port of a listener, which from then on will be
     /// called `id`, as in `open`. Returns `false` if there is none.
     pub fn take(&mut self, listener: u64, id: u64) -> bool {
         let mut owned = self.owned.iter_mut();
-        let found = owned.find(|owned| {
-            owned.is_pending && owned.id == listener && owned.connection.state == State::Open
-        });
-        let Some(owned) = found else {
+        let Some(owned) = owned.find(|owned| owned.is_for(listener)) else {
             return false;
         };
         (owned.id, owned.is_pending) = (id, false);

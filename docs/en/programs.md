@@ -62,6 +62,7 @@ There is only one in `programs`: `hello`, the smallest one, which prints "Hello,
 | `client`    | Connecting to an internet server, `example.com`                       |
 | `https`     | Asking a server for something through an encrypted connection          |
 | `server`    | Receiving connections, on port 8081                                   |
+| `chat`      | Many connections at once: a chat, on port 8082                        |
 | `web`       | A web page with a button, on port 8080                                |
 | `mqtt`      | The board in Home Assistant, with a switch for its green LED          |
 | `blink`     | The green LED of the board: makes it blink                            |
@@ -200,10 +201,34 @@ Programs can also be servers:
     let mut connection = listener.accept()?;        // waits for somebody
     let (address, port) = connection.remote()?;
 
-The port goes on when the Wi-Fi is lost and comes back, and it is free again when the program
-ends. Up to 8 connections can wait to be accepted; the next ones have to try again. To attend to
-several at once, `accept_within(10)` waits for 10 ms at most, and `receive` does not wait if
-`timeout_ms` is 0. For web pages, the library already does it:
+The port goes on when the Wi-Fi is lost and comes back, and it is free again when the program ends.
+Up to 8 connections can wait to be accepted; the next ones have to try again.
+
+Like this, each one waits for the one before to finish. To attend to many at once, up to 50, there
+is `Server`:
+
+    use programs::server::{Event, Server};
+
+    let mut server = Server::open(1234)?;
+    loop {
+        match server.next(1000)? {                  // waits for something to happen, for 1 s at most
+            Some(Event::Connected(client)) => server.send(client, "Hello\n"),
+            Some(Event::Received(client, data)) => server.send(client, data),
+            Some(Event::Left(_)) | None => {}
+        }
+    }
+
+Here nobody holds up the others: `send` does not wait, and what a client has not taken yet is sent
+during the next calls to `next`. What a client sends may come in several parts, or several messages
+in one, so the program has to look for where each one ends: the example `chat` does it with lines. A
+client that does not read is disconnected when there are 256 KiB waiting for it; `waiting` tells how
+much there is, for those who want to send less. `disconnect`, `clients` and `address` disconnect a
+client, list them and tell where each one comes from.
+
+For anything else, such as attending to clients and to a connection with another server in the same
+program, `net::wait_any` waits for several connections and ports, and tells what can be done with
+each one; and `send_some` sends only what fits without waiting. For web pages, the library already
+does it:
 
     use programs::web::{Answer, Server};
 
@@ -321,8 +346,8 @@ tells whether the device is there: if it is not, what is read has no meaning.
 
 All this is done with system calls, described in `programs/src/abi.rs`. The limits are:
 
-- 255 running programs, and 16 open files, directories, programs, connections, ports, pins,
-  or I2C or SPI devices for each of them. All of them together, 32 connections.
+- 255 running programs, and 64 open files, directories, programs, connections, ports, pins,
+  or I2C or SPI devices for each of them. All of them together, 128 connections.
 - 64 KiB of stack per program.
 - All the free memory except 32 MiB, which are reserved for the kernel. Each region is at most
   128 MiB, and takes up a power of two.

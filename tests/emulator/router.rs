@@ -13,7 +13,11 @@ use std::{
     hash::{BuildHasher, RandomState},
     io::{ErrorKind, Read, Write},
     net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
-    sync::mpsc::{self, Receiver, RecvTimeoutError},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc::{self, Receiver, RecvTimeoutError},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -37,6 +41,8 @@ pub struct Router {
     pub port: u16,
     /// Ports of this computer that lead to those of the board.
     entries: HashMap<u16, u16>,
+    /// While it is set, those who connect do not take anything of what the board sends.
+    pub are_deaf: Arc<AtomicBool>,
 }
 
 /// A connection of this computer joined to one of the board.
@@ -44,7 +50,7 @@ struct Bridge {
     /// How the host calls the one of the board.
     id: u64,
     stream: TcpStream,
-    has_opened: bool,
+    is_deaf: bool,
     /// Whether this computer has been told that the board will not send anything else.
     is_told: bool,
 }
@@ -68,12 +74,14 @@ impl Router {
             .map(|(port, listener)| (*port, listener.local_addr().unwrap().port()))
             .collect();
         let servers = servers.to_vec();
+        let are_deaf = Arc::new(AtomicBool::new(false));
+        let deaf = are_deaf.clone();
         thread::spawn(move || {
             cable.set_nonblocking(true).unwrap();
             loop {
                 match cable.accept() {
                     // Each time that the board starts, the cable is another one.
-                    Ok((cable, _)) => serve(cable, &listeners, &servers),
+                    Ok((cable, _)) => serve(cable, &listeners, &servers, &deaf),
                     // Nobody answers for a board that is off.
                     Err(_) => listeners.iter().for_each(|(_, listener)| {
                         let _ = listener.accept();
@@ -82,7 +90,11 @@ impl Router {
                 thread::sleep(TICK);
             }
         });
-        Self { port, entries }
+        Self {
+            port,
+            entries,
+            are_deaf,
+        }
     }
 
     /// Address in this computer of a port of the board.
@@ -92,7 +104,12 @@ impl Router {
 }
 
 /// Until the board is turned off.
-fn serve(cable: TcpStream, listeners: &[(u16, TcpListener)], servers: &[(u16, u16)]) {
+fn serve(
+    cable: TcpStream,
+    listeners: &[(u16, TcpListener)],
+    servers: &[(u16, u16)],
+    are_deaf: &AtomicBool,
+) {
     cable.set_nonblocking(false).unwrap();
     cable.set_nodelay(true).unwrap();
     let frames = read_frames(cable.try_clone().unwrap());
@@ -143,7 +160,9 @@ fn serve(cable: TcpStream, listeners: &[(u16, TcpListener)], servers: &[(u16, u1
             while let Ok((stream, _)) = listener.accept() {
                 next_id += 1;
                 if host.open(next_id, (BOARD, *port)).is_ok() {
-                    bridges.push(Bridge::new(next_id, stream));
+                    let mut bridge = Bridge::new(next_id, stream);
+                    bridge.is_deaf = are_deaf.load(Relaxed);
+                    bridges.push(bridge);
                 }
             }
         }
@@ -181,7 +200,7 @@ impl Bridge {
         Self {
             id,
             stream,
-            has_opened: false,
+            is_deaf: false,
             is_told: false,
         }
     }
@@ -194,8 +213,7 @@ impl Bridge {
         if connection.is_requesting() {
             return true;
         }
-        self.has_opened |= connection.is_open();
-        while !connection.received().is_empty() {
+        while !self.is_deaf && !connection.received().is_empty() {
             match self.stream.write(connection.received()) {
                 Ok(count) => drop(connection.read(count)),
                 Err(error) if error.kind() == ErrorKind::WouldBlock => return true,

@@ -17,7 +17,7 @@ use core::fmt;
 
 /// Version of the system calls. It goes up when one is added or changes, so that a program that needs
 /// it is not started by an older kernel. Each program carries the one it was built for.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 /// The oldest one that still works. It only goes up when something that programs already use changes or
 /// is removed.
 pub const OLDEST_VERSION: u32 = 1;
@@ -163,6 +163,18 @@ pub const MAX_PWM_FREQUENCY: usize = 100_000;
 /// `MAX_RANDOM` at most. The error is `Timeout` if the generator of the chip does not work.
 pub const RANDOM: usize = 36;
 
+/// Waits until something can be done with any of several connections and ports. x0, x1: a list, and how
+/// many it has, which can be `MAX_HANDLES` at most; x2: maximum wait, in milliseconds. Each one takes up
+/// 4 bytes, little-endian: its number, and `CAN_RECEIVE`, `CAN_SEND` or both, which are replaced with
+/// what can be done. Returns how many of them can do something: 0 if the time is over.
+pub const WAIT_ANY: usize = 37;
+
+/// `RECEIVE` would not wait, as something has arrived or nothing else will. With a port, somebody is
+/// waiting for `ACCEPT`.
+pub const CAN_RECEIVE: u32 = 1 << 16;
+/// `SEND` would not wait, as there is room or the connection has been lost. Not for ports.
+pub const CAN_SEND: u32 = 1 << 17;
+
 /// Input, without any resistor or with one inside the chip.
 pub const PIN_INPUT: usize = 0;
 pub const PIN_PULL_UP: usize = 1;
@@ -183,7 +195,7 @@ pub const MAX_SAVE: usize = 1 << 20;
 /// Maximum size of paths and arguments.
 pub const MAX_TEXT: usize = 1024;
 /// Numbers a program can have in use at the same time.
-pub const MAX_HANDLES: usize = 16;
+pub const MAX_HANDLES: usize = 64;
 
 pub const FAULTED: usize = 1 << 32;
 

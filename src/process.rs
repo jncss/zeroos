@@ -11,7 +11,7 @@ use crate::{
     pins::Pin,
     programs, pwm, random, sched,
     settings::{self, Permissions},
-    socket::{self, Listener, Socket},
+    socket::{self, Listener, Socket, Source, Watch},
     space::{self, AddressSpace, USER},
     spi, timer, trial,
 };
@@ -293,7 +293,8 @@ pub struct Process {
     arguments: String,
     folder: Folder,
     permissions: Permissions,
-    handles: [Option<Handle>; abi::MAX_HANDLES],
+    /// `abi::MAX_HANDLES` at most.
+    handles: Vec<Option<Handle>>,
     /// The last one, as fields are dropped in order: when it is no longer counted, its ports and
     /// pins are already free.
     member: Member,
@@ -353,7 +354,7 @@ impl Process {
             arguments,
             folder: Folder::new(path, parent, !permissions.files),
             permissions,
-            handles: [const { None }; abi::MAX_HANDLES],
+            handles: Vec::new(),
             member,
         })
     }
@@ -392,7 +393,7 @@ struct Running<'a> {
     arguments: &'a str,
     folder: &'a Folder,
     permissions: Permissions,
-    handles: &'a mut [Option<Handle>; abi::MAX_HANDLES],
+    handles: &'a mut Vec<Option<Handle>>,
     group: &'a Arc<Group>,
 }
 
@@ -596,6 +597,7 @@ impl Running<'_> {
                 let (address, port) = self.connection(a)?.remote()?;
                 Ok(usize::from(port) << 32 | address.to_bits() as usize)
             }
+            abi::WAIT_ANY => self.wait_any(space, a, b, c.min(MAX_WAIT_MS) as u64),
 
             abi::TIME => {
                 let limit_ms = a.min(MAX_WAIT_MS) as u64;
@@ -676,20 +678,63 @@ impl Running<'_> {
         }
     }
 
+    /// `abi::WAIT_ANY`, with a list of `count`.
+    fn wait_any(
+        &self,
+        space: &mut AddressSpace,
+        address: usize,
+        count: usize,
+        limit_ms: u64,
+    ) -> Result<usize, abi::Error> {
+        const EVENTS: u32 = abi::CAN_RECEIVE | abi::CAN_SEND;
+        check(count <= abi::MAX_HANDLES)?;
+        let mut list = [0; 4 * abi::MAX_HANDLES];
+        let list = &mut list[..4 * count];
+        check(space.read(address, list))?;
+        let (items, _) = list.as_chunks_mut();
+        let watches = items.iter().map(|item| {
+            let item = u32::from_le_bytes(*item);
+            let source = match self.handle((item & !EVENTS) as usize)? {
+                Handle::Port(listener) => Source::Port(listener),
+                Handle::Connection(socket) => Source::Connection(socket),
+                _ => return Err(abi::Error::Invalid),
+            };
+            Ok(Watch {
+                source,
+                receive: item & abi::CAN_RECEIVE != 0,
+                send: item & abi::CAN_SEND != 0,
+            })
+        });
+        let mut watches = watches.collect::<Result<Vec<_>, _>>()?;
+        let ready = socket::wait_any(&mut watches, limit_ms);
+        for (item, watch) in items.iter_mut().zip(&watches) {
+            let mut value = u32::from_le_bytes(*item) & !EVENTS;
+            value |= if watch.receive { abi::CAN_RECEIVE } else { 0 };
+            value |= if watch.send { abi::CAN_SEND } else { 0 };
+            *item = value.to_le_bytes();
+        }
+        check(space.write(address, list))?;
+        Ok(ready)
+    }
+
     /// Stores what `create` creates, with the ones there already are, and returns its number.
     fn open(
         &mut self,
         create: impl FnOnce(&[Option<Handle>]) -> Result<Handle, abi::Error>,
     ) -> Result<usize, abi::Error> {
-        let number = self
-            .handles
-            .iter()
-            .position(Option::is_none)
-            .ok_or(abi::Error::TooMany)?;
+        let free = self.handles.iter().position(Option::is_none);
+        let number = free.unwrap_or(self.handles.len());
+        if number == abi::MAX_HANDLES {
+            return Err(abi::Error::TooMany);
+        }
         if heap::is_low() {
             return Err(abi::Error::NoMemory);
         }
-        self.handles[number] = Some(create(self.handles)?);
+        let handle = Some(create(self.handles)?);
+        match self.handles.get_mut(number) {
+            Some(place) => *place = handle,
+            None => self.handles.push(handle),
+        }
         Ok(number)
     }
 }

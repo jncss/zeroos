@@ -1,5 +1,6 @@
 //! Network: internet names and TCP connections. Nothing is encrypted: anyone on the way can
-//! read it. For encrypted connections, see `tls`; and for web pages, `http`.
+//! read it. For encrypted connections, see `tls`; for web pages, `http`; and to attend to many at once,
+//! `server`.
 
 use crate::{Error, Handle, abi, call};
 use alloc::vec::Vec;
@@ -21,6 +22,53 @@ pub fn resolve(name: &str) -> Result<Ipv4Addr, Error> {
 
 fn to_address(number: usize) -> Ipv4Addr {
     Ipv4Addr::from_bits(number as u32)
+}
+
+/// Something that `wait_any` waits for.
+#[derive(Clone, Copy)]
+pub struct Watch(u32);
+
+impl Watch {
+    /// Somebody that wants to connect: `accept_within(0)` will return it.
+    pub fn accept(listener: &Listener) -> Self {
+        Self(listener.handle.0 as u32 | abi::CAN_RECEIVE)
+    }
+
+    /// Something that has arrived, or the end of the connection: `receive` will not wait.
+    pub fn receive(connection: &Connection) -> Self {
+        Self(connection.handle.0 as u32 | abi::CAN_RECEIVE)
+    }
+
+    /// Room to send more, or the end of the connection: `send_some` will do something.
+    pub fn send(connection: &Connection) -> Self {
+        Self(connection.handle.0 as u32 | abi::CAN_SEND)
+    }
+
+    /// Either of the last two.
+    pub fn both(connection: &Connection) -> Self {
+        Self(connection.handle.0 as u32 | abi::CAN_RECEIVE | abi::CAN_SEND)
+    }
+}
+
+/// What can be done without waiting.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ready {
+    /// Or somebody to accept, if it is a port.
+    pub receive: bool,
+    pub send: bool,
+}
+
+/// Waits until something can be done with any of several connections and ports, for `timeout_ms` at
+/// most. Returns what can be done with each one, in the same order. They can be 64 at most.
+pub fn wait_any(watches: &[Watch], timeout_ms: u32) -> Result<Vec<Ready>, Error> {
+    let mut list: Vec<u32> = watches.iter().map(|watch| watch.0).collect();
+    let (address, size) = (list.as_mut_ptr() as usize, list.len());
+    call(abi::WAIT_ANY, [address, size, timeout_ms as usize, 0])?;
+    let ready = list.iter().map(|item| Ready {
+        receive: item & abi::CAN_RECEIVE != 0,
+        send: item & abi::CAN_SEND != 0,
+    });
+    Ok(ready.collect())
 }
 
 /// Port where others can open connections to the board, until it is dropped. If the network is
@@ -61,8 +109,7 @@ impl Listener {
 /// TCP connection. When it is dropped, it ends once everything has been sent.
 pub struct Connection {
     handle: Handle,
-    /// How long `receive` waits before failing with `Error::Timeout`. With 0 it does not wait,
-    /// which allows a program to attend to several connections at once.
+    /// How long `receive` waits before failing with `Error::Timeout`. With 0 it does not wait.
     pub timeout_ms: u32,
 }
 
@@ -86,13 +133,24 @@ impl Connection {
         Ok((to_address(number), (number >> 32) as u16))
     }
 
-    /// Sends all of `data`. It does not wait until it arrives.
+    /// Sends all of `data`. It does not wait until it arrives, but it does if there is a lot and the
+    /// other end is slow.
     pub fn send(&mut self, mut data: &[u8]) -> Result<(), Error> {
         while !data.is_empty() {
             let arguments = [self.handle.0, data.as_ptr() as usize, data.len(), 0];
             data = &data[call(abi::SEND, arguments)?..];
         }
         Ok(())
+    }
+
+    /// Sends as much of `data` as possible without waiting, and returns how many bytes: 0 if the other
+    /// end still has to take what was sent before.
+    pub fn send_some(&mut self, data: &[u8]) -> Result<usize, Error> {
+        if data.is_empty() || !wait_any(&[Watch::send(self)], 0)?[0].send {
+            return Ok(0);
+        }
+        let arguments = [self.handle.0, data.as_ptr() as usize, data.len(), 0];
+        call(abi::SEND, arguments)
     }
 
     /// Waits until something arrives. Returns how many bytes, which may be fewer than those

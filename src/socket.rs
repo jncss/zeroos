@@ -159,6 +159,68 @@ impl Listener {
     }
 }
 
+/// Something that `wait_any` watches, and what is wanted from it or can already be done.
+pub struct Watch<'a> {
+    pub source: Source<'a>,
+    pub receive: bool,
+    pub send: bool,
+}
+
+pub enum Source<'a> {
+    Port(&'a Listener),
+    Connection(&'a Socket),
+}
+
+/// Waits until something that is wanted can be done, for `limit_ms` at most, and only leaves that
+/// marked. Returns how many of them have something.
+pub fn wait_any(watches: &mut [Watch], limit_ms: u64) -> usize {
+    let result = wait(limit_ms, || {
+        let ready: Vec<_> = NETWORK.with(|network| {
+            let mut host = network.host.as_mut();
+            watches
+                .iter()
+                .map(|watch| watch.check(host.as_deref_mut()))
+                .collect()
+        });
+        let count = ready.iter().filter(|(receive, send)| *receive || *send);
+        let count = count.count();
+        if count == 0 {
+            return None;
+        }
+        for (watch, ready) in watches.iter_mut().zip(ready) {
+            (watch.receive, watch.send) = ready;
+        }
+        Some(Ok(count))
+    });
+    result.unwrap_or_else(|_| {
+        for watch in watches {
+            (watch.receive, watch.send) = (false, false);
+        }
+        0
+    })
+}
+
+impl Watch<'_> {
+    /// Whether what is wanted can be done now: receiving and sending.
+    fn check(&self, host: Option<&mut Host>) -> (bool, bool) {
+        match self.source {
+            // Without a network, it waits for it to come back.
+            Source::Port(listener) => {
+                let has_somebody = host.is_some_and(|host| host.has_pending(listener.id));
+                (self.receive && has_somebody, false)
+            }
+            Source::Connection(socket) => {
+                let connection = host.and_then(|host| host.owned(socket.id));
+                // If it has been lost, whatever is tried fails at once.
+                let (receive, send) = connection.map_or((true, true), |connection| {
+                    (connection.can_receive(), connection.can_send())
+                });
+                (self.receive && receive, self.send && send)
+            }
+        }
+    }
+}
+
 /// TCP connection of a program. When it is dropped, it ends once everything has been sent.
 pub struct Socket {
     id: u64,

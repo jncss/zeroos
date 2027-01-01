@@ -16,10 +16,16 @@ mod calendar;
 mod http;
 #[path = "../programs/src/mqtt.rs"]
 mod mqtt;
+#[path = "../programs/src/server.rs"]
+mod server;
+#[path = "library/servers.rs"]
+mod server_tests;
 #[path = "../programs/src/tls/mod.rs"]
 mod tls;
 #[path = "library/tls.rs"]
 mod tls_tests;
+#[path = "../programs/src/web.rs"]
+mod web;
 #[path = "library/web.rs"]
 mod web_tests;
 
@@ -68,8 +74,101 @@ mod random {
     }
 }
 
+/// The network of the library, with that of the computer.
 mod net {
     use super::*;
+    pub use std::net::Ipv4Addr;
+    use std::{net::SocketAddr, os::fd::AsRawFd};
+
+    /// As the system wants it: which one, what is wanted and what can be done.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Watch {
+        file: i32,
+        wanted: i16,
+        ready: i16,
+    }
+
+    pub struct Ready {
+        pub receive: bool,
+        pub send: bool,
+    }
+
+    const RECEIVE: i16 = 1;
+    const SEND: i16 = 4;
+    /// Errors, and connections that are over.
+    const OVER: i16 = 8 | 16;
+
+    unsafe extern "C" {
+        fn poll(list: *mut Watch, count: usize, timeout_ms: i32) -> i32;
+    }
+
+    impl Watch {
+        fn new(file: &impl AsRawFd, wanted: i16) -> Self {
+            let file = file.as_raw_fd();
+            Self {
+                file,
+                wanted,
+                ready: 0,
+            }
+        }
+
+        pub fn accept(listener: &Listener) -> Self {
+            Self::new(&listener.0, RECEIVE)
+        }
+
+        pub fn receive(connection: &Connection) -> Self {
+            Self::new(&connection.stream, RECEIVE)
+        }
+
+        pub fn send(connection: &Connection) -> Self {
+            Self::new(&connection.stream, SEND)
+        }
+
+        pub fn both(connection: &Connection) -> Self {
+            Self::new(&connection.stream, RECEIVE | SEND)
+        }
+    }
+
+    pub fn wait_any(watches: &[Watch], timeout_ms: u32) -> Result<Vec<Ready>, Error> {
+        WAITS.set(WAITS.get() + 1);
+        let mut list = watches.to_vec();
+        // SAFETY: the list is there, with that size, until it returns.
+        unsafe { poll(list.as_mut_ptr(), list.len(), timeout_ms as i32) };
+        let can =
+            |watch: &Watch, what| watch.wanted & what != 0 && watch.ready & (what | OVER) != 0;
+        let ready = list.iter().map(|watch| Ready {
+            receive: can(watch, RECEIVE),
+            send: can(watch, SEND),
+        });
+        Ok(ready.collect())
+    }
+
+    /// Instead of the port that it is asked for, it opens any.
+    pub struct Listener(TcpListener);
+
+    thread_local! {
+        pub static LAST_PORT: Cell<u16> = const { Cell::new(0) };
+        /// How many times this test has called `wait_any`.
+        pub static WAITS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    impl Listener {
+        pub fn open(_port: u16) -> Result<Self, Error> {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            LAST_PORT.set(listener.local_addr().unwrap().port());
+            Ok(Self(listener))
+        }
+
+        pub fn accept_within(&self, timeout_ms: u32) -> Result<Option<Connection>, Error> {
+            if !wait_any(&[Watch::accept(self)], timeout_ms)?[0].receive {
+                return Ok(None);
+            }
+            let (stream, _) = self.0.accept().unwrap();
+            let timeout_ms = 30_000;
+            Ok(Some(Connection { stream, timeout_ms }))
+        }
+    }
 
     pub struct Connection {
         stream: TcpStream,
@@ -83,6 +182,24 @@ mod net {
                 stream,
                 timeout_ms: 30_000,
             })
+        }
+
+        pub fn remote(&self) -> Result<(Ipv4Addr, u16), Error> {
+            match self.stream.peer_addr() {
+                Ok(SocketAddr::V4(address)) => Ok((*address.ip(), address.port())),
+                _ => Err(Error::Lost),
+            }
+        }
+
+        pub fn send_some(&mut self, data: &[u8]) -> Result<usize, Error> {
+            self.stream.set_nonblocking(true).unwrap();
+            let result = self.stream.write(data);
+            self.stream.set_nonblocking(false).unwrap();
+            match result {
+                Ok(count) => Ok(count),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(0),
+                Err(_) => Err(Error::Lost),
+            }
         }
 
         pub fn send(&mut self, data: &[u8]) -> Result<(), Error> {

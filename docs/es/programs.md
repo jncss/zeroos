@@ -61,6 +61,7 @@ uno breve para cada cosa que pueden hacer los programas:
 | `client`    | Conectarse a un servidor de internet, `example.com`                   |
 | `https`     | Pedir algo a un servidor con una conexión cifrada                     |
 | `server`    | Recibir conexiones, en el puerto 8081                                 |
+| `chat`      | Muchas conexiones a la vez: un chat, en el puerto 8082                |
 | `web`       | Una página web con un botón, en el puerto 8080                        |
 | `mqtt`      | La placa en Home Assistant, con un interruptor para el LED verde      |
 | `blink`     | El LED verde de la placa: lo hace parpadear                           |
@@ -200,10 +201,32 @@ Los programas también pueden ser servidores:
     let mut connection = listener.accept()?;        // espera a que alguien se conecte
     let (address, port) = connection.remote()?;
 
-El puerto sigue abierto cuando la Wi-Fi se pierde y vuelve, y queda libre cuando el programa
-acaba. Hasta 8 conexiones pueden esperar a que las acepten; las siguientes tienen que volver a
-probar. Para atender varias a la vez, `accept_within(10)` espera 10 ms como máximo, y `receive`
-no espera si `timeout_ms` es 0. Para páginas web, la biblioteca ya lo hace:
+El puerto sigue abierto cuando la Wi-Fi se pierde y vuelve, y queda libre cuando el programa acaba.
+Hasta 8 conexiones pueden esperar a que las acepten; las siguientes tienen que volver a probar.
+
+Así, cada una espera a que acabe la anterior. Para atender muchas a la vez, hasta 50, está `Server`:
+
+    use programs::server::{Event, Server};
+
+    let mut server = Server::open(1234)?;
+    loop {
+        match server.next(1000)? {                  // espera a que pase algo, 1 s como máximo
+            Some(Event::Connected(client)) => server.send(client, "Hola\n"),
+            Some(Event::Received(client, data)) => server.send(client, data),
+            Some(Event::Left(_)) | None => {}
+        }
+    }
+
+Aquí nadie detiene a los demás: `send` no espera, y lo que un cliente aún no ha cogido se envía en
+las llamadas siguientes a `next`. Lo que envía un cliente puede llegar en varias partes, o varios
+mensajes juntos, y el programa tiene que buscar dónde acaba cada uno: el ejemplo `chat` lo hace con
+líneas. Un cliente que no lee se desconecta cuando ya tiene 256 KiB esperándolo; `waiting` dice
+cuántos hay, para quien quiera enviar menos. `disconnect`, `clients` y `address` desconectan un
+cliente, los listan y dicen de dónde viene cada uno.
+
+Para cualquier otra cosa, como atender clientes y una conexión con otro servidor en el mismo
+programa, `net::wait_any` espera varias conexiones y puertos, y dice qué se puede hacer con cada
+uno; y `send_some` envía solo lo que cabe sin esperar. Para páginas web, la biblioteca ya lo hace:
 
     use programs::web::{Answer, Server};
 
@@ -323,8 +346,8 @@ está: si no está, lo que se lee no significa nada.
 Todo esto se hace con llamadas al kernel, descritas en `programs/src/abi.rs`. Los límites
 son:
 
-- 255 programas en marcha, y 16 archivos, carpetas, programas, conexiones, puertos,
-  pines o aparatos I2C o SPI abiertos por cada uno. Entre todos, 32 conexiones.
+- 255 programas en marcha, y 64 archivos, carpetas, programas, conexiones, puertos,
+  pines o aparatos I2C o SPI abiertos por cada uno. Entre todos, 128 conexiones.
 - 64 KiB de pila por programa.
 - Toda la memoria libre menos 32 MiB, que quedan reservados para el kernel. Cada zona mide como
   mucho 128 MiB, y ocupa una potencia de dos.
