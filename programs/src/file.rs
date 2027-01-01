@@ -163,17 +163,24 @@ impl Editable {
     /// Waits until no other program is writing, so that none does until the result is dropped. Only those
     /// that also ask for it respect it. The error is `Timeout` if it takes longer than `timeout_ms`.
     pub fn lock_to_read(&mut self, timeout_ms: u32) -> Result<Locked<'_>, Error> {
-        self.lock(abi::LOCK_READ, timeout_ms)
+        self.take(abi::LOCK_READ, timeout_ms)?;
+        Ok(Locked(self))
     }
 
     /// The same, to be the only one that has it: it waits for those that read too.
     pub fn lock_to_write(&mut self, timeout_ms: u32) -> Result<Locked<'_>, Error> {
-        self.lock(abi::LOCK_WRITE, timeout_ms)
+        self.take(abi::LOCK_WRITE, timeout_ms)?;
+        Ok(Locked(self))
     }
 
-    fn lock(&mut self, access: usize, timeout_ms: u32) -> Result<Locked<'_>, Error> {
-        call(abi::LOCK_FILE, [self.0.0, access, timeout_ms as usize, 0])?;
-        Ok(Locked(self))
+    /// `access` is `abi::LOCK_READ` or `abi::LOCK_WRITE`.
+    pub(crate) fn take(&self, access: usize, timeout_ms: u32) -> Result<(), Error> {
+        let arguments = [self.0.0, access, timeout_ms as usize, 0];
+        call(abi::LOCK_FILE, arguments).map(|_| ())
+    }
+
+    pub(crate) fn leave(&self) {
+        let _ = call(abi::LOCK_FILE, [self.0.0, abi::LOCK_NONE, 0, 0]);
     }
 }
 
@@ -187,7 +194,7 @@ impl Deref for Locked<'_> {
 
 impl Drop for Locked<'_> {
     fn drop(&mut self) {
-        let _ = call(abi::LOCK_FILE, [self.0.0.0, abi::LOCK_NONE, 0, 0]);
+        self.0.leave();
     }
 }
 

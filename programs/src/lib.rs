@@ -9,6 +9,7 @@ extern crate alloc;
 pub mod abi;
 mod calendar;
 pub mod crypto;
+mod db;
 pub mod file;
 pub mod http;
 pub mod i2c;

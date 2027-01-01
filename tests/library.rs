@@ -17,6 +17,10 @@ mod calendar;
 mod crypto;
 #[path = "library/crypto.rs"]
 mod crypto_tests;
+#[path = "../programs/src/db/mod.rs"]
+mod db;
+#[path = "library/db.rs"]
+mod db_tests;
 #[path = "../programs/src/http.rs"]
 mod http;
 #[path = "../programs/src/mqtt.rs"]
@@ -37,6 +41,7 @@ mod web;
 mod web_tests;
 
 use abi::Error;
+use db_tests::file;
 use mqtt::{Client, Message, Options};
 use std::{
     cell::Cell,
