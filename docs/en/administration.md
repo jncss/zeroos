@@ -69,7 +69,7 @@ arrived or been copied; if there was already a file with that name, it stays as 
 one go: the one on its way arrives, and those after it are not sent.
 
 "Backup" downloads in a single ZIP file, which any computer can open, what you choose: the settings, the
-schedule, the programs, what they have saved and, if you want, the other files of the card, except `tmp`. To put it
+schedule, the programs, what they have saved and, if you want, the folder `shared` and the other files of the card, except `tmp`. To put it
 back, drop the file in the same section: you can choose again, and the whole file is checked before
 anything changes. A program that this kernel cannot run is not restored, and the page says so. What the card has with the same names is replaced, and the rest stays. The settings
 come last, on trial if needed. The file has the passwords and the key inside, without encryption: keep it

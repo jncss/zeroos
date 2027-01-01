@@ -4,6 +4,7 @@ const PARTS = [
   { name: 'schedule', title: 'Schedule', hint: 'What is done at certain times.', has: (path) => path === 'crontab.txt' },
   { name: 'programs', title: 'Programs', hint: 'The .elf files of the programs folder.', has: (path) => path.startsWith('programs/') },
   { name: 'data', title: 'What the programs have saved', hint: 'The data folder.', has: (path) => path.startsWith('data/') },
+  { name: 'shared', title: 'Shared files', hint: 'The shared folder. If it is large, it takes long, and may not fit in the memory of the computer.', isExtra: true, has: (path) => path.startsWith('shared/') },
   { name: 'others', title: 'Other files', hint: 'The examples and your own folders. The kernel and the firmware are never included.', isExtra: true, has: () => true },
 ];
 /** What is with the programs and is not one of them could not be put back. */
@@ -39,7 +40,7 @@ async function listCard() {
     }
   };
   // Not what the board needs to start.
-  const isOwn = ({ name, protected: isNeeded }) => !isNeeded || ['settings.txt', 'crontab.txt', 'programs', 'data'].includes(name.toLowerCase());
+  const isOwn = ({ name, protected: isNeeded }) => !isNeeded || ['settings.txt', 'crontab.txt', 'programs', 'data', 'shared'].includes(name.toLowerCase());
   await walk('', (await board.json('files', '/')).filter(isOwn));
   return found;
 }

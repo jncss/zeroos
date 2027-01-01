@@ -39,7 +39,7 @@ it does not need can be taken away from it, in "Programs", on the administration
 
 - **Network**: connections, ports and looking up names. It can still know the date and time.
 - **Pins**: also what is connected to them, such as I2C and SPI devices, and the LED of the board.
-- **Files of others**: it only has its own directory. It cannot use `/tmp` or read the rest of the card,
+- **Files of others**: it only has its own directory. It cannot use `/tmp` nor `/shared`, or read the rest of the card,
   nor start other programs from it.
 
 What is taken away gives `Error::Forbidden`. The programs that it starts cannot use it either, even if they
@@ -141,10 +141,25 @@ What does not have to be kept, or is for another program, goes in `/tmp`:
 
     file::write("/tmp/photo.jpg", photo)?;
 
-It is the only other place where a program can write. All of them can read, change and remove what is
+All of them can read, change and remove what is
 there, so it is no place for passwords. It is emptied each time that the board starts, also when it restarts by
 itself. Together, all the programs can have 256 files and 64 MiB there, without folders.
 It is on the card too, so that writing there also wears it out.
+
+What is for people goes in `/shared`. It stays, and can have folders inside:
+
+    file::create_directory("/shared/measures")?;    // true, or false if it was already there
+    file::append("/shared/measures/2027.csv", line)?;
+    file::rename("/shared/new.csv", "/shared/old.csv")?;    // it replaces the one there was
+    let info = file::info("/shared/old.csv")?;      // info.size, info.date, info.is_directory
+    file::remove_directory("/shared/empty")?;
+    let bytes = file::free_space()?;                // what still fits there
+
+All the programs can also read, change and remove what is there, with any name that the card allows. There is
+no other limit than the space of the card, of which 16 MiB are kept for the rest. It can be seen in "Files", on
+the administration page, and with [webdavd](https://github.com/jncss/zeroos-services) the computers of the
+network open it as a folder of their own. `rename` also works with the files of the program and those in `/tmp`.
+A program cannot write anywhere else.
 
 To know the date and time:
 

@@ -38,7 +38,7 @@ le puede quitar lo que no necesita, en "Programs" de la página de administraci�
 
 - **Red**: conexiones, puertos y buscar nombres. Todavía puede saber la fecha y la hora.
 - **Pines**: también lo que hay conectado, como los aparatos I2C y SPI, y el LED de la placa.
-- **Archivos de los demás**: solo tiene su carpeta. No puede usar `/tmp`, leer el resto de la tarjeta
+- **Archivos de los demás**: solo tiene su carpeta. No puede usar `/tmp` ni `/shared`, leer el resto de la tarjeta
   ni arrancar otros programas de ella.
 
 Lo que se ha quitado da `Error::Forbidden`. Los programas que arranque tampoco pueden usarlo, aunque puedan
@@ -142,10 +142,25 @@ Lo que no hace falta conservar, o es para otro programa, va en `/tmp`:
 
     file::write("/tmp/foto.jpg", foto)?;
 
-Es el único otro sitio donde puede escribir un programa. Todos pueden leer, cambiar y borrar lo que
+Todos los programas pueden leer, cambiar y borrar lo que
 hay, así que no es sitio para contraseñas. Se vacía cada vez que arranca la placa, también cuando se
 reinicia sola. Entre todos los programas pueden tener allí 256 archivos y 64 MiB, sin carpetas. También
 está en la tarjeta: escribir allí también la desgasta.
+
+Lo que es para las personas va en `/shared`. Se queda allí, y puede tener carpetas dentro:
+
+    file::create_directory("/shared/medidas")?;     // true, o false si ya estaba
+    file::append("/shared/medidas/2027.csv", linea)?;
+    file::rename("/shared/nuevo.csv", "/shared/viejo.csv")?;    // sustituye al que había
+    let info = file::info("/shared/viejo.csv")?;    // info.size, info.date, info.is_directory
+    file::remove_directory("/shared/vacia")?;
+    let bytes = file::free_space()?;                // lo que todavía cabe
+
+Todos los programas también pueden leer, cambiar y borrar lo que hay, con cualquier nombre que permita la
+tarjeta. No tiene más límite que el espacio de la tarjeta, de la que se reservan 16 MiB para el resto. Se ve en
+"Files", en la página de administración, y con [webdavd](https://github.com/jncss/zeroos-services) los
+ordenadores de la red la abren como una carpeta más. `rename` también sirve para los archivos del programa y
+para los de `/tmp`. Un programa no puede escribir en ningún otro sitio.
 
 Para saber la fecha y la hora:
 

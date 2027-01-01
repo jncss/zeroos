@@ -14,7 +14,7 @@ El código, los mensajes y la página de administración están en inglés.
 - **Programas.** Ejecuta a la vez los de la tarjeta, en los cuatro núcleos y cada uno en su memoria: si
   uno falla no afecta a los demás, y se vuelve a arrancar. Se hacen en Rust, con una biblioteca para
   archivos, red, HTTPS, páginas web, pines, I2C, SPI y fecha y hora, y hay un ejemplo breve de cada cosa.
-- **Servicios.** Hay programas ya hechos para los demás aparatos de casa, como un servidor MQTT, en un proyecto
+- **Servicios.** Hay programas ya hechos para los demás aparatos de casa, como un servidor MQTT o una carpeta de red, en un proyecto
   aparte, [zeroos-services](https://github.com/jncss/zeroos-services/blob/main/README.es.md): en la placa solo pones los que quieres.
 - **Página de administración.** El estado de la placa, los programas, los archivos, el Wi-Fi, la
   configuración, las actualizaciones y los registros, desde cualquier navegador, con usuario y
@@ -83,6 +83,7 @@ La tarjeta queda ordenada así:
     programs/                                        tus programas
     examples/                                        programas que no se arrancan, y sus fuentes en src
     data/                                            lo que guardan los programas
+    shared/                                          archivos para todos los programas, y para los ordenadores con un servicio
     tmp/                                             lo que no tienen que conservar: se vacía en cada arranque
     system/                                          el kernel, sus archivos y los registros
 

@@ -39,7 +39,7 @@ configuració:
 
 - **Xarxa**: connexions, ports i buscar noms. Encara pot saber la data i l'hora.
 - **Pins**: també el que hi ha connectat, com els aparells I2C i SPI, i el LED de la placa.
-- **Fitxers dels altres**: només té la seva carpeta. No pot fer servir `/tmp`, llegir la resta de la
+- **Fitxers dels altres**: només té la seva carpeta. No pot fer servir `/tmp` ni `/shared`, llegir la resta de la
   targeta ni engegar-ne altres programes.
 
 El que s'ha tret dona `Error::Forbidden`. Els programes que engegui tampoc no ho poden fer servir, encara que
@@ -142,10 +142,25 @@ El que no cal conservar, o és per a un altre programa, va a `/tmp`:
 
     file::write("/tmp/foto.jpg", foto)?;
 
-És l'únic altre lloc on pot escriure un programa. Tots poden llegir, canviar i esborrar el que hi ha,
+Tots els programes poden llegir, canviar i esborrar el que hi ha,
 així que no és lloc per a contrasenyes. Es buida cada vegada que arrenca la placa, també quan es reinicia
 sola. Entre tots els programes hi poden tenir 256 fitxers i 64 MiB, sense carpetes. També és a
 la targeta: escriure-hi també la desgasta.
+
+El que és per a les persones va a `/shared`. S'hi queda, i pot tenir carpetes a dins:
+
+    file::create_directory("/shared/mesures")?;     // true, o false si ja hi era
+    file::append("/shared/mesures/2027.csv", linia)?;
+    file::rename("/shared/nou.csv", "/shared/vell.csv")?;   // substitueix el que hi havia
+    let info = file::info("/shared/vell.csv")?;     // info.size, info.date, info.is_directory
+    file::remove_directory("/shared/buida")?;
+    let bytes = file::free_space()?;                // el que encara hi cap
+
+Tots els programes també poden llegir, canviar i esborrar el que hi ha, amb qualsevol nom que la targeta
+permeti. No té cap més límit que l'espai de la targeta, de la qual es reserven 16 MiB per a la resta. Es veu a
+"Files", a la pàgina d'administració, i amb [webdavd](https://github.com/jncss/zeroos-services) els ordinadors
+de la xarxa l'obren com una carpeta més. `rename` també serveix per als fitxers del programa i per als de
+`/tmp`. Un programa no pot escriure enlloc més.
 
 Per saber la data i l'hora:
 

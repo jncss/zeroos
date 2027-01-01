@@ -611,7 +611,8 @@ fn is_name(name: &str) -> bool {
     let is_valid = |letter: char| !letter.is_control() && !"\"*/:<>?\\|".contains(letter);
     (1..=255).contains(&name.encode_utf16().count())
         && name.chars().all(is_valid)
-        && !name.starts_with(['.', ' '])
+        && !name.starts_with(' ')
+        // Neither "." nor "..".
         && !name.ends_with(['.', ' '])
 }
 
@@ -672,6 +673,9 @@ fn new_entries(name: &str, directory: &[u8]) -> Result<Vec<[u8; ENTRY_SIZE]>, Er
 /// anything else.
 fn short_name(name: &str) -> Option<([u8; 11], u8)> {
     let (base, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+    if base.is_empty() {
+        return None; // such as `.hidden`
+    }
     let mut case = 0;
     for (part, max, lowercase) in [(base, 8, 0x08), (extension, 3, 0x10)] {
         let has = |test: fn(&u8) -> bool| part.as_bytes().iter().any(test);

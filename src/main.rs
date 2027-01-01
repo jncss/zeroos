@@ -175,7 +175,7 @@ extern "C" fn kernel_main() -> ! {
         assert!(sched::spawn("wifi", network));
         assert!(sched::spawn("ready", wait_for_network));
         let start = || {
-            data::empty_temporary();
+            data::prepare();
             programs::start_all()
         };
         if let Err(error) = card.and_then(|()| start()) {

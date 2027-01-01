@@ -6,7 +6,7 @@
 
 use crate::{
     abi, clock, console,
-    data::Folder,
+    data::{self, Folder},
     elf, fat, heap, i2c, irq,
     pins::Pin,
     programs, pwm, random, sched,
@@ -124,8 +124,8 @@ impl From<fat::Error> for abi::Error {
             | fat::Error::NotWritten
             | fat::Error::NotWritable => Self::Card,
             fat::Error::BadName => Self::Invalid,
-            // Programs cannot do anything that ends like this.
-            fat::Error::NotEmpty | fat::Error::Exists => Self::Forbidden,
+            fat::Error::NotEmpty => Self::NotEmpty,
+            fat::Error::Exists => Self::Exists,
             fat::Error::Full => Self::Full,
         }
     }
@@ -495,8 +495,11 @@ impl Running<'_> {
             }
             abi::OPEN_DIRECTORY => {
                 let path = read_text(space, a, b)?;
-                let folder = self.folder;
-                self.open(|_| Ok(Handle::Directory(encode_directory(&folder.list(&path)?)?)))
+                let (folder, has_dates) = (self.folder, c == 1);
+                self.open(|_| {
+                    let entries = folder.list(&path)?;
+                    Ok(Handle::Directory(encode_directory(&entries, has_dates)?))
+                })
             }
             abi::SIZE => match self.handle(a)? {
                 Handle::File(file) => Ok(file.size),
@@ -534,6 +537,30 @@ impl Running<'_> {
                 self.folder.remove(&read_text(space, a, b)?)?;
                 Ok(0)
             }
+
+            abi::RENAME => {
+                let (from, to) = (read_text(space, a, b)?, read_text(space, c, d)?);
+                self.folder.rename(&from, &to)?;
+                Ok(0)
+            }
+            abi::CREATE_DIRECTORY => {
+                let is_new = self.folder.create_directory(&read_text(space, a, b)?)?;
+                Ok(is_new.into())
+            }
+            abi::REMOVE_DIRECTORY => {
+                self.folder.remove_directory(&read_text(space, a, b)?)?;
+                Ok(0)
+            }
+            abi::FILE_INFO => {
+                let entry = self.folder.info(&read_text(space, a, b)?)?;
+                let all = [entry.size as u64, date(&entry), entry.is_directory.into()];
+                check(space.write(c, all.map(u64::to_le_bytes).as_flattened()))
+            }
+            abi::CARD_SPACE => match a {
+                0 => Ok(data::free_space()? as usize),
+                1 => Ok(data::card_size()? as usize),
+                _ => Err(abi::Error::Invalid),
+            },
 
             abi::START => {
                 let path = self.folder.to_read(&read_text(space, a, b)?)?;
@@ -822,8 +849,9 @@ fn start(
 }
 
 /// Converts the content of a directory to the format of `abi::OPEN_DIRECTORY`.
-fn encode_directory(entries: &[fat::Entry]) -> Result<Vec<u8>, fat::Error> {
-    let size = entries.iter().map(|entry| 11 + entry.name.len()).sum();
+fn encode_directory(entries: &[fat::Entry], has_dates: bool) -> Result<Vec<u8>, fat::Error> {
+    let header = if has_dates { 19 } else { 11 };
+    let size = entries.iter().map(|entry| header + entry.name.len()).sum();
     let mut content = Vec::new();
     content
         .try_reserve_exact(size)
@@ -832,9 +860,18 @@ fn encode_directory(entries: &[fat::Entry]) -> Result<Vec<u8>, fat::Error> {
         content.extend_from_slice(&(entry.size as u64).to_le_bytes());
         content.push(entry.is_directory as u8);
         content.extend_from_slice(&(entry.name.len() as u16).to_le_bytes());
+        if has_dates {
+            content.extend_from_slice(&date(entry).to_le_bytes());
+        }
         content.extend_from_slice(entry.name.as_bytes());
     }
     Ok(content)
+}
+
+/// The date of a file as `abi::OPEN_DIRECTORY` gives it.
+fn date(entry: &fat::Entry) -> u64 {
+    let date = entry.date.as_ref();
+    date.map_or(0, |date| clock::from_local(date.seconds()))
 }
 
 /// Bytes from a program, which should be UTF-8 but may not be.

@@ -38,6 +38,13 @@ impl Date {
             second: second % 60,
         }
     }
+
+    /// Undoes `new`.
+    #[allow(dead_code)] // Only the kernel uses it.
+    pub fn seconds(&self) -> u64 {
+        let days = days_until(self.year, self.month) + self.day.saturating_sub(1);
+        days * DAY + self.hour * 3_600 + self.minute * 60 + self.second
+    }
 }
 
 impl fmt::Display for Date {

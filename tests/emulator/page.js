@@ -197,6 +197,12 @@ globalThis.steps = (() => {
       await board.ask('write', ['/tmp/note.txt'], utf8('x'));
       if ((await listCard()).some(({ path }) => path.startsWith('tmp'))) throw new Error('the backup has the folder "tmp"');
       await board.ask('remove', ['/tmp/note.txt']);
+      // What people share is.
+      await refused(locked, 'remove', ['/shared']);
+      await board.ask('write', ['/shared/note.txt'], utf8('x'));
+      const inBackup = (await listCard()).find(({ path }) => path === 'shared/note.txt');
+      if (!inBackup || partOf(inBackup.path) !== 'shared') throw new Error('the backup does not have the shared files');
+      await board.ask('remove', ['/shared/note.txt']);
       await refused(closed, 'move-from-programs', ['hello', '/programs', 'replace']);
       await refused(locked, 'move-from-programs', ['hello', '/system', '']);
       await refused('running', 'move-from-programs', ['web', '/examples', 'replace']);

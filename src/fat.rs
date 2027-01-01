@@ -168,6 +168,11 @@ pub fn list(path: &str) -> Result<Vec<Entry>, Error> {
     })
 }
 
+/// What a file or directory is.
+pub fn info(path: &str) -> Result<Entry, Error> {
+    with_volume(|volume| volume.find(path))
+}
+
 /// Reads a whole file.
 pub fn read(path: &str) -> Result<Vec<u8>, Error> {
     with_volume(|volume| {

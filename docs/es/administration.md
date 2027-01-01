@@ -71,8 +71,8 @@ estaba. Los más pequeños se envían de una vez: el que se está enviando llega
 se envían.
 
 "Backup" descarga en un solo archivo ZIP, que cualquier ordenador puede abrir, lo que elijas: la
-configuración, las tareas programadas, los programas, lo que han guardado y, si quieres, los demás
-archivos de la tarjeta, menos `tmp`. Para recuperarlo, suelta el archivo en la misma sección: puedes volver a elegir, y
+configuración, las tareas programadas, los programas, lo que han guardado y, si quieres, la carpeta
+`shared` y los demás archivos de la tarjeta, menos `tmp`. Para recuperarlo, suelta el archivo en la misma sección: puedes volver a elegir, y
 el archivo se comprueba entero antes de cambiar nada. Un programa que este kernel no puede ejecutar no se recupera, y la página lo dice. Lo que la tarjeta tiene con los mismos nombres se
 sustituye, y el resto se queda. La configuración va al final, a prueba si hace falta. El archivo lleva
 dentro las contraseñas y la clave, sin cifrar: guárdalo en un lugar seguro.

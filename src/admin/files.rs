@@ -28,7 +28,7 @@ const NEEDED: [&str; 7] = [
     "settings.txt",
     "crontab.txt",
 ];
-const NEEDED_DIRECTORIES: [&str; 3] = [programs::DIRECTORY, "data", data::TEMPORARY];
+const NEEDED_DIRECTORIES: [&str; 4] = [programs::DIRECTORY, "data", data::TEMPORARY, data::SHARED];
 /// How much of a file is copied at once.
 const COPY_SIZE: usize = 1 << 20;
 

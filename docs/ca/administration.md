@@ -70,7 +70,7 @@ esborra el que havia arribat o s'havia copiat; si ja hi havia un fitxer amb aque
 petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja no s'envien.
 
 "Backup" baixa en un sol fitxer ZIP, que qualsevol ordinador pot obrir, el que triïs: la configuració, les
-tasques programades, els programes, el que han desat i, si vols, els altres fitxers de la targeta, menys `tmp`. Per
+tasques programades, els programes, el que han desat i, si vols, la carpeta `shared` i els altres fitxers de la targeta, menys `tmp`. Per
 recuperar-ho, deixa anar el fitxer a la mateixa secció: pots tornar a triar, i el fitxer es comprova
 sencer abans de canviar res. Un programa que aquest kernel no pot executar no es recupera, i la pàgina ho diu. El que la targeta té amb els mateixos noms se substitueix, i la resta es
 queda. La configuració va al final, a prova si cal. El fitxer porta a dins les contrasenyes i la clau,

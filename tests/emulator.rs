@@ -54,7 +54,7 @@ type Check = Result<(), String>;
 /// A test: its name and what it does with a directory for its files.
 type Test = (&'static str, fn(&str) -> Check);
 
-const TESTS: [Test; 15] = [
+const TESTS: [Test; 16] = [
     ("programs run, fail alone and keep their files", programs),
     (
         "programs made outside the project run, unless they are for another version",
@@ -69,6 +69,7 @@ const TESTS: [Test; 15] = [
         "programs share a folder, which is emptied at each start",
         temporary,
     ),
+    ("programs use the shared folder, and only that one", shared),
     ("programs use the SPI bus", spi),
     (
         "programs encrypt with the processor of the board",
@@ -490,6 +491,124 @@ fn temporary(directory: &str) -> Check {
     drop(board);
     check_card(directory, &card)?;
     read(&card, "data/sharing/more.txt").map(|_| ())
+}
+
+/// Does in `/shared` everything that can be done there, and tries to do it in other places.
+const SHARER: &str = r#"
+#![no_std]
+#![no_main]
+extern crate alloc;
+use alloc::{string::String, vec, vec::Vec};
+use programs::{Error, file, println};
+programs::program!(main);
+
+fn names(path: &str) -> Result<Vec<String>, Error> {
+    let mut names: Vec<_> = file::list(path)?.into_iter().map(|entry| entry.name).collect();
+    names.sort();
+    Ok(names)
+}
+
+fn main() -> Result<(), Error> {
+    if file::info("/shared").is_err() {
+        assert_eq!(file::write("/shared/x", "x"), Err(Error::Forbidden));
+        assert_eq!(file::create_directory("/shared/x"), Err(Error::Forbidden));
+        println!("it has nothing here");
+        return Ok(());
+    }
+    assert!(names("/shared")?.is_empty());
+    assert_eq!(file::create_directory("/shared/Música"), Ok(true));
+    assert_eq!(file::create_directory("/shared/música/"), Ok(false));
+    assert_eq!(file::create_directory("/shared/no/inside"), Err(Error::NotFound));
+    file::write("/shared/Música/.hidden", "a")?;
+    file::write("/shared/Música/settings.txt", "b")?;
+    file::append("/shared/Música/new song (1).mp3", "first ")?;
+    file::append("/shared/Música/new song (1).mp3", "second")?;
+    assert_eq!(names("/shared/Música")?, [".hidden", "new song (1).mp3", "settings.txt"]);
+    assert_eq!(file::read("/shared/Música/settings.txt")?, b"b");
+    let info = file::info("/shared/Música/NEW SONG (1).MP3")?;
+    assert_eq!((info.size, info.is_directory), (12, false));
+    assert!(file::info("/shared/Música")?.is_directory);
+    assert!(file::info("/")?.is_directory);
+
+    assert_eq!(file::remove_directory("/shared/Música"), Err(Error::NotEmpty));
+    assert_eq!(file::remove("/shared/Música"), Err(Error::NotAFile));
+    file::create_directory("/shared/other")?;
+    assert_eq!(file::rename("/shared/Música", "/shared/other"), Err(Error::Exists));
+    file::rename("/shared/Música", "/shared/other/songs")?;
+    file::write("/shared/list.txt", "old")?;
+    file::rename("/shared/other/songs/new song (1).mp3", "/shared/list.txt")?;
+    assert_eq!(file::read("/shared/list.txt")?, b"first second");
+    // From one of its places to another.
+    file::write("mine.txt", "mine")?;
+    file::rename("mine.txt", "/tmp/mine.txt")?;
+    file::rename("/tmp/mine.txt", "/shared/mine.txt")?;
+    assert_eq!(names("")?.len(), 0);
+
+    for path in ["/shared", "/shared/", "/", "/new", "/data", "/data/other", "/programs/x", "/tmp/x", "x", "/sharedx"] {
+        assert_eq!(file::create_directory(path), Err(Error::Forbidden), "{path}");
+    }
+    for path in ["/shared", "/tmp", "/system", "/data/sharer"] {
+        assert_eq!(file::remove_directory(path), Err(Error::Forbidden), "{path}");
+        assert_eq!(file::rename(path, "/shared/stolen"), Err(Error::Forbidden), "{path}");
+    }
+    for path in ["/settings.txt", "/programs/sharer.elf", "/config.txt", "/data/other.txt", "/system/trial.txt"] {
+        assert_eq!(file::rename("/shared/mine.txt", path), Err(Error::Forbidden), "{path}");
+        assert_eq!(file::rename(path, "/shared/mine.txt"), Err(Error::Forbidden), "{path}");
+        assert!(matches!(file::info(path), Err(Error::Forbidden | Error::NotFound) | Ok(_)));
+    }
+    assert_eq!(file::info("/settings.txt").err(), Some(Error::Forbidden));
+    assert_eq!(file::rename("/shared/other", "/tmp/other"), Err(Error::NotAFile));
+    assert_eq!(file::rename("/shared/other", "/shared/other/inside"), Err(Error::Invalid));
+    for path in ["/shared/../settings.txt", "/shared/other/../../settings.txt", "/shared/.."] {
+        assert!(file::read(path).is_err(), "{path}");
+        assert!(file::write(path, "x").is_err(), "{path}");
+        assert!(file::create_directory(path).is_err(), "{path}");
+        assert!(file::rename("/shared/mine.txt", path).is_err(), "{path}");
+    }
+    println!("everything is in its place");
+
+    // Until there is no more space.
+    let (before, size) = (file::free_space()?, file::card_size()?);
+    assert!(before < size);
+    let piece = vec![7_u8; 1 << 20];
+    let mut count = 0;
+    while file::append("/shared/large.bin", &piece).is_ok() {
+        count += 1;
+    }
+    assert_eq!(file::append("/shared/large.bin", &piece), Err(Error::Full));
+    println!("{count} MiB of {} fit, and {} bytes are left", before >> 20, file::free_space()?);
+    file::write("mine.txt", "there is still room here")?;
+    file::remove("/shared/large.bin")?;
+    file::append("/shared/large.bin", &piece)?;
+    file::remove("/shared/large.bin")?;
+    println!("there is room again");
+    Ok(())
+}
+"#;
+
+fn shared(directory: &str) -> Check {
+    let card = new_card(
+        directory,
+        "programs.startup=closed,sharer\nprograms.no-files=closed\n",
+    );
+    let file = format!("{directory}/sharer.elf");
+    fs::write(&file, build_outside("sharer", Some(SHARER))?).unwrap();
+    for name in ["closed", "sharer"] {
+        copy(&card, &file, &format!("programs/{name}.elf"));
+    }
+    let mut board = Board::start(directory, "board", Some(&card));
+    board.wait(20, "closed |", "it has nothing here")?;
+    board.wait(20, "sharer |", "everything is in its place")?;
+    board.wait(60, "sharer |", "there is room again")?;
+    board.wait(20, "sharer", "ended with code 0")?;
+    board.expect_not("FATAL ")?;
+    drop(board);
+    check_card(directory, &card)?;
+    let text = read(&card, "shared/list.txt")?;
+    match read(&card, "shared/other/songs/.hidden")?.as_str() {
+        "a" if text == "first second" => Ok(()),
+        other => Err(format!("the files have {text:?} and {other:?}")),
+    }
 }
 
 /// Creates a program as anybody would, but with the library of this project, and builds it. Without

@@ -13,7 +13,7 @@ El codi, els missatges i la pàgina d'administració són en anglès.
 - **Programes.** Executa alhora els de la targeta, en els quatre nuclis i cadascun a la seva memòria:
   si un falla no afecta els altres, i es torna a engegar. Es fan en Rust, amb una biblioteca per a
   fitxers, xarxa, HTTPS, pàgines web, pins, I2C, SPI i data i hora, i hi ha un exemple breu de cada cosa.
-- **Serveis.** Hi ha programes ja fets per als altres aparells de casa, com un servidor MQTT, en un projecte a
+- **Serveis.** Hi ha programes ja fets per als altres aparells de casa, com un servidor MQTT o una carpeta de xarxa, en un projecte a
   part, [zeroos-services](https://github.com/jncss/zeroos-services/blob/main/README.ca.md): a la placa només hi poses els que vols.
 - **Pàgina d'administració.** L'estat de la placa, els programes, els fitxers, el Wi-Fi, la
   configuració, les actualitzacions i els registres, des de qualsevol navegador, amb usuari i
@@ -82,6 +82,7 @@ La targeta queda ordenada així:
     programs/                                        els teus programes
     examples/                                        programes que no s'engeguen, i els seus fonts a src
     data/                                            el que desen els programes
+    shared/                                          fitxers per a tots els programes, i per als ordinadors amb un servei
     tmp/                                             el que no han de conservar: es buida a cada arrencada
     system/                                          el kernel, els seus fitxers i els registres
 

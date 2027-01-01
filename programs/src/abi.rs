@@ -7,7 +7,8 @@
 //! Texts are UTF-8 and are passed as two arguments: address and size. Paths are separated by `/`,
 //! and start at the root of the microSD card if they start with `/`, or in the directory of the
 //! program otherwise: `/data/hello` for `/programs/hello.elf`. It can only write
-//! there and in `/tmp`, which all of them share, and is emptied when the board starts. A program that is not in `/programs` uses the one of the program that starts it. Some
+//! there and in two directories that all of them share: `/shared`, and `/tmp`, which is emptied when the
+//! board starts. A program that is not in `/programs` uses the one of the program that starts it. Some
 //! paths cannot be used: see `Error::Forbidden`.
 //!
 //! Files, directories, started programs, connections, ports, pins, and I2C and SPI devices are
@@ -17,7 +18,7 @@ use core::fmt;
 
 /// Version of the system calls. It goes up when one is added or changes, so that a program that needs
 /// it is not started by an older kernel. Each program carries the one it was built for.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 /// The oldest one that still works. It only goes up when something that programs already use changes or
 /// is removed.
 pub const OLDEST_VERSION: u32 = 1;
@@ -50,7 +51,9 @@ pub const FREE: usize = 6;
 pub const OPEN_FILE: usize = 7;
 /// Opens a directory. x0, x1: path. Returns the number. The content is read as if it were
 /// a file, one entry after another. Each one has: size (8 bytes), 1 if it is a directory
-/// or 0 if not (1 byte), size of the name (2 bytes) and name. Numbers are little-endian.
+/// or 0 if not (1 byte), size of the name (2 bytes), date (8 bytes), only if x2 is 1, and name. Numbers
+/// are little-endian. The date is that of the last change, in seconds since the start of 1970 and universal
+/// time, or 0 if it is not known.
 pub const OPEN_DIRECTORY: usize = 8;
 /// Returns the size of the content. x0: number of a file or directory.
 pub const SIZE: usize = 9;
@@ -175,6 +178,21 @@ pub const CAN_RECEIVE: u32 = 1 << 16;
 /// `SEND` would not wait, as there is room or the connection has been lost. Not for ports.
 pub const CAN_SEND: u32 = 1 << 17;
 
+/// Gives another name to a file, or takes it to another directory, among those where the program can write.
+/// x0, x1: path; x2, x3: new path. If there is a file with the new one, it is replaced. Directories can
+/// be renamed inside `/shared`, but they do not replace anything.
+pub const RENAME: usize = 38;
+/// Creates a directory inside `/shared`. x0, x1: path. Returns 1, or 0 if it already existed.
+pub const CREATE_DIRECTORY: usize = 39;
+/// Removes an empty directory of `/shared`. x0, x1: path.
+pub const REMOVE_DIRECTORY: usize = 40;
+/// Tells what a file or directory is. x0, x1: path; x2: where to copy its size, its date and whether it is a
+/// directory, as in `OPEN_DIRECTORY` but with 8 bytes for each one.
+pub const FILE_INFO: usize = 41;
+/// Returns how many bytes can still be saved in `/shared`, if x0 is 0, or all those that the card has,
+/// if it is 1. The first time, it takes a moment.
+pub const CARD_SPACE: usize = 42;
+
 /// Input, without any resistor or with one inside the chip.
 pub const PIN_INPUT: usize = 0;
 pub const PIN_PULL_UP: usize = 1;
@@ -223,7 +241,7 @@ pub enum Error {
     Lost,
     /// Programs cannot open `system`, the directories of other programs in `data`, anything whose
     /// name starts with a dot, the settings, nor the pins that the board needs. They can only write
-    /// files in their own directory. The settings of the board can also take away from a program the
+    /// files in their own directory, in `/tmp` and in `/shared`, where any name can be read. The settings of the board can also take away from a program the
     /// network, the pins, or everything on the card but its own directory.
     Forbidden,
     /// Another program, or the kernel, already uses the port, the pin or the I2C device.
@@ -233,12 +251,16 @@ pub enum Error {
     /// The other end of an encrypted connection has not proved that it is who it should be. It is the
     /// library that finds it out, not the kernel.
     Untrusted,
+    /// There is something with the new name that cannot be replaced.
+    Exists,
+    /// The directory has something inside.
+    NotEmpty,
 }
 
 // Each side only uses a part of it.
 #[allow(dead_code)]
 impl Error {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 18] = [
         Self::Invalid,
         Self::NotFound,
         Self::NotAFile,
@@ -255,6 +277,9 @@ impl Error {
         Self::InUse,
         Self::Full,
         Self::Untrusted,
+        // Only the calls of version 5 give these: an older program would not know that they are errors.
+        Self::Exists,
+        Self::NotEmpty,
     ];
 
     /// The value of x0 for a result.
@@ -290,6 +315,8 @@ impl fmt::Display for Error {
             Error::InUse => "it is already in use",
             Error::Full => "there is no space left for it",
             Error::Untrusted => "the server cannot prove who it is",
+            Error::Exists => "there is already something with that name",
+            Error::NotEmpty => "the directory is not empty",
         })
     }
 }

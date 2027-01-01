@@ -13,7 +13,7 @@ a keyboard.
   that fails does not affect the others, and is started again. They are written in Rust, with a
   library for files, network, HTTPS, web pages, pins, I2C, SPI, and date and time, and there is a short example of
   each thing.
-- **Services.** Ready-made programs for the other devices at home, such as an MQTT server, are in a project
+- **Services.** Ready-made programs for the other devices at home, such as an MQTT server or a network folder, are in a project
   of their own, [zeroos-services](https://github.com/jncss/zeroos-services): only those that you want go on the board.
 - **Administration page.** The state of the board, programs, files, Wi-Fi, settings, updates and
   logs, from any browser, with a user and a password.
@@ -80,6 +80,7 @@ The card is laid out like this:
     programs/                                        your programs
     examples/                                        programs that are not started, and their sources in src
     data/                                            what the programs save
+    shared/                                          files for all the programs, and for the computers with a service
     tmp/                                             what they do not have to keep: it is emptied at each start
     system/                                          the kernel, its files and the logs
 

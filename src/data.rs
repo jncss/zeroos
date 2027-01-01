@@ -1,12 +1,12 @@
 //! What each program can do with the microSD card.
 //!
 //! It can read everything except what is private, and write only in its own directory, inside
-//! `DIRECTORY`, and in `TEMPORARY`, which all of them share. As programs can use the network, what
+//! `DIRECTORY`, and in `TEMPORARY` and `SHARED`, which are for all of them. As programs can use the network, what
 //! is private is whatever could give away the password of the Wi-Fi network or the key of the
 //! updates, and what other programs have saved. The settings can also confine a program to its own
 //! directory.
 
-use crate::{abi, clock, fat, programs, settings, update::PIECE_SIZE};
+use crate::{abi, clock, fat, lock::Mutex, programs, settings, timer, update::PIECE_SIZE};
 use alloc::{format, string::String, vec::Vec};
 
 /// Directory of the microSD card with those of the programs.
@@ -15,6 +15,10 @@ const DIRECTORY: &str = "data";
 /// For what does not have to be kept, or is for another program. It is emptied when the board starts.
 pub const TEMPORARY: &str = "tmp";
 
+/// For what is also for people, such as the files that a service gives to the computers of the network. It
+/// can have directories inside, and no other limit than the space of the card.
+pub const SHARED: &str = "shared";
+
 /// It has the settings on trial and the log.
 const SYSTEM: &str = "system";
 
@@ -22,6 +26,23 @@ const SYSTEM: &str = "system";
 /// stops writing does not leave the log and the updates without space.
 const MAX_FILES: usize = 256;
 const MAX_SIZE: usize = 64 << 20;
+
+/// What `SHARED` has to leave free on the card, for everything else.
+const RESERVED: u64 = 16 << 20;
+/// How long the last count of the free space is good for. The others that write are not that many.
+const COUNT_MS: u64 = 300_000;
+
+/// Space of the card, when it was last counted.
+#[derive(Clone, Copy)]
+struct Space {
+    size: u64,
+    /// For `SHARED`, without what has been written there since then.
+    left: u64,
+    counted_at: u64,
+}
+
+/// Counting it takes a moment, and files come in many pieces.
+static SPACE: Mutex<Option<Space>> = Mutex::new(None);
 
 /// Directory of a program. It is not created until something is written.
 #[derive(Clone)]
@@ -77,7 +98,8 @@ impl Folder {
     /// Path of something that the program wants to read, from the root of the card.
     pub fn to_read(&self, path: &str) -> Result<String, abi::Error> {
         let path = self.absolute(path);
-        let is_private = || {
+        // People have put there what they want to be seen.
+        let is_private = !is_in(SHARED, &path) && {
             fat::names(&path).enumerate().any(|(depth, name)| {
                 (depth == 0 && (name == SYSTEM || name == DIRECTORY))
                     // Computers keep there what has been deleted, for example.
@@ -87,7 +109,7 @@ impl Folder {
                     || name.starts_with(settings::OLD_FILE)
             })
         };
-        match self.depth(&path).is_none() && (self.is_confined || is_private()) {
+        match self.depth(&path).is_none() && (self.is_confined || is_private) {
             true => Err(abi::Error::Forbidden),
             false => Ok(path),
         }
@@ -96,17 +118,30 @@ impl Folder {
     fn to_write(&self, path: &str) -> Result<String, abi::Error> {
         // What it could not read later is not for it to write either.
         let path = self.to_read(path)?;
+        let depth = fat::names(&path).count();
+        if is_in(SHARED, &path) && depth > 1 {
+            // Directories may be told with a "/" at the end.
+            return Ok(path.trim_end_matches('/').into());
+        }
         // Not in directories inside them, which are not counted in the limits.
-        let is_shared = is_temporary(&path) && fat::names(&path).count() == 2;
-        if self.depth(&path) != Some(1) && !is_shared {
+        if self.depth(&path) != Some(1) && !(is_in(TEMPORARY, &path) && depth == 2) {
             return Err(abi::Error::Forbidden);
         }
         // Only the characters that have no problems anywhere.
         let name = path.rsplit('/').next().unwrap_or_default();
         let is_valid = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte);
-        match name.bytes().all(is_valid) {
+        match name.bytes().all(is_valid) && !name.starts_with('.') {
             true => Ok(path),
             false => Err(fat::Error::BadName.into()),
+        }
+    }
+
+    /// The same, for what can only be in `SHARED`.
+    fn to_share(&self, path: &str) -> Result<String, abi::Error> {
+        let path = self.to_write(path)?;
+        match is_in(SHARED, &path) {
+            true => Ok(path),
+            false => Err(abi::Error::Forbidden),
         }
     }
 
@@ -117,6 +152,10 @@ impl Folder {
             Err(fat::Error::NotFound) if self.depth(&path) == Some(0) => Ok(Vec::new()),
             result => Ok(result?),
         }
+    }
+
+    pub fn info(&self, path: &str) -> Result<fat::Entry, abi::Error> {
+        Ok(fat::info(&self.to_read(path)?)?)
     }
 
     /// Creates a file, or replaces it with another one of any size.
@@ -131,11 +170,10 @@ impl Folder {
     pub fn append(&self, path: &str, content: &[u8]) -> Result<(), abi::Error> {
         let path = self.to_write(path)?;
         let time = clock::local_time();
-        match self.make_room(&path, content.len(), true)? {
-            true => fat::append(&path, content, time)?,
-            false => {
-                fat::write(&path, content, time)?;
-            }
+        self.make_room(&path, content.len(), true)?;
+        match fat::append(&path, content, time) {
+            Err(fat::Error::NotFound) => fat::write(&path, content, time).map(|_| ())?,
+            result => result?,
         }
         Ok(())
     }
@@ -144,11 +182,40 @@ impl Folder {
         Ok(fat::remove(&self.to_write(path)?)?)
     }
 
-    /// Creates the directory if needed, and checks that `size` more bytes for a file fit in it.
-    /// Returns whether the file already exists. Two copies of the program at once may go a bit
-    /// over the limit.
-    fn make_room(&self, path: &str, size: usize, is_kept: bool) -> Result<bool, abi::Error> {
-        let directory = match is_temporary(path) {
+    /// Changes the name of a file or takes it to another directory, and replaces the one there was. Only
+    /// `SHARED` can have directories.
+    pub fn rename(&self, from: &str, to: &str) -> Result<(), abi::Error> {
+        let (from, to) = (self.to_write(from)?, self.to_write(to)?);
+        if !is_in(SHARED, &from) || !is_in(SHARED, &to) {
+            let file = fat::info(&from)?;
+            if file.is_directory {
+                return Err(abi::Error::NotAFile);
+            }
+            self.make_room(&to, file.size, false)?;
+        }
+        Ok(fat::rename(&from, &to, true)?)
+    }
+
+    /// Returns `false` if it already existed.
+    pub fn create_directory(&self, path: &str) -> Result<bool, abi::Error> {
+        let path = self.to_share(path)?;
+        take_space(0)?;
+        Ok(fat::create_directory(&path)?)
+    }
+
+    pub fn remove_directory(&self, path: &str) -> Result<(), abi::Error> {
+        Ok(fat::remove_directory(&self.to_share(path)?)?)
+    }
+
+    /// Creates the directory if needed, and checks that `size` more bytes for a file fit in it. Two
+    /// copies of the program at once may go a bit over the limit.
+    fn make_room(&self, path: &str, size: usize, is_kept: bool) -> Result<(), abi::Error> {
+        if is_in(SHARED, path) {
+            take_space(size as u64)?;
+            fat::create_directory(SHARED)?;
+            return Ok(());
+        }
+        let directory = match is_in(TEMPORARY, path) {
             true => TEMPORARY.into(),
             false => {
                 fat::create_directory(DIRECTORY)?;
@@ -158,10 +225,9 @@ impl Folder {
         fat::create_directory(&directory)?;
         let entries = fat::list(&directory)?;
         let name = fat::names(path).last();
-        let (mut count, mut total, mut exists) = (1, size, false);
+        let (mut count, mut total) = (1, size);
         for entry in entries {
             let is_same = fat::names(&entry.name).next() == name;
-            exists |= is_same;
             count += usize::from(!is_same);
             if !is_same || is_kept {
                 total = total.saturating_add(entry.size);
@@ -169,19 +235,64 @@ impl Folder {
         }
         match count > MAX_FILES || total > MAX_SIZE {
             true => Err(abi::Error::Full),
-            false => Ok(exists),
+            false => Ok(()),
         }
     }
 }
 
-fn is_temporary(path: &str) -> bool {
+/// Whether a path is a directory of the root, or something inside it.
+fn is_in(directory: &str, path: &str) -> bool {
     fat::names(path)
         .next()
-        .is_some_and(|name| name == TEMPORARY)
+        .is_some_and(|name| name == directory)
 }
 
-/// Leaves the directory that they share as new. It has to be before any of them starts.
-pub fn empty_temporary() {
+/// Notes that `size` bytes more are going to be written in `SHARED`, if they fit. What is removed is not
+/// noted: when it seems that there is no space left, it is counted again.
+fn take_space(size: u64) -> Result<Space, abi::Error> {
+    SPACE.with(|space| {
+        let now = timer::uptime_ms();
+        let is_good = |space: &Space| space.left > size && now - space.counted_at < COUNT_MS;
+        let mut current = match space.filter(is_good) {
+            Some(space) => space,
+            None => {
+                let (card, free) = fat::usage()?;
+                Space {
+                    size: card,
+                    left: free.saturating_sub(RESERVED),
+                    counted_at: now,
+                }
+            }
+        };
+        let left = current.left.checked_sub(size);
+        current.left = left.unwrap_or(current.left);
+        *space = Some(current);
+        match left {
+            Some(left) if left > 0 || size == 0 => Ok(current),
+            _ => Err(abi::Error::Full),
+        }
+    })
+}
+
+/// Bytes that can still be written in `SHARED`.
+pub fn free_space() -> Result<u64, abi::Error> {
+    Ok(take_space(0)?.left)
+}
+
+pub fn card_size() -> Result<u64, abi::Error> {
+    Ok(take_space(0)?.size)
+}
+
+/// Creates the directories that they share, if needed, and leaves the temporary one as new. It has to be
+/// before any of them starts.
+pub fn prepare() {
+    if let Err(error) = fat::create_directory(SHARED) {
+        warning!("start", "/{SHARED}: {error}");
+    }
+    empty_temporary();
+}
+
+fn empty_temporary() {
     let entries = match fat::list(TEMPORARY) {
         Err(fat::Error::NotFound) => fat::create_directory(TEMPORARY).map(|_| Vec::new()),
         result => result,

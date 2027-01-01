@@ -83,6 +83,11 @@ fn files_are_written_and_read() {
         .enumerate()
     {
         for name in ["short.txt", "Name that is long and has àccents.txt"] {
+            // Those that start with a dot do not have a short name.
+            let hidden = format!("/a directory/.{number}");
+            assert_eq!(fat::write(&hidden, name.as_bytes(), None), Ok(true));
+            expected.insert(hidden, name.into());
+
             let path = format!("/a directory/{number} {name}");
             let content = random.bytes(size);
             assert_eq!(fat::write(&path, &content, Some(1_800_000_000)), Ok(true));
@@ -149,7 +154,7 @@ fn wrong_requests_change_nothing() {
     );
     let long = "x".repeat(256);
     for name in [
-        "a:b", "a*", "a?", "a\"b", "a<b", "a|b", "a\\b", "a\nb", &long,
+        ".", "..", "...", " a", "a.", "a:b", "a*", "a?", "a\"b", "a<b", "a|b", "a\\b", "a\nb", &long,
     ] {
         assert_eq!(
             fat::write(&format!("/{name}"), b"x", None),

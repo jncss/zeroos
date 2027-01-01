@@ -75,6 +75,14 @@ pub fn to_local(time: u64) -> u64 {
     time.saturating_add_signed(offset)
 }
 
+/// Undoes `to_local`. In the hour that is repeated once a year, it may be one hour away.
+pub fn from_local(local: u64) -> u64 {
+    let zone = ZONE.with(|zone| *zone);
+    let offset = |time| zone.map_or(0, |zone| zone.at(time).1);
+    let close = local.saturating_add_signed(-offset(local));
+    local.saturating_add_signed(-offset(close))
+}
+
 /// A moment, in seconds since 1970, to be shown in a time zone.
 pub struct Moment(pub u64, pub Zone);
 
