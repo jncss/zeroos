@@ -17,8 +17,7 @@ stands power cuts, hangs and bad updates.
 | 7  | [Permissions for each program](#7-permissions-for-each-program) | Security            | Medium |
 | 8  | [Version of the system calls](#8-version-of-the-system-calls) | Clear errors          | Small  |
 | 9  | [A shorter README](#9-a-shorter-readme)                | Finding things              | Medium |
-| 10 | [Splitting `app.js`](#10-splitting-appjs)               | Maintenance                 | Small  |
-| 11 | [Watching the size of the kernel](#11-watching-the-size-of-the-kernel) | Room to grow | Small  |
+| 10 | [Watching the size of the kernel](#10-watching-the-size-of-the-kernel) | Room to grow | Small  |
 
 They are in the order in which I would do them. The first one protects everything else. The next two
 are short, and useful from the first day. HTTPS is the one that opens the most doors, but also the
@@ -91,12 +90,7 @@ version" instead of starting it.
 It has more than 940 lines, in three languages. The introduction and the first steps could stay
 there, and the rest go to a `docs/` directory, with one file per subject.
 
-### 10. Splitting `app.js`
-
-The code of the administration page has 1,901 lines in one file. One file per section would be
-easier to follow.
-
-### 11. Watching the size of the kernel
+### 10. Watching the size of the kernel
 
 It takes up 746 KiB of the 1 MiB reserved for it on the card. There is room, but it should be known
 before it runs out: `make` could show the size, and warn from 900 KiB on.

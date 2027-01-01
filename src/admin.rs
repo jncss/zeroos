@@ -7,12 +7,13 @@
 //! end then works out the same key, which nobody else knows, and from there on every request and
 //! every answer is encrypted and signed with it.
 //!
-//! `admin/app.js` is the other end: both have to change together.
+//! The code in `admin/app` is the other end: both have to change together.
 
 mod api;
 mod computer;
 mod files;
 mod json;
+mod script;
 
 use crate::{
     abi::Error,
@@ -36,7 +37,6 @@ use core::{
 use json::Object;
 
 const INDEX: &[u8] = include_bytes!("admin/index.html");
-const SCRIPT: &[u8] = include_bytes!("admin/app.js");
 const STYLE: &[u8] = include_bytes!("admin/style.css");
 const ICON: &[u8] = include_bytes!("admin/icon.svg");
 
@@ -385,7 +385,7 @@ impl Service {
         let ok = |kind, content| Reply::new("200 OK", kind, content);
         Some(match (request.method(), request.path()) {
             ("GET", "/") => ok("text/html", INDEX),
-            ("GET", "/app.js") => ok("text/javascript", SCRIPT),
+            ("GET", "/app.js") => ok("text/javascript", script::SCRIPT),
             ("GET", "/style.css") => ok("text/css", STYLE),
             ("GET", "/icon.svg") => ok("image/svg+xml", ICON),
             ("GET", "/api/hello") => Reply::new("200 OK", "application/json", self.hello()),

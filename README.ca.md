@@ -840,6 +840,7 @@ Arrenca directament sobre el maquinari, sense cap altre sistema a sota, i no fa 
 | ------------------ | ------------------------------------------------------------- |
 | `src/admin.rs`     | Port per administrar la placa: la pàgina i l'ordinador        |
 | `src/admin/`       | El que poden demanar la pàgina i l'ordinador, i els fitxers   |
+| `src/admin/app/`   | Codi de la pàgina, un fitxer per a cada secció                |
 | `src/update.rs`    | Signatura i xifratge de les actualitzacions                   |
 | `src/trial.rs`     | Prova d'un altre kernel o d'una altra configuració            |
 | `tools/board.rs`   | Ordinador: actualitzacions, configuració, programes, registre |

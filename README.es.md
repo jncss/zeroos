@@ -851,6 +851,7 @@ Arranca directamente sobre el hardware, sin ningún otro sistema debajo, y no us
 | ------------------ | ------------------------------------------------------------ |
 | `src/admin.rs`     | Puerto para administrar la placa: la página y el ordenador   |
 | `src/admin/`       | Lo que pueden pedir la página y el ordenador, y los archivos |
+| `src/admin/app/`   | Código de la página, un archivo por sección                  |
 | `src/update.rs`    | Firma y cifrado de las actualizaciones                       |
 | `src/trial.rs`     | Prueba de otro kernel o de otra configuración                |
 | `tools/board.rs`   | Ordenador: actualización, configuración, programas, registro |

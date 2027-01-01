@@ -1,0 +1,136 @@
+function programs(view) {
+  view.subtitle('What runs on the board');
+  const send = (chosen) => attempt(async () => {
+    const wrong = chosen.find(({ name }) => !/^[\w-]{1,32}\.elf$/i.test(name));
+    if (wrong) throw new Error(`${wrong.name}: programs end in .elf, and only have letters, digits, - and _`);
+    await upload('/programs', chosen);
+    await refresh();
+  });
+  view.actions.append(button('Add program', 'plus', () => chooseFiles('.elf', true, send), 'primary'));
+  const list = h('section', { class: 'card' }), tasks = h('div', {});
+  const system = card('Tasks of the kernel', h('span', { class: 'muted small' }, 'They cannot be stopped'), tasks);
+  const order = h('ol', { class: 'order' });
+  const atStart = card('At the start', h('span', { class: 'muted small' }, 'One after another, in this order'), order);
+  view.main.append(droppable(list, send), atStart, system);
+
+  let last = null;
+  const STATES = { running: 'good', held: 'warn', waiting: 'warn', stopping: 'warn' };
+  const act = (action, name, done) => attempt(async () => { await board.json(action, name); await sleep(400); await refresh(); }, done);
+  /** A program takes a moment to stop. */
+  const stop = async (name) => {
+    await board.json('stop', name);
+    for (let i = 0; i < 50; i++) {
+      await sleep(100);
+      const program = (await board.json('programs')).programs.find((other) => other.name === name);
+      if (!program || !['running', 'held', 'waiting', 'stopping'].includes(program.state) && !program.children) return;
+    }
+    throw new Error(`${name} does not stop`);
+  };
+  const isStartup = (program) => program.place !== null;
+  const inOrder = (all) => all.filter(isStartup).sort((a, b) => a.place - b.place);
+  const MAX_DELAY = 3600;
+  /** What `order` shows, so that it only changes when there is something new. */
+  let drawn = '';
+  let saving = Promise.resolve();
+  /** Changes one of the settings of the programs, once the previous change is saved. `change` gets the
+   *  programs as they are then, and returns the new value and what to tell, or nothing. */
+  const choose = (setting, change) => {
+    saving = saving.then(() => attempt(async () => {
+      try {
+        const [items, done] = change((await board.json('programs')).programs) ?? [];
+        if (!items) return;
+        const text = decoder.decode(await board.ask('settings'));
+        await board.ask('save-settings', [], utf8(setSetting(text, `programs.${setting}`, items.join(','))));
+        toast(done);
+      } finally {
+        drawn = '';
+        await refresh();
+      }
+    }));
+  };
+  const names = (programs) => programs.map(({ name }) => name);
+  const setStartup = (name, isOn) => choose('startup', (all) => {
+    const others = names(inOrder(all)).filter((other) => other !== name);
+    return isOn ? [[...others, name], `${name} will start with the board${others.length ? ', after the others' : ''}`] : [others, `${name} will not start with the board`];
+  });
+  const move = (name, step) => choose('startup', (all) => {
+    const list = names(inOrder(all)), from = list.indexOf(name), to = from + step;
+    if (from < 0 || to < 0 || to >= list.length) return null;
+    list.splice(to, 0, ...list.splice(from, 1));
+    return [list, to ? `${name} will start after ${list[to - 1]}` : `${name} will be the first one to start`];
+  });
+  const setNeed = (need, what, name, isOn) => choose(need, (all) =>
+    [names(all.filter((program) => program.name === name ? isOn : program[need])), isOn ? `${name} will wait for ${what} before starting` : `${name} will not wait for ${what}`]);
+  const setDelay = (name, input) => {
+    const delay = Math.min(MAX_DELAY, Math.max(0, Math.round(Number(input.value)) || 0));
+    input.value = delay;
+    choose('delay', (all) => {
+      const delays = all.map((program) => program.name === name ? { name, delay } : program).filter((program) => program.delay);
+      return [delays.map((program) => `${program.name}:${program.delay}`), delay ? `${name} will wait for ${delay} s before starting` : `${name} will start without a delay`];
+    });
+  };
+  const needBox = (need, what, program) => h('label', {}, h('input', { type: 'checkbox', checked: program[need], 'aria-label': `${program.name} waits for ${what}`, onchange: (event) => setNeed(need, what, program.name, event.target.checked) }), `waits for ${what}`);
+  const drawOrder = (all) => {
+    const shape = JSON.stringify(all.map(({ name, place, network, time, delay }) => [name, place, network, time, delay]));
+    const focused = order.contains(document.activeElement) ? document.activeElement : null;
+    const isWriting = focused?.type === 'number' && !all.some(({ name, delay }) => focused.name === name && focused.value === String(delay));
+    // Not under the hands of somebody who is using it.
+    if (shape === drawn || isWriting || order.matches(':active')) return;
+    drawn = shape;
+    const programs = inOrder(all);
+    atStart.classList.toggle('hidden', !programs.length);
+    order.replaceChildren(...programs.map((program, i) => {
+      const { name } = program;
+      const arrow = (title, icon, step, isPossible) => {
+        const arrow = iconButton(`${title} ${name}`, icon, () => move(name, step));
+        arrow.disabled = !isPossible;
+        return arrow;
+      };
+      return h('li', {}, h('span', { class: 'muted' }, i + 1), h('span', { class: 'name grow' }, name),
+        h('div', { class: 'needs small muted' }, needBox('network', 'the network', program), needBox('time', 'the time', program),
+          h('label', {}, 'delay', h('input', { type: 'number', name, min: 0, max: MAX_DELAY, value: program.delay, 'aria-label': `Seconds that ${name} waits`, onchange: (event) => setDelay(name, event.target) }), 's')),
+        h('div', { class: 'row' }, arrow('Move up', 'up', -1, i > 0), arrow('Move down', 'down', 1, i < programs.length - 1)));
+    }));
+    if (focused) order.querySelector(`[aria-label="${focused.getAttribute('aria-label')}"]`)?.focus();
+  };
+
+  const refresh = async () => {
+    const now = await board.json('programs');
+    const elapsed = last && now.now > last.now ? (now.now - last.now) * 1000 : 0;
+    const load = (kind, key, item) => {
+      const before = last?.[kind].find((other) => other[key] === item[key]);
+      return elapsed && before ? percent(Math.max(0, item.busy - before.busy) / elapsed) : '…';
+    };
+    list.replaceChildren(now.programs.length ? table(['Program', 'State', ['Processor', 'right wide-only'], ['Memory', 'right wide-only'], 'Starts with the board', ''], now.programs.map((program) => {
+      const { name, state } = program;
+      const isActive = ['running', 'held', 'waiting', 'stopping'].includes(state) || program.children > 0;
+      const since = { running: `for ${duration(program.seconds)}`, held: `${duration(program.seconds)} so far`, idle: '' }[state] ?? `${duration(program.seconds)} ago`;
+      const details = [since, state !== 'held' && program.end, program.failures && `failed ${program.failures} ${program.failures === 1 ? 'time' : 'times'}`, program.children && `with ${program.children} more`];
+      return h('tr', {},
+        h('td', {}, h('span', { class: 'name' }, name)),
+        h('td', {}, badge(state === 'idle' ? 'not started' : state === 'waiting' ? 'starting again' : state === 'held' ? `waiting for ${program.end}` : state, STATES[state] ?? '', state === 'running'),
+          h('div', { class: 'muted small' }, details.filter(Boolean).join(' · '))),
+        h('td', { class: 'right wide-only' }, isActive ? load('programs', 'name', program) : '—'),
+        h('td', { class: 'right wide-only' }, isActive ? size(program.memory) : '—'),
+        h('td', {}, h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': isStartup(program), 'aria-label': `${name} starts with the board`, onclick: () => setStartup(name, !isStartup(program)) })),
+        h('td', {}, h('div', { class: 'row end' }, isActive ? [
+          iconButton('Restart', 'restart', () => attempt(async () => { await stop(name); await board.json('start', name); await sleep(300); await refresh(); }, `${name} has started again`)),
+          iconButton('Stop', 'stop', () => attempt(async () => { await stop(name); await refresh(); }, `${name} has stopped`)),
+        ] : [
+          iconButton('Start', 'play', () => act('start', name, `${name} has started`)),
+          iconButton('Remove', 'trash', async () => {
+            if (await ask(`Remove ${name}?`, `The program is removed from the card${isStartup(program) ? ', and will not start with the board' : ''}. What it has saved stays.`, 'Remove', 'danger')) {
+              attempt(async () => { await board.json('remove-program', name); await refresh(); }, `${name} has been removed`);
+            }
+          }, 'danger'),
+        ])));
+    })) : empty('There are no programs on the card.'));
+    drawOrder(now.programs);
+    tasks.replaceChildren(table([['', 'wide-only'], 'Task', 'State', ['Processor', 'right'], ['In total', 'right wide-only']], now.tasks.map((task) => h('tr', {},
+      h('td', { class: 'muted wide-only' }, task.number), h('td', {}, h('span', { class: 'name' }, task.name), task.program && h('span', { class: 'muted' }, ` ${task.program}`)),
+      h('td', {}, badge(task.state === 'running' ? `running on core ${task.core}` : task.state, task.state === 'running' ? 'good' : '')),
+      h('td', { class: 'right' }, load('tasks', 'number', task)), h('td', { class: 'right muted wide-only' }, duration(task.busy / 1e6))))));
+    last = now;
+  };
+  view.every(2000, refresh);
+}
