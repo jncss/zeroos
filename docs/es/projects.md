@@ -11,7 +11,7 @@ compilarse, enviarse y arrancarse en la placa desde VSCode. La placa ya tiene qu
 1. Instala [Rust](https://rustup.rs) y, en VSCode, la extensión rust-analyzer.
 2. Instala el programa que habla con las placas:
 
-       cargo install --git https://github.com/jncss/zeroos board
+       cargo install --git https://github.com/jncss/zeroos zboard
 
    El mismo comando, más adelante, lo actualiza.
 3. Copia la clave de la placa, el archivo `update.key` que `make key` creó en el proyecto de ZeroOS:
@@ -21,12 +21,12 @@ compilarse, enviarse y arrancarse en la placa desde VSCode. La placa ya tiene qu
 
 ## Para cada programa
 
-    board new luz
+    zboard new luz
     code luz
 
 El programa está en `src/main.rs`, y empieza siendo el más pequeño. **Ctrl+Mayús+B** lo compila, lo
 envía a `zeroos.local`, lo arranca allí, deteniendo el anterior si estaba en marcha, y muestra los
-mensajes de la placa. Sin VSCode, `board install --watch` hace lo mismo, desde la carpeta del programa.
+mensajes de la placa. Sin VSCode, `zboard install --watch` hace lo mismo, desde la carpeta del programa.
 
 En "Terminal > Run Task..." están las otras tareas: arrancarlo en otra placa, solo compilarlo, y ver
 cómo están los programas de la placa.
@@ -41,11 +41,11 @@ sin esa línea, se arrancan todos.
 Ponle un nombre propio a cada una, con `net.hostname` en la configuración. Cada programa recuerda en
 `boards.txt` cuáles son sus placas, una en cada línea, y se envía a todas:
 
-    board new luz --board cocina.local --board garaje.local
+    zboard new luz --board cocina.local --board garaje.local
 
 Para enviarlo a otras solo una vez:
 
-    board install --board desvan.local
+    zboard install --board desvan.local
 
 Si una falla, el programa va igualmente a las demás. Cuando hay varias, cada mensaje lleva delante el
 nombre de su placa.
@@ -62,14 +62,14 @@ añade `--board`.
 
 | Orden                                   | Qué hace                                           |
 | --------------------------------------- | -------------------------------------------------- |
-| `board programs`                        | Muestra cómo están los programas de la placa       |
-| `board programs stop luz`               | Lo detiene; también `start` y `restart`            |
-| `board programs remove luz`             | Lo borra de la tarjeta                             |
-| `board watch`                           | Muestra los mensajes, hasta Ctrl+C                 |
-| `board files archivos`                  | Lista lo que han guardado los programas            |
-| `board files archivos get luz`          | Baja lo que ha guardado a la carpeta `archivos`    |
-| `board logs registros`                  | Baja el registro a la carpeta `registros`          |
-| `board restart`                         | Reinicia la placa                                  |
+| `zboard programs`                       | Muestra cómo están los programas de la placa       |
+| `zboard programs stop luz`              | Lo detiene; también `start` y `restart`            |
+| `zboard programs remove luz`            | Lo borra de la tarjeta                             |
+| `zboard watch`                          | Muestra los mensajes, hasta Ctrl+C                 |
+| `zboard files archivos`                 | Lista lo que han guardado los programas            |
+| `zboard files archivos get luz`         | Baja lo que ha guardado a la carpeta `archivos`    |
+| `zboard logs registros`                 | Baja el registro a la carpeta `registros`          |
+| `zboard restart`                        | Reinicia la placa                                  |
 
 ## Versiones
 

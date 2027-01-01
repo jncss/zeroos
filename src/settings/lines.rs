@@ -1,6 +1,6 @@
 //! Lines of the settings file, in the form `name=value`.
 //!
-//! The program for the computer (`tools/board.rs`) also uses this file.
+//! The program for the computer (`tools/zboard.rs`) also uses this file.
 
 pub fn lines(text: &str) -> impl Iterator<Item = &str> {
     // Some Windows editors put a mark at the beginning.

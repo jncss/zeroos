@@ -156,7 +156,7 @@ fn build_outside(directory: &Path) -> Result<Vec<u8>, String> {
             false => Err(String::from_utf8_lossy(&output.stderr).into_owned()),
         }
     };
-    let mut board = Command::new(here.join("build/board"));
+    let mut board = Command::new(here.join("build/zboard"));
     run(board.args(["new", "outside"]).current_dir(directory))?;
     let project = directory.join("outside");
     let manifest = fs::read_to_string(project.join("Cargo.toml")).unwrap();
@@ -168,7 +168,7 @@ fn build_outside(directory: &Path) -> Result<Vec<u8>, String> {
         let mut cargo = Command::new("cargo");
         run(cargo.args(arguments).arg("--offline").current_dir(&project))
     };
-    // What the editor does, and then what "board install" does.
+    // What the editor does, and then what "zboard install" does.
     cargo(&["check", "--all-targets"])?;
     cargo(&["build", "--release"])?;
     let built = "target/aarch64-unknown-none-softfloat/release/outside";

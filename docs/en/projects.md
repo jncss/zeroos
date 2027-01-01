@@ -11,7 +11,7 @@ be built, sent and run on the board from VSCode. The board must already be on th
 1. Install [Rust](https://rustup.rs) and, in VSCode, the rust-analyzer extension.
 2. Install the program that talks to the boards:
 
-       cargo install --git https://github.com/jncss/zeroos board
+       cargo install --git https://github.com/jncss/zeroos zboard
 
    The same command, later, updates it.
 3. Copy the key of the board, the file `update.key` that `make key` created in the project of ZeroOS:
@@ -21,12 +21,12 @@ be built, sent and run on the board from VSCode. The board must already be on th
 
 ## For each program
 
-    board new lamp
+    zboard new lamp
     code lamp
 
 The program is in `src/main.rs`, and starts as the smallest one. **Ctrl+Shift+B** builds it, sends it to
 `zeroos.local`, runs it there, stopping the previous one if it was running, and shows the messages of
-the board. Without VSCode, `board install --watch` does the same, from the directory of the program.
+the board. Without VSCode, `zboard install --watch` does the same, from the directory of the program.
 
 "Terminal > Run Task..." has the others: running it on another board, only building it, and seeing
 how the programs of the board are.
@@ -40,11 +40,11 @@ starts with the board, use "Programs", on the [administration page](administrati
 Give each one its own name, with `net.hostname` in its settings. Each program remembers in
 `boards.txt` which are its boards, one on each line, and is sent to all of them:
 
-    board new lamp --board kitchen.local --board garage.local
+    zboard new lamp --board kitchen.local --board garage.local
 
 To send it to others only once:
 
-    board install --board attic.local
+    zboard install --board attic.local
 
 If one of them fails, the program still goes to the others. When there are several, each message has
 the name of its board before it.
@@ -61,14 +61,14 @@ add `--board`.
 
 | Order                                   | What it does                                       |
 | --------------------------------------- | -------------------------------------------------- |
-| `board programs`                        | Shows how the programs of the board are            |
-| `board programs stop lamp`              | Stops it; also `start` and `restart`               |
-| `board programs remove lamp`            | Removes it from the card                           |
-| `board watch`                           | Shows the messages, until Ctrl+C                   |
-| `board files files`                     | Lists what the programs have saved                 |
-| `board files files get lamp`            | Brings what it has saved to the directory `files`  |
-| `board logs logs`                       | Brings the log to the directory `logs`             |
-| `board restart`                         | Restarts the board                                 |
+| `zboard programs`                       | Shows how the programs of the board are            |
+| `zboard programs stop lamp`             | Stops it; also `start` and `restart`               |
+| `zboard programs remove lamp`           | Removes it from the card                           |
+| `zboard watch`                          | Shows the messages, until Ctrl+C                   |
+| `zboard files files`                    | Lists what the programs have saved                 |
+| `zboard files files get lamp`           | Brings what it has saved to the directory `files`  |
+| `zboard logs logs`                      | Brings the log to the directory `logs`             |
+| `zboard restart`                        | Restarts the board                                 |
 
 ## Versions
 

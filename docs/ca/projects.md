@@ -11,7 +11,7 @@ enviar-se i engegar-se a la placa des de VSCode. La placa ja ha de ser a la xarx
 1. Instal·la [Rust](https://rustup.rs) i, a VSCode, l'extensió rust-analyzer.
 2. Instal·la el programa que parla amb les plaques:
 
-       cargo install --git https://github.com/jncss/zeroos board
+       cargo install --git https://github.com/jncss/zeroos zboard
 
    La mateixa ordre, més endavant, l'actualitza.
 3. Copia la clau de la placa, el fitxer `update.key` que `make key` va crear al projecte de ZeroOS:
@@ -21,12 +21,12 @@ enviar-se i engegar-se a la placa des de VSCode. La placa ja ha de ser a la xarx
 
 ## Per a cada programa
 
-    board new llum
+    zboard new llum
     code llum
 
 El programa és a `src/main.rs`, i comença sent el més petit. **Ctrl+Maj+B** el compila, l'envia a
 `zeroos.local`, l'engega allà, aturant l'anterior si estava en marxa, i mostra els missatges de la
-placa. Sense VSCode, `board install --watch` fa el mateix, des de la carpeta del programa.
+placa. Sense VSCode, `zboard install --watch` fa el mateix, des de la carpeta del programa.
 
 A "Terminal > Run Task..." hi ha les altres tasques: engegar-lo en una altra placa, només compilar-lo, i veure
 com estan els programes de la placa.
@@ -40,11 +40,11 @@ o `programs.startup` a la [configuració](settings.md): sense aquesta línia, s'
 Posa un nom propi a cadascuna, amb `net.hostname` a la configuració. Cada programa recorda a
 `boards.txt` quines són les seves plaques, una a cada línia, i s'envia a totes:
 
-    board new llum --board cuina.local --board garatge.local
+    zboard new llum --board cuina.local --board garatge.local
 
 Per enviar-lo a d'altres només una vegada:
 
-    board install --board golfes.local
+    zboard install --board golfes.local
 
 Si una falla, el programa va igualment a les altres. Quan n'hi ha diverses, cada missatge porta
 al davant el nom de la seva placa.
@@ -61,14 +61,14 @@ d'altres, afegeix-hi `--board`.
 
 | Ordre                                   | Què fa                                             |
 | --------------------------------------- | -------------------------------------------------- |
-| `board programs`                        | Mostra com estan els programes de la placa         |
-| `board programs stop llum`              | L'atura; també `start` i `restart`                 |
-| `board programs remove llum`            | L'esborra de la targeta                            |
-| `board watch`                           | Mostra els missatges, fins a Ctrl+C                |
-| `board files fitxers`                   | Llista el que han desat els programes              |
-| `board files fitxers get llum`          | Baixa el que ha desat a la carpeta `fitxers`       |
-| `board logs registres`                  | Baixa el registre a la carpeta `registres`         |
-| `board restart`                         | Reinicia la placa                                  |
+| `zboard programs`                       | Mostra com estan els programes de la placa         |
+| `zboard programs stop llum`             | L'atura; també `start` i `restart`                 |
+| `zboard programs remove llum`           | L'esborra de la targeta                            |
+| `zboard watch`                          | Mostra els missatges, fins a Ctrl+C                |
+| `zboard files fitxers`                  | Llista el que han desat els programes              |
+| `zboard files fitxers get llum`         | Baixa el que ha desat a la carpeta `fitxers`       |
+| `zboard logs registres`                 | Baixa el registre a la carpeta `registres`         |
+| `zboard restart`                        | Reinicia la placa                                  |
 
 ## Versions
 

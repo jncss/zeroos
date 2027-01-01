@@ -90,8 +90,8 @@ The kernel starts on the bare hardware, with no other system below, and does not
 | `src/admin/app/`   | Code of the page, one file for each section                  |
 | `src/update.rs`    | Signature and encryption of the updates                      |
 | `src/trial.rs`     | Trying out another kernel or other settings                  |
-| `tools/board.rs`   | For the computer: updates, settings, programs, files and log |
-| `tools/template/`  | Files of a new program, for `board new`                      |
+| `tools/zboard.rs`  | For the computer: updates, settings, programs, files and log |
+| `tools/template/`  | Files of a new program, for `zboard new`                     |
 
 **Messages and errors**
 

@@ -90,8 +90,8 @@ El kernel arrenca directament sobre el maquinari, sense cap altre sistema a sota
 | `src/admin/app/`   | Codi de la pàgina, un fitxer per a cada secció                |
 | `src/update.rs`    | Signatura i xifratge de les actualitzacions                   |
 | `src/trial.rs`     | Prova d'un altre kernel o d'una altra configuració            |
-| `tools/board.rs`   | Ordinador: actualitzacions, configuració, programes, registre |
-| `tools/template/`  | Fitxers d'un programa nou, per a `board new`                  |
+| `tools/zboard.rs`  | Ordinador: actualitzacions, configuració, programes, registre |
+| `tools/template/`  | Fitxers d'un programa nou, per a `zboard new`                 |
 
 **Missatges i errors**
 

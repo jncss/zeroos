@@ -1,4 +1,4 @@
-//! Tests of the program for the computer, `build/board`, with boards that are made up here: "make
+//! Tests of the program for the computer, `build/zboard`, with boards that are made up here: "make
 //! test".
 
 extern crate alloc;
@@ -154,7 +154,7 @@ impl Home {
     }
 
     fn command(&self, arguments: &[&str]) -> Command {
-        let tool = env::current_dir().unwrap().join("build/board");
+        let tool = env::current_dir().unwrap().join("build/zboard");
         let mut command = Command::new(tool);
         command
             .args(arguments)

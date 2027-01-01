@@ -5,7 +5,7 @@
             // Ctrl+Shift+B. The boards are those in boards.txt.
             "label": "Run on the board",
             "type": "shell",
-            "command": "board install --watch",
+            "command": "zboard install --watch",
             "group": { "kind": "build", "isDefault": true },
             "problemMatcher": "$rustc",
             "presentation": { "clear": true },
@@ -15,7 +15,7 @@
         {
             "label": "Run on another board",
             "type": "shell",
-            "command": "board install --watch --board ${input:board}",
+            "command": "zboard install --watch --board ${input:board}",
             "problemMatcher": "$rustc",
             "presentation": { "clear": true },
             "runOptions": { "instancePolicy": "terminateOldest" }
@@ -30,7 +30,7 @@
         {
             "label": "Programs of the board",
             "type": "shell",
-            "command": "board programs",
+            "command": "zboard programs",
             "problemMatcher": []
         }
     ],

@@ -82,7 +82,7 @@ qemu: $(IMG) $(SDIMG)
 
 # Tests on the computer: first the parts of the kernel that can run on it (tests/unit), then the
 # program for the computer, with made-up boards, and then the whole kernel in the emulator. Only some of them: make test ONLY=card
-test: $(IMG) $(SDIMG) build/board
+test: $(IMG) $(SDIMG) build/zboard
 	rustc --edition 2024 --test -O -C debug-assertions=on -C overflow-checks=on -o build/test-unit tests/unit/main.rs
 	rustc --edition 2024 -O -o build/test-emulator tests/emulator.rs
 	rustc --edition 2024 --test -O -o build/test-board tests/board.rs
@@ -151,11 +151,11 @@ update: $(IMG) $(PROGRAMS) $(ALL_EXAMPLES) $(CHOSEN)
 # and REMOVE=hello/state.txt removes it from the board.
 # Shows the messages of a board as they come out, until Ctrl+C: make watch
 # Restarts a board: make restart
-update settings programs files watch logs restart: build/board
+update settings programs files watch logs restart: build/zboard
 	@test -f $(KEY) || { echo "there is no key: create it with \"make key\""; exit 1; }
-	@build/board $@ --board $(BOARD) --key $(KEY) $($@_FILES)
+	@build/zboard $@ --board $(BOARD) --key $(KEY) $($@_FILES)
 
-build/board: tools/board.rs $(wildcard tools/template/*) src/settings/lines.rs src/update.rs src/crypto.rs
+build/zboard: tools/zboard.rs $(wildcard tools/template/*) src/settings/lines.rs src/update.rs src/crypto.rs
 	@mkdir -p $(@D)
 	rustc --edition 2024 -O -o $@ $<
 

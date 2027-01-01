@@ -12,8 +12,8 @@
 //! - `make logs` brings the log.
 //! - `make restart` restarts the board.
 //!
-//! It can also be installed, to make programs without the project: `board new` creates one, and
-//! `board install` builds it and sends it. See `docs/en/projects.md`.
+//! It can also be installed, to make programs without the project: `zboard new` creates one, and
+//! `zboard install` builds it and sends it. See `docs/en/projects.md`.
 //!
 //! See `src/update.rs`.
 
@@ -53,17 +53,17 @@ const MAX_STOP: Duration = Duration::from_secs(20);
 const MAX_ANSWER: u64 = 1 << 20;
 
 const USAGE: &str = "usage:
-  board new <program> [--board <board>]...
-  board install [--watch] [<program file>]
-  board programs [start|stop|restart <program>]
-  board programs remove <program>...
-  board watch
-  board restart
-  board files <directory> [get <program>[/<file>]]
-  board files <directory> [send|remove <program>/<file>]
-  board logs <directory>
-  board settings <settings file>
-  board update <kernel file> [<program file>...] [examples <example file>...]
+  zboard new <program> [--board <board>]...
+  zboard install [--watch] [<program file>]
+  zboard programs [start|stop|restart <program>]
+  zboard programs remove <program>...
+  zboard watch
+  zboard restart
+  zboard files <directory> [get <program>[/<file>]]
+  zboard files <directory> [send|remove <program>/<file>]
+  zboard logs <directory>
+  zboard settings <settings file>
+  zboard update <kernel file> [<program file>...] [examples <example file>...]
 
   --board <board>  name or address of the board. Without it, those in boards.txt or, if there is
                    no such file, zeroos.local. install, programs, watch and restart accept several
@@ -382,7 +382,7 @@ fn create_project(name: &str, boards: &[String]) -> Result<()> {
     }
     println!("{name}: created, for {}", boards.replace('\n', ", "));
     println!("open it with \"code {name}\", and run it on the board with Ctrl+Shift+B");
-    println!("without VSCode: cd {name}, and board install --watch");
+    println!("without VSCode: cd {name}, and zboard install --watch");
     Ok(())
 }
 

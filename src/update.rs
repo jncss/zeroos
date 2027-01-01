@@ -7,7 +7,7 @@
 //! messages does not spoil an update that is on its way. The settings, which have the password of
 //! the Wi-Fi network, are also encrypted.
 //!
-//! The program for the computer (`tools/board.rs`) also uses this file.
+//! The program for the computer (`tools/zboard.rs`) also uses this file.
 
 use crate::crypto;
 use alloc::{format, string::String, vec::Vec};

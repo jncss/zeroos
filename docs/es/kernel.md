@@ -90,8 +90,8 @@ El kernel arranca directamente sobre el hardware, sin ningún otro sistema debaj
 | `src/admin/app/`   | Código de la página, un archivo por sección                  |
 | `src/update.rs`    | Firma y cifrado de las actualizaciones                       |
 | `src/trial.rs`     | Prueba de otro kernel o de otra configuración                |
-| `tools/board.rs`   | Ordenador: actualización, configuración, programas, registro |
-| `tools/template/`  | Archivos de un programa nuevo, para `board new`              |
+| `tools/zboard.rs`  | Ordenador: actualización, configuración, programas, registro |
+| `tools/template/`  | Archivos de un programa nuevo, para `zboard new`             |
 
 **Mensajes y errores**
 

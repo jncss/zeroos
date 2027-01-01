@@ -1,5 +1,5 @@
 //! What can be asked for from the computer with the key in `settings.txt`. See `update` for the
-//! signatures, and `tools/board.rs` for the other end.
+//! signatures, and `tools/zboard.rs` for the other end.
 
 use super::{
     Reply, Request,
