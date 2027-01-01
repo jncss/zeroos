@@ -15,6 +15,18 @@
 
 use core::fmt;
 
+/// Version of the system calls. It goes up when one is added or changes, so that a program that needs
+/// it is not started by an older kernel. Each program carries the one it was built for.
+pub const VERSION: u32 = 1;
+/// The oldest one that still works. It only goes up when something that programs already use changes or
+/// is removed.
+pub const OLDEST_VERSION: u32 = 1;
+/// That of the programs that do not carry any, as they are from before there were versions.
+pub const UNMARKED_VERSION: u32 = 1;
+/// Who the version belongs to, in the ELF note that has it, and the type of the note.
+pub const NOTE_OWNER: [u8; 8] = *b"ZeroOS\0\0";
+pub const NOTE_TYPE: u32 = 1;
+
 /// Ends the program. x0: exit code, 0 if everything went well.
 pub const EXIT: usize = 0;
 /// Writes a text to the console. x0, x1: text. Returns the bytes written, which are never

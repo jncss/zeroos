@@ -52,7 +52,8 @@ fitxer `.elf` a `programs`. `make` també els deixa a `build/examples`, i els po
     make sdcard EXAMPLES="web led"
     make update EXAMPLES=web
 
-Per fer-ne un de nou, copia `hello.rs`, o un exemple, a `programs/src/bin` amb un nom propi:
+La manera més fàcil de fer-ne un de nou és en una carpeta pròpia, amb VSCode: vegeu
+[Programes propis](projects.md). També es pot fer dins d'aquest projecte: copia `hello.rs`, o un exemple, a `programs/src/bin` amb un nom propi:
 
     #![no_std]
     #![no_main]

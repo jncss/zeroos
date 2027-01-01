@@ -12,6 +12,9 @@ To avoid writing it each time, `export BOARD=192.168.1.50` leaves it chosen in t
 orders go through the same port as the page, even if there is no page. If `admin.port` is not 88, it
 has to be said: `BOARD=zeroos.local:8080`.
 
+With several boards, give each one its own name, with `net.hostname`. If one has another key, add its file:
+`make update BOARD=kitchen.local KEY=kitchen.key`.
+
 ## Updating
 
 Once the board is connected to the Wi-Fi, the kernel and the programs can be updated without

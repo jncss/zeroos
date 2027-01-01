@@ -6,6 +6,7 @@
 use std::{
     env, fs,
     io::Read,
+    path::Path,
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     thread,
@@ -23,8 +24,12 @@ type Check = Result<(), String>;
 /// A test: its name and what it does with a directory for its files.
 type Test = (&'static str, fn(&str) -> Check);
 
-const TESTS: [Test; 4] = [
+const TESTS: [Test; 5] = [
     ("programs run, fail alone and keep their files", programs),
+    (
+        "programs made outside the project run, unless they are for another version",
+        outside,
+    ),
     (
         "wrong settings are told and do not stop the board",
         wrong_settings,
@@ -113,6 +118,61 @@ fn programs(directory: &str) -> Check {
         Some(part) => Err(format!("the log does not have {part:?}:\n{log}")),
         None => Ok(()),
     }
+}
+
+fn outside(directory: &str) -> Check {
+    // Inside the project, Cargo would find its configuration, and not only that of the program.
+    let outside = env::temp_dir().join(format!("zeroos-test-{}", std::process::id()));
+    fs::create_dir_all(&outside).unwrap();
+    let image = build_outside(&outside);
+    let _ = fs::remove_dir_all(&outside);
+    let image = image?;
+
+    let mut newer = image.clone();
+    let owner = image.windows(8).position(|part| part == b"ZeroOS\0\0");
+    let version = owner.ok_or("the program does not have its version")? + 8;
+    newer[version] = 200;
+    let card = new_card(directory, "programs.startup=outside,newer\n");
+    for (name, image) in [("outside", image), ("newer", newer)] {
+        let file = format!("{directory}/{name}.elf");
+        fs::write(&file, image).unwrap();
+        copy(&card, &file, &format!("programs/{name}.elf"));
+    }
+    let mut board = Board::start(directory, "board", Some(&card));
+    board.wait(20, "outside |", "Hello, world!")?;
+    board.wait(20, "outside", "ended with code 0")?;
+    board.wait(20, "newer", "update the kernel (system calls 200")?;
+    board.expect("ERROR ", "newer", "it was built for a newer ZeroOS")?;
+    board.expect_not("FATAL ")
+}
+
+/// Creates a program as anybody would, but with the library of this project, and builds it.
+fn build_outside(directory: &Path) -> Result<Vec<u8>, String> {
+    let here = env::current_dir().unwrap();
+    let run = |command: &mut Command| {
+        let output = command.output().map_err(|error| error.to_string())?;
+        match output.status.success() {
+            true => Ok(()),
+            false => Err(String::from_utf8_lossy(&output.stderr).into_owned()),
+        }
+    };
+    let mut board = Command::new(here.join("build/board"));
+    run(board.args(["new", "outside"]).current_dir(directory))?;
+    let project = directory.join("outside");
+    let manifest = fs::read_to_string(project.join("Cargo.toml")).unwrap();
+    let online = "git = \"https://github.com/jncss/zeroos\"";
+    assert!(manifest.contains(online));
+    let local = format!("path = {:?}", here.join("programs"));
+    fs::write(project.join("Cargo.toml"), manifest.replace(online, &local)).unwrap();
+    let cargo = |arguments: &[&str]| {
+        let mut cargo = Command::new("cargo");
+        run(cargo.args(arguments).arg("--offline").current_dir(&project))
+    };
+    // What the editor does, and then what "board install" does.
+    cargo(&["check", "--all-targets"])?;
+    cargo(&["build", "--release"])?;
+    let built = "target/aarch64-unknown-none-softfloat/release/outside";
+    fs::read(project.join(built)).map_err(|error| format!("{built}: {error}"))
 }
 
 fn wrong_settings(directory: &str) -> Check {

@@ -1,5 +1,4 @@
-//! Talks to a board through the network, from the computer. It is `zeroos.local`, unless `make`
-//! is given another name or address, such as `BOARD=192.168.1.50`:
+//! Talks to the boards through the network, from the computer. `make` uses it inside the project:
 //!
 //! - `make update` sends the kernel, the programs and the examples. It
 //!   confirms the kernel when it works.
@@ -12,6 +11,9 @@
 //! - `make watch` shows the messages of the board as they come out.
 //! - `make logs` brings the log.
 //! - `make restart` restarts the board.
+//!
+//! It can also be installed, to make programs without the project: `board new` creates one, and
+//! `board install` builds it and sends it. See `docs/en/projects.md`.
 //!
 //! See `src/update.rs`.
 
@@ -32,8 +34,8 @@ use std::{
     env, fs,
     io::{self, IsTerminal, Read, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
-    path::Path,
-    process::ExitCode,
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -51,16 +53,50 @@ const MAX_STOP: Duration = Duration::from_secs(20);
 const MAX_ANSWER: u64 = 1 << 20;
 
 const USAGE: &str = "usage:
-  board update <board> <key file> <kernel file> [<program file>...]
-               [examples <example file>...]
-  board settings <board> <key file> <settings file>
-  board programs <board> <key file> [start|stop|restart <program>]
-  board programs <board> <key file> remove <program>...
-  board restart <board> <key file>
-  board files <board> <key file> <directory> [get <program>[/<file>]]
-  board files <board> <key file> <directory> [send|remove <program>/<file>]
-  board watch <board> <key file>
-  board logs <board> <key file> <directory>";
+  board new <program> [--board <board>]...
+  board install [--watch] [<program file>]
+  board programs [start|stop|restart <program>]
+  board programs remove <program>...
+  board watch
+  board restart
+  board files <directory> [get <program>[/<file>]]
+  board files <directory> [send|remove <program>/<file>]
+  board logs <directory>
+  board settings <settings file>
+  board update <kernel file> [<program file>...] [examples <example file>...]
+
+  --board <board>  name or address of the board. Without it, those in boards.txt or, if there is
+                   no such file, zeroos.local. install, programs, watch and restart accept several
+  --key <file>     key of the board. Without it, ~/.config/zeroos/<board>.key or, if there is no
+                   such file, ~/.config/zeroos/update.key";
+
+/// The board, if nobody says which one.
+const DEFAULT_BOARD: &str = "zeroos.local";
+
+/// Where a project says which are its boards.
+const BOARDS_FILE: &str = "boards.txt";
+
+/// Where the programs start in memory. See `programs/program.ld`.
+const PROGRAM_START: u64 = 0xC000_0000;
+
+/// The files of a new project. `{name}` is replaced with the name of the program.
+const TEMPLATE: [(&str, &str); 9] = [
+    ("Cargo.toml", include_str!("template/manifest.toml")),
+    (
+        "rust-toolchain.toml",
+        include_str!("template/rust-toolchain.toml"),
+    ),
+    (".cargo/config.toml", include_str!("template/config.toml")),
+    (".gitignore", include_str!("template/gitignore")),
+    (".vscode/tasks.json", include_str!("template/tasks.json")),
+    (
+        ".vscode/extensions.json",
+        include_str!("template/extensions.json"),
+    ),
+    (BOARDS_FILE, include_str!("template/boards.txt")),
+    ("src/main.rs", include_str!("template/main.rs")),
+    ("README.md", include_str!("template/readme.md")),
+];
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -84,52 +120,111 @@ fn main() -> ExitCode {
     }
 }
 
+/// What can go anywhere in the command.
+#[derive(Default)]
+struct Options {
+    boards: Vec<String>,
+    key: Option<String>,
+    must_watch: bool,
+}
+
+impl Options {
+    /// Separates them from the other arguments.
+    fn parse(all: impl Iterator<Item = String>) -> Result<(Self, Vec<String>)> {
+        let (mut options, mut arguments) = (Self::default(), Vec::new());
+        let mut all = all;
+        while let Some(argument) = all.next() {
+            let mut value = || {
+                let value = all.next().filter(|value| !value.is_empty());
+                value.ok_or_else(|| format!("{argument}: its value is missing\n{USAGE}"))
+            };
+            match argument.as_str() {
+                "--board" => options.boards.push(value()?),
+                "--key" => options.key = Some(value()?),
+                "--watch" => options.must_watch = true,
+                option if option.starts_with('-') => return Err(USAGE.into()),
+                _ => arguments.push(argument),
+            }
+        }
+        Ok((options, arguments))
+    }
+}
+
+/// A board that has been asked for.
+struct Place {
+    name: String,
+    key: String,
+}
+
+impl Place {
+    fn open(&self) -> Result<Board<'_>> {
+        let address = find_address(&self.name).ok_or_else(|| {
+            format!(
+                "{}: not found on the network; try with its address, such as 192.168.1.50",
+                self.name
+            )
+        })?;
+        Ok(Board {
+            address,
+            key: &self.key,
+        })
+    }
+}
+
 fn run() -> Result<()> {
-    let arguments: Vec<String> = env::args().skip(1).collect();
+    let (options, arguments) = Options::parse(env::args().skip(1))?;
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    let [command, board, key, files @ ..] = arguments.as_slice() else {
+    let [command, arguments @ ..] = arguments.as_slice() else {
         return Err(USAGE.into());
     };
-    let key = fs::read_to_string(key).map_err(|error| format!("{key}: {error}"))?;
-    let address = find_address(board).ok_or_else(|| {
-        format!("{board}: not found on the network; try with its address: BOARD=192.168.1.50")
-    })?;
-    let board = Board {
-        address,
-        key: key.trim(),
+    if options.must_watch && *command != "install" {
+        return Err(USAGE.into());
+    }
+    if *command == "new" {
+        return match arguments {
+            [name] if options.key.is_none() => create_project(name, &options.boards),
+            _ => Err(USAGE.into()),
+        };
+    }
+
+    let names = match options.boards.is_empty() {
+        true => project_boards()?,
+        false => options.boards,
     };
-    match (*command, files) {
-        ("update", [kernel, programs @ ..]) => update(&board, kernel, programs),
-        ("settings", [file]) => send_settings(&board, file),
-        ("programs", []) => show_programs(&board.programs()?),
-        ("programs", ["remove", names @ ..]) if !names.is_empty() => remove_programs(&board, names),
-        ("programs", [order, name]) => {
-            let name = name.strip_suffix(".elf").unwrap_or(name);
-            if !update::is_program_name(name) {
-                return Err(format!("{name}: not a valid name for a program"));
-            }
-            match *order {
-                "start" => board.start(name)?,
-                "stop" => board.stop(name)?,
-                "restart" => {
-                    if board.program(name)?.is_active() {
-                        board.stop(name)?;
-                    }
-                    board.start(name)?;
-                }
-                _ => return Err(USAGE.into()),
-            }
-            show_programs(&[board.program(name)?])
-        }
-        ("restart", []) => {
+    let places = names.into_iter().map(|name| {
+        let key = read_key(&name, options.key.as_deref())?;
+        Ok(Place { name, key })
+    });
+    let places: Vec<Place> = places.collect::<Result<_>>()?;
+    match (*command, arguments) {
+        ("install", []) => install_all(&places, &build_project()?, options.must_watch),
+        ("install", [file]) => install_all(&places, &[file.into()], options.must_watch),
+        ("watch", []) => watch_all(places.iter().map(|place| (place, None)).collect()),
+        ("programs", arguments) => for_each(&places, |_, board| control_programs(board, arguments)),
+        ("restart", []) => for_each(&places, |_, board| {
             board.check_idle()?;
             board.restart()?;
             println!("the board has restarted");
             Ok(())
+        }),
+        (command, arguments) => {
+            // The settings have the name of the board, and the files would be mixed up.
+            let [place] = places.as_slice() else {
+                return Err(format!("{command}: choose only one board, with --board"));
+            };
+            control_board(&place.open()?, command, arguments)
         }
-        ("files", [_]) => list_files(&board),
-        ("files", [directory, "get", path]) => get_files(&board, Path::new(directory), path),
-        ("files", [directory, "send", path]) => send_file(&board, Path::new(directory), path),
+    }
+}
+
+/// The orders that are only for one board.
+fn control_board(board: &Board, command: &str, arguments: &[&str]) -> Result<()> {
+    match (command, arguments) {
+        ("update", [kernel, programs @ ..]) => update(board, kernel, programs),
+        ("settings", [file]) => send_settings(board, file),
+        ("files", [_]) => list_files(board),
+        ("files", [directory, "get", path]) => get_files(board, Path::new(directory), path),
+        ("files", [directory, "send", path]) => send_file(board, Path::new(directory), path),
         ("files", [_, "remove", path]) => {
             check_file_path(path)?;
             board.request(
@@ -140,10 +235,252 @@ fn run() -> Result<()> {
             println!("{path}: removed");
             Ok(())
         }
-        ("watch", []) => watch(&board),
-        ("logs", [directory]) => bring_logs(&board, Path::new(directory)),
+        ("logs", [directory]) => bring_logs(board, Path::new(directory)),
         _ => Err(USAGE.into()),
     }
+}
+
+fn control_programs(board: &Board, arguments: &[&str]) -> Result<()> {
+    match arguments {
+        [] => show_programs(&board.programs()?),
+        ["remove", names @ ..] if !names.is_empty() => remove_programs(board, names),
+        [order, name] => {
+            let name = name.strip_suffix(".elf").unwrap_or(name);
+            if !update::is_program_name(name) {
+                return Err(format!("{name}: not a valid name for a program"));
+            }
+            match *order {
+                "start" => board.start(name)?,
+                "stop" => board.stop(name)?,
+                "restart" => board.restart_program(name)?,
+                _ => return Err(USAGE.into()),
+            }
+            show_programs(&[board.program(name)?])
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+
+/// Does something with each board. One that fails does not stop the others.
+fn for_each<'a>(
+    places: &'a [Place],
+    mut action: impl FnMut(&'a Place, &Board) -> Result<()>,
+) -> Result<()> {
+    let mut failures = 0;
+    for place in places {
+        if places.len() > 1 {
+            println!("{}:", place.name);
+        }
+        match place.open().and_then(|board| action(place, &board)) {
+            Ok(()) => {}
+            Err(error) if places.len() == 1 => return Err(error),
+            Err(error) => {
+                eprintln!("error: {error}");
+                failures += 1;
+            }
+        }
+    }
+    match failures {
+        0 => Ok(()),
+        _ => Err(format!("{failures} of {} boards have failed", places.len())),
+    }
+}
+
+/// The boards of the project in the current directory, or in one of those above it.
+fn project_boards() -> Result<Vec<String>> {
+    let current = env::current_dir().map_err(|error| error.to_string())?;
+    let mut files = current.ancestors().map(|above| above.join(BOARDS_FILE));
+    let Some(file) = files.find(|file| file.is_file()) else {
+        return Ok(vec![DEFAULT_BOARD.into()]);
+    };
+    let text = fs::read_to_string(&file).map_err(|error| format!("{}: {error}", file.display()))?;
+    let lines = text
+        .lines()
+        .map(|line| line.split('#').next().unwrap_or_default().trim());
+    let boards: Vec<String> = lines
+        .filter(|line| !line.is_empty())
+        .map(String::from)
+        .collect();
+    match boards.is_empty() {
+        true => Err(format!("{}: there is no board in it", file.display())),
+        false => Ok(boards),
+    }
+}
+
+/// The key of a board: the one in `file` or, without it, its own or the one for all of them.
+fn read_key(board: &str, file: Option<&str>) -> Result<String> {
+    let path = match file {
+        Some(file) => file.into(),
+        None => {
+            let directory = env::home_dir().ok_or("there is no home directory: use --key")?;
+            let directory = directory.join(".config/zeroos");
+            let host = board.split(':').next().unwrap_or_default();
+            let own = directory.join(format!("{host}.key"));
+            let shared = directory.join("update.key");
+            if !own.is_file() && !shared.is_file() {
+                return Err(format!(
+                    "there is no key for {board}: copy the file update.key, which \"make key\" creates in \
+                     the project of ZeroOS, to {}",
+                    shared.display()
+                ));
+            }
+            if own.is_file() { own } else { shared }
+        }
+    };
+    let key = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(key.trim().into())
+}
+
+/// Creates the directory of a new program.
+fn create_project(name: &str, boards: &[String]) -> Result<()> {
+    /// Cargo or the library already use them.
+    const RESERVED: [&str; 10] = [
+        "alloc",
+        "build",
+        "core",
+        "deps",
+        "examples",
+        "incremental",
+        "proc_macro",
+        "programs",
+        "std",
+        "test",
+    ];
+    if !update::is_program_name(name) || !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return Err(format!(
+            "{name}: the name must start with a letter, and have up to 32 letters without accents, \
+             digits, - or _"
+        ));
+    }
+    if RESERVED.contains(&name) {
+        return Err(format!(
+            "{name}: this name is already used by something else"
+        ));
+    }
+    let is_wrong = |board: &&String| board.contains(|c: char| c.is_whitespace() || c == '#');
+    if let Some(board) = boards.iter().find(is_wrong) {
+        return Err(format!(
+            "{board}: it is not the name or the address of a board"
+        ));
+    }
+    let directory = Path::new(name);
+    // It also fails if it already exists.
+    fs::create_dir(directory).map_err(|error| format!("{name}: {error}"))?;
+    let boards = match boards {
+        [] => DEFAULT_BOARD.into(),
+        boards => boards.join("\n"),
+    };
+    for (path, content) in TEMPLATE {
+        let mut content = content.replace("{name}", name);
+        if path == BOARDS_FILE {
+            content += &format!("{boards}\n");
+        }
+        let path = directory.join(path);
+        let error = |error| format!("{}: {error}", path.display());
+        fs::create_dir_all(path.parent().unwrap_or(directory)).map_err(error)?;
+        fs::write(&path, content).map_err(error)?;
+    }
+    println!("{name}: created, for {}", boards.replace('\n', ", "));
+    println!("open it with \"code {name}\", and run it on the board with Ctrl+Shift+B");
+    println!("without VSCode: cd {name}, and board install --watch");
+    Ok(())
+}
+
+/// Builds the project in the current directory. Returns its executables.
+fn build_project() -> Result<Vec<PathBuf>> {
+    let mut command = Command::new("cargo");
+    command.args([
+        "build",
+        "--release",
+        "--message-format=json-render-diagnostics",
+    ]);
+    // What is meant for people goes through the other output.
+    let output = command.stderr(Stdio::inherit()).output();
+    let output = output.map_err(|error| format!("cargo: {error}"))?;
+    if !output.status.success() {
+        return Err("the program has not been built".into());
+    }
+    let output = String::from_utf8_lossy(&output.stdout);
+    let files: Vec<PathBuf> = output.lines().filter_map(executable_of).collect();
+    match files.is_empty() {
+        true => Err("there is no program in this project".into()),
+        false => Ok(files),
+    }
+}
+
+/// The executable in a message of Cargo, which is a line of JSON, if it is about one.
+fn executable_of(message: &str) -> Option<PathBuf> {
+    let (_, rest) = message.split_once("\"executable\":\"")?;
+    let mut path = String::new();
+    let mut characters = rest.chars();
+    loop {
+        match characters.next()? {
+            '"' => return Some(path.into()),
+            // In a path, only quotes and the separators of Windows.
+            '\\' => path.push(characters.next()?),
+            c => path.push(c),
+        }
+    }
+}
+
+/// Reads a program, with the name it will have on the board.
+fn read_program(path: &Path) -> Result<(String, Vec<u8>)> {
+    let shown = path.display();
+    let name = path.file_name().and_then(|name| name.to_str());
+    let name = name.map(|name| name.strip_suffix(".elf").unwrap_or(name));
+    let name = name.filter(|name| update::is_program_name(name));
+    let name = name.ok_or_else(|| format!("{shown}: not a valid name for a program"))?;
+    let content = read(path)?;
+    let start = content.get(24..32).and_then(|start| start.try_into().ok());
+    let is_right = content.starts_with(b"\x7FELF")
+        && start.is_some_and(|start| u64::from_le_bytes(start) >= PROGRAM_START);
+    match is_right {
+        true => Ok((name.into(), content)),
+        false => Err(format!(
+            "{shown}: it is not a program for ZeroOS. If it is, it has been built without the options \
+             in .cargo/config.toml: compare it with that of a new project"
+        )),
+    }
+}
+
+/// Sends programs to the boards, and runs them there.
+fn install_all(places: &[Place], files: &[PathBuf], must_watch: bool) -> Result<()> {
+    let programs = files.iter().map(|file| read_program(file));
+    let programs: Vec<_> = programs.collect::<Result<_>>()?;
+    let mut watched = Vec::new();
+    let result = for_each(places, |place, board| {
+        // What they say from now on is what will be shown.
+        let start = match must_watch {
+            true => Some(board.messages(usize::MAX)?),
+            false => None,
+        };
+        install(board, &programs)?;
+        watched.extend(start.map(|start| (place, Some(start))));
+        Ok(())
+    });
+    if watched.is_empty() {
+        return result;
+    }
+    if let Err(error) = &result {
+        eprintln!("error: {error}");
+    }
+    watch_all(watched).and(result)
+}
+
+fn install(board: &Board, programs: &[(String, Vec<u8>)]) -> Result<()> {
+    for (name, content) in programs {
+        let is_new = board.write_program(&format!("{name}.elf"), content)?;
+        println!("{name}: {}", if is_new { "written" } else { "no changes" });
+        board.restart_program(name)?;
+    }
+    let mut shown = board.programs()?;
+    let is_sent = |name: &str| {
+        programs
+            .iter()
+            .any(|(sent, _)| sent.eq_ignore_ascii_case(name))
+    };
+    shown.retain(|program| is_sent(&program.name));
+    show_programs(&shown)
 }
 
 /// Address of a board, by name or address, and with a port if it is not the usual one.
@@ -183,9 +520,7 @@ fn update(board: &Board, kernel: &str, files: &[&str]) -> Result<()> {
     let mut has_changed = board.update_kernel(&kernel)?;
     let mut written = Vec::new();
     for (file, content) in &programs {
-        let target = format!("PUT /update/programs/{file}");
-        let (answer, _) = board.request(&target, Action::Program(file), content)?;
-        let is_new = answer.code == 201;
+        let is_new = board.write_program(file, content)?;
         println!("{file}: {}", if is_new { "written" } else { "no changes" });
         if is_new {
             written.push(file.strip_suffix(".elf").unwrap_or(file));
@@ -495,62 +830,123 @@ fn check_file_path(path: &str) -> Result<()> {
     }
 }
 
-/// Shows the messages of the board as they come out, until it is interrupted.
-fn watch(board: &Board) -> Result<()> {
+/// Shows the messages of some boards at once. With each one, where to start, if it is not with the
+/// last ones.
+fn watch_all(boards: Vec<(&Place, Option<Messages>)>) -> Result<()> {
+    if let [(place, _)] = boards.as_slice() {
+        let board = place.open()?;
+        return watch(
+            &board,
+            "",
+            boards.into_iter().next().and_then(|(_, start)| start),
+        );
+    }
+    let width = boards
+        .iter()
+        .map(|(place, _)| place.name.chars().count())
+        .max();
+    let width = width.unwrap_or(0);
+    thread::scope(|scope| {
+        let watchers: Vec<_> = boards
+            .into_iter()
+            .map(|(place, start)| {
+                scope.spawn(move || {
+                    let label = format!("{:<width$}  ", place.name);
+                    let result = place.open().and_then(|board| watch(&board, &label, start));
+                    // The others go on.
+                    if let Err(error) = &result {
+                        eprintln!("error: {}: {error}", place.name);
+                    }
+                    result
+                })
+            })
+            .collect();
+        let results = watchers.into_iter().map(|watcher| watcher.join());
+        let failures = results
+            .filter(|result| !matches!(result, Ok(Ok(()))))
+            .count();
+        match failures {
+            0 => Ok(()),
+            _ => Err(format!("{failures} of the boards have failed")),
+        }
+    })
+}
+
+/// A piece of the messages of a board.
+struct Messages {
+    /// Where the next one starts.
+    next: usize,
+    /// How many bytes there were before, and are not kept any more.
+    lost: usize,
+    text: Vec<u8>,
+    /// `Status::start`.
+    start: String,
+}
+
+/// Shows the messages of the board as they come out, until it is interrupted. They go after
+/// `first`, if it is known, and each line has the label before.
+fn watch(board: &Board, label: &str, first: Option<Messages>) -> Result<()> {
     const INTERVAL: Duration = Duration::from_millis(300);
     /// How much of what there was before is shown.
     const BEFORE: usize = 2000;
-    let ask = |position: usize| -> Result<(usize, usize, Vec<u8>, String)> {
-        let target = format!("GET /messages/{position}");
-        let (answer, status) = board.request(&target, Action::Messages(position), &[])?;
-        let mut parts = answer.content.splitn(2, |&byte| byte == b'\n');
-        let numbers = parts.next().and_then(|line| str::from_utf8(line).ok());
-        let numbers = numbers.and_then(|line| line.split_once(' '));
-        let numbers = numbers.and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
-        let (next, lost) = numbers.ok_or("unexpected answer from the board")?;
-        Ok((
-            next,
-            lost,
-            parts.next().unwrap_or_default().into(),
-            status.start,
-        ))
+    let (mut position, mut start, mut is_cut) = match first {
+        Some(first) => (first.next, first.start, false),
+        None => {
+            // There can be nothing there: this only tells where the messages end.
+            let end = board.messages(usize::MAX)?;
+            let position = end.next.saturating_sub(BEFORE);
+            (position, end.start, position > 0)
+        }
     };
-    // There can be nothing there: this only tells where the messages end.
-    let (end, _, _, mut start) = ask(usize::MAX)?;
-    let mut position = end.saturating_sub(BEFORE);
-    let mut is_cut = position > 0;
     let has_colors = io::stdout().is_terminal();
     // Each answer starts with its day, which may have been shown already.
     let mut day = String::new();
     let mut is_lost = false;
+    // The start of a line, when there are several boards: theirs must not be mixed.
+    let mut unfinished = Vec::new();
     loop {
-        let (next, lost, mut text, now) = match ask(position) {
+        let answer = match board.messages(position) {
             Ok(answer) => answer,
             Err(error) => {
                 if !is_lost {
-                    println!("({error}; waiting for it)");
+                    println!("{label}({error}; waiting for it)");
                 }
                 is_lost = true;
                 thread::sleep(Duration::from_secs(1));
                 continue;
             }
         };
+        let Messages {
+            next,
+            lost,
+            mut text,
+            start: now,
+        } = answer;
         if now != start {
-            println!("(the board has restarted)");
+            println!("{label}(the board has restarted)");
             (start, position, is_lost) = (now, 0, false);
+            unfinished.clear();
             continue;
         }
         if is_lost {
-            println!("(the board answers again)");
+            println!("{label}(the board answers again)");
             is_lost = false;
         }
         if lost > 0 {
-            println!("({lost} bytes lost)");
+            println!("{label}({lost} bytes lost)");
         }
         if is_cut {
             let line_end = text.iter().position(|&byte| byte == b'\n');
             text.drain(..line_end.map_or(0, |end| end + 1));
             is_cut = false;
+        }
+        let has_more = !text.is_empty();
+        if !label.is_empty() {
+            unfinished.append(&mut text);
+            let line_end = unfinished.iter().rposition(|&byte| byte == b'\n');
+            text = unfinished
+                .drain(..line_end.map_or(0, |end| end + 1))
+                .collect();
         }
         let mut shown = String::new();
         for line in printable(&String::from_utf8_lossy(&text)).split_inclusive('\n') {
@@ -560,6 +956,7 @@ fn watch(board: &Board) -> Result<()> {
                 }
                 day = line.into();
             }
+            shown += label;
             shown += &if has_colors {
                 colored(line)
             } else {
@@ -576,7 +973,7 @@ fn watch(board: &Board) -> Result<()> {
             return Ok(());
         }
         // If there was a lot to say, there may be more.
-        if text.is_empty() {
+        if !has_more {
             thread::sleep(INTERVAL);
         }
         position = next;
@@ -654,10 +1051,14 @@ fn bring_logs(board: &Board, directory: &Path) -> Result<()> {
     Ok(())
 }
 
-fn read(path: &str) -> Result<Vec<u8>> {
-    let content = fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+fn read(path: impl AsRef<Path>) -> Result<Vec<u8>> {
+    let path = path.as_ref();
+    let content = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     if !(1..=update::MAX_SIZE).contains(&content.len()) {
-        return Err(format!("{path}: it must take up from 1 byte to 1 MiB"));
+        return Err(format!(
+            "{}: it must take up from 1 byte to 1 MiB",
+            path.display()
+        ));
     }
     Ok(content)
 }
@@ -709,6 +1110,38 @@ impl Board<'_> {
         let mut programs = self.programs()?.into_iter();
         let program = programs.find(|program| program.name.eq_ignore_ascii_case(name));
         program.ok_or_else(|| format!("{name}: there is no such program on the card"))
+    }
+
+    /// Returns `false` if the board already had it.
+    fn write_program(&self, file: &str, content: &[u8]) -> Result<bool> {
+        let target = format!("PUT /update/programs/{file}");
+        let (answer, _) = self.request(&target, Action::Program(file), content)?;
+        Ok(answer.code == 201)
+    }
+
+    /// Starts a program, stopping it first if it is running.
+    fn restart_program(&self, name: &str) -> Result<()> {
+        if self.program(name)?.is_active() {
+            self.stop(name)?;
+        }
+        self.start(name)
+    }
+
+    /// The messages from a position on.
+    fn messages(&self, position: usize) -> Result<Messages> {
+        let target = format!("GET /messages/{position}");
+        let (answer, status) = self.request(&target, Action::Messages(position), &[])?;
+        let mut parts = answer.content.splitn(2, |&byte| byte == b'\n');
+        let numbers = parts.next().and_then(|line| str::from_utf8(line).ok());
+        let numbers = numbers.and_then(|line| line.split_once(' '));
+        let numbers = numbers.and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
+        let (next, lost) = numbers.ok_or("unexpected answer from the board")?;
+        Ok(Messages {
+            next,
+            lost,
+            text: parts.next().unwrap_or_default().into(),
+            start: status.start,
+        })
     }
 
     fn start(&self, name: &str) -> Result<()> {

@@ -53,7 +53,8 @@ placa:
     make sdcard EXAMPLES="web led"
     make update EXAMPLES=web
 
-Para hacer uno nuevo, copia `hello.rs`, o un ejemplo, a `programs/src/bin` con un nombre propio:
+La manera más fácil de hacer uno nuevo es en una carpeta propia, con VSCode: véase
+[Programas propios](projects.md). También se puede hacer dentro de este proyecto: copia `hello.rs`, o un ejemplo, a `programs/src/bin` con un nombre propio:
 
     #![no_std]
     #![no_main]

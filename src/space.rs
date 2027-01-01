@@ -21,7 +21,7 @@ use core::{
 };
 
 /// Program area: the last GiB of the 32-bit addresses. Must match
-/// programs/linker.ld.
+/// programs/program.ld.
 pub const USER: Range<usize> = 3 * GIB..4 * GIB;
 
 const STACK_SIZE: usize = 64 << 10;

@@ -53,7 +53,8 @@ there. `make` also leaves them in `build/examples`, and can put them with the pr
     make sdcard EXAMPLES="web led"
     make update EXAMPLES=web
 
-To make a new one, copy `hello.rs`, or an example, to `programs/src/bin` with a name of its own:
+The easiest way to make a new one is in a directory of its own, with VSCode: see
+[Programs of your own](projects.md). It can also be made inside this project: copy `hello.rs`, or an example, to `programs/src/bin` with a name of its own:
 
     #![no_std]
     #![no_main]

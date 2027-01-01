@@ -66,6 +66,8 @@ unsafe extern "C" {
 pub enum Error {
     File(fat::Error),
     NotExecutable,
+    /// It was built for this version of the system calls.
+    OtherVersion(u32),
     Memory(space::Error),
 }
 
@@ -97,7 +99,9 @@ impl From<Error> for abi::Error {
     fn from(error: Error) -> Self {
         match error {
             Error::File(error) => error.into(),
-            Error::NotExecutable | Error::Memory(space::Error::BadAddress) => Self::NotExecutable,
+            Error::NotExecutable
+            | Error::OtherVersion(_)
+            | Error::Memory(space::Error::BadAddress) => Self::NotExecutable,
             Error::Memory(space::Error::NoMemory) => Self::NoMemory,
             Error::Memory(space::Error::TooMany) => Self::TooMany,
         }
@@ -131,6 +135,16 @@ impl fmt::Display for Error {
         f.write_str(match self {
             Error::File(error) => return error.fmt(f),
             Error::NotExecutable => "it is not a valid ELF executable",
+            Error::OtherVersion(version) => {
+                let (advice, own) = match *version > abi::VERSION {
+                    true => ("newer ZeroOS: update the kernel", abi::VERSION),
+                    false => ("older ZeroOS: build it again", abi::OLDEST_VERSION),
+                };
+                return write!(
+                    f,
+                    "it was built for a {advice} (system calls {version}, and here {own})"
+                );
+            }
             Error::Memory(space::Error::BadAddress) => "it asks for addresses it cannot have",
             Error::Memory(space::Error::NoMemory) => "not enough memory",
             Error::Memory(space::Error::TooMany) => "too many programs running",
@@ -312,6 +326,11 @@ impl Process {
         let mut space = AddressSpace::new()?;
         let image = fat::read(path)?;
         let program = elf::parse(&image).ok_or(Error::NotExecutable)?;
+        let version = program.version(&abi::NOTE_OWNER, abi::NOTE_TYPE);
+        let version = version.unwrap_or(abi::UNMARKED_VERSION);
+        if !(abi::OLDEST_VERSION..=abi::VERSION).contains(&version) {
+            return Err(Error::OtherVersion(version));
+        }
         for segment in program.segments() {
             let segment = segment.ok_or(Error::NotExecutable)?;
             space.load(segment.start, segment.size, segment.data, segment.access)?;

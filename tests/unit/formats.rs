@@ -43,6 +43,40 @@ fn executables_are_read() {
 }
 
 #[test]
+fn executables_tell_their_version() {
+    const OWNER: [u8; 8] = *b"ZeroOS\0\0";
+    let version = |image: &[u8]| elf::parse(image).unwrap().version(&OWNER, 1);
+    assert_eq!(version(&executable()), None);
+
+    // With another header, of a note that is at the end.
+    let old = executable();
+    let (headers, code) = old.split_at(120);
+    let mut image = headers.to_vec();
+    image[56] = 2;
+    image[72] += 56;
+    let mut header = [0; 56];
+    header[0] = 4;
+    header[8] = 184;
+    header[32] = 24;
+    image.extend(header);
+    image.extend(code);
+    for number in [8u32, 4, 1] {
+        image.extend(number.to_le_bytes());
+    }
+    image.extend(OWNER);
+    image.extend(7u32.to_le_bytes());
+    assert_eq!(version(&image), Some(7));
+    assert_eq!(elf::parse(&image).unwrap().segments().count(), 1);
+    // That of somebody else, another type and one that is cut.
+    for place in [196, 192] {
+        let mut other = image.clone();
+        other[place] += 1;
+        assert_eq!(version(&other), None);
+    }
+    assert_eq!(version(&image[..image.len() - 1]), None);
+}
+
+#[test]
 fn wrong_executables_do_not_break_the_kernel() {
     let image = executable();
     for size in 0..image.len() {

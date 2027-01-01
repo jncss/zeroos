@@ -9,6 +9,7 @@ const TYPE_EXECUTABLE: u16 = 2;
 const HEADER_SIZE: usize = 64;
 const PROGRAM_HEADER_SIZE: usize = 56;
 const SEGMENT_LOAD: u32 = 1;
+const SEGMENT_NOTE: u32 = 4;
 const FLAG_EXECUTE: u32 = 1 << 0;
 const FLAG_WRITE: u32 = 1 << 1;
 
@@ -48,6 +49,22 @@ pub fn parse(image: &[u8]) -> Option<Program<'_>> {
 }
 
 impl<'a> Program<'a> {
+    /// The version in the note of this owner and type: three numbers (size of the owner, size of the
+    /// content and type), the owner and the content, which is another number. `None` if there is no
+    /// such note.
+    pub fn version(&self, owner: &[u8; 8], kind: u32) -> Option<u32> {
+        let is_note = |header: &&[u8; PROGRAM_HEADER_SIZE]| u32_at(*header, 0) == SEGMENT_NOTE;
+        self.segment_headers
+            .iter()
+            .filter(is_note)
+            .find_map(|header| {
+                let note = slice_at(self.image, u64_at(header, 8), u64_at(header, 32))?;
+                let note = note.get(..24)?;
+                let sizes = (u32_at(note, 0), u32_at(note, 4), u32_at(note, 8));
+                (sizes == (8, 4, kind) && note[12..20] == *owner).then(|| u32_at(note, 20))
+            })
+    }
+
     /// The segments that have to be loaded. A `None` means that there is an invalid one.
     /// Addresses are checked by `AddressSpace::map`.
     pub fn segments(&self) -> impl Iterator<Item = Option<Segment<'a>>> {

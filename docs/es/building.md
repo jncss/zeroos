@@ -27,6 +27,6 @@ no tiene el chip Wi-Fi, y sale `the chip does not answer`: allí no hay red.
 `make test` necesita lo mismo, y tarda menos de un minuto. Primero prueba en el ordenador las partes
 del kernel que pueden funcionar en él: fechas, tareas programadas, configuración, cifrado,
 actualizaciones, la tarjeta (también con cortes de corriente y tarjetas dañadas) y la red, con dos
-placas unidas por un cable que pierde datos. Después arranca el kernel entero en el emulador: con
-programas que fallan, con una configuración equivocada y sin tarjeta. Para hacer solo algunas de las
+placas unidas por un cable que pierde datos. Después prueba el programa del ordenador, con placas inventadas. Al final arranca el kernel entero en el emulador: con
+programas que fallan, con uno hecho fuera del proyecto, con una configuración equivocada y sin tarjeta. Para hacer solo algunas de las
 pruebas: `make test ONLY=card`.

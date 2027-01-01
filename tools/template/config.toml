@@ -1,0 +1,15 @@
+[build]
+target = "aarch64-unknown-none-softfloat"
+
+[target.aarch64-unknown-none-softfloat]
+rustflags = [
+    "-C", "target-cpu=cortex-a53",
+    # Memory map of the programs. It comes with the library.
+    "-C", "link-arg=-Tprogram.ld",
+    # Without this, the file fills up with zeros.
+    "-C", "link-arg=-zmax-page-size=4096",
+    # Two faults of the processor of the board. rustc warns that the second option is unstable, but
+    # it works.
+    "-C", "link-arg=--fix-cortex-a53-843419",
+    "-C", "target-feature=+fix-cortex-a53-835769",
+]

@@ -1,0 +1,23 @@
+[package]
+name = "{name}"
+version = "0.1.0"
+edition = "2024"
+
+# Without this, the editor looks for tests, which do not build without the standard library.
+[[bin]]
+name = "{name}"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+# Cargo.lock keeps the version. To take the newest one: cargo update
+programs = { git = "https://github.com/jncss/zeroos" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = true
+strip = true

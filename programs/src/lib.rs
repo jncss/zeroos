@@ -19,6 +19,28 @@ pub mod web;
 pub use abi::Error;
 use core::{arch::asm, fmt, panic::PanicInfo};
 
+/// An ELF note with the version of the system calls, which the kernel checks before starting the
+/// program.
+#[doc(hidden)]
+#[repr(C)]
+pub struct VersionNote {
+    owner_size: u32,
+    version_size: u32,
+    kind: u32,
+    owner: [u8; 8],
+    version: u32,
+}
+
+impl VersionNote {
+    pub const CURRENT: Self = Self {
+        owner_size: abi::NOTE_OWNER.len() as u32,
+        version_size: 4,
+        kind: abi::NOTE_TYPE,
+        owner: abi::NOTE_OWNER,
+        version: abi::VERSION,
+    };
+}
+
 /// Tells which function the program must run: `programs::program!(main);`. It can return nothing or
 /// `Result<(), Error>`: an error is printed, and the program ends with code 1.
 #[macro_export]
@@ -28,6 +50,10 @@ macro_rules! program {
         extern "C" fn _start() -> ! {
             $crate::Outcome::end($main())
         }
+
+        #[used]
+        #[unsafe(link_section = ".note.zeroos")]
+        static VERSION_NOTE: $crate::VersionNote = $crate::VersionNote::CURRENT;
     };
 }
 

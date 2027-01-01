@@ -85,6 +85,7 @@ The card is laid out like this:
 | Subject                                          | What is there                                                                      |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------- |
 | [Programs](docs/en/programs.md)                  | Starting them, writing them, and what they can do: files, network, pins, I2C, time |
+| [Programs of your own](docs/en/projects.md)      | Making them with VSCode, without this project, and for several boards              |
 | [Administration page](docs/en/administration.md) | The web page, section by section, and how it is protected                          |
 | [Schedule](docs/en/schedule.md)                  | What the board does by itself at certain times                                     |
 | [From the computer](docs/en/computer.md)         | Everything that can be done with `make`: updates, programs, files, settings, logs  |

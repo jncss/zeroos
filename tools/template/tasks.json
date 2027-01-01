@@ -1,0 +1,45 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            // Ctrl+Shift+B. The boards are those in boards.txt.
+            "label": "Run on the board",
+            "type": "shell",
+            "command": "board install --watch",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": "$rustc",
+            "presentation": { "clear": true },
+            // It shows the messages until it is run again.
+            "runOptions": { "instancePolicy": "terminateOldest" }
+        },
+        {
+            "label": "Run on another board",
+            "type": "shell",
+            "command": "board install --watch --board ${input:board}",
+            "problemMatcher": "$rustc",
+            "presentation": { "clear": true },
+            "runOptions": { "instancePolicy": "terminateOldest" }
+        },
+        {
+            "label": "Only build",
+            "type": "shell",
+            "command": "cargo build --release",
+            "group": "build",
+            "problemMatcher": "$rustc"
+        },
+        {
+            "label": "Programs of the board",
+            "type": "shell",
+            "command": "board programs",
+            "problemMatcher": []
+        }
+    ],
+    "inputs": [
+        {
+            "id": "board",
+            "type": "promptString",
+            "description": "Name or address of the board",
+            "default": "zeroos.local"
+        }
+    ]
+}

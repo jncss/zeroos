@@ -87,6 +87,7 @@ La targeta queda ordenada així:
 | Tema                                                | Què hi ha                                                                                      |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | [Programes](docs/ca/programs.md)                    | Engegar-los, escriure'ls i què poden fer: fitxers, xarxa, pins, I2C, hora                      |
+| [Programes propis](docs/ca/projects.md)             | Fer-los amb VSCode, sense aquest projecte, i per a diverses plaques                            |
 | [Pàgina d'administració](docs/ca/administration.md) | La pàgina web, secció per secció, i com està protegida                                         |
 | [Tasques programades](docs/ca/schedule.md)          | El que la placa fa sola a certes hores                                                         |
 | [Des de l'ordinador](docs/ca/computer.md)           | Tot el que es pot fer amb `make`: actualitzacions, programes, fitxers, configuració, registres |

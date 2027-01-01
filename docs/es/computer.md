@@ -12,6 +12,9 @@ Para no escribirlo cada vez, `export BOARD=192.168.1.50` la deja elegida en ese 
 van por el mismo puerto que la página, aunque no la haya. Si `admin.port` no es 88, hay que decirlo:
 `BOARD=zeroos.local:8080`.
 
+Con varias placas, ponle un nombre propio a cada una, con `net.hostname`. Si una tiene otra clave, añade su
+archivo: `make update BOARD=cocina.local KEY=cocina.key`.
+
 ## Actualizar
 
 Cuando la placa está conectada al Wi-Fi, el kernel y los programas se pueden actualizar sin

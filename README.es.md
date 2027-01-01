@@ -88,6 +88,7 @@ La tarjeta queda ordenada así:
 | Tema                                                  | Qué hay                                                                                               |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | [Programas](docs/es/programs.md)                      | Arrancarlos, escribirlos y qué pueden hacer: archivos, red, pines, I2C, hora                          |
+| [Programas propios](docs/es/projects.md)              | Hacerlos con VSCode, sin este proyecto, y para varias placas                                          |
 | [Página de administración](docs/es/administration.md) | La página web, sección por sección, y cómo está protegida                                             |
 | [Tareas programadas](docs/es/schedule.md)             | Lo que la placa hace sola a ciertas horas                                                             |
 | [Desde el ordenador](docs/es/computer.md)             | Todo lo que se puede hacer con `make`: actualizaciones, programas, archivos, configuración, registros |

@@ -1,0 +1,14 @@
+# The program for the computer, to install it without the rest of the project:
+#     cargo install --git https://github.com/jncss/zeroos board
+# It is not in the workspace, which is built for the board. "make" builds it without Cargo.
+[package]
+name = "board"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[[bin]]
+name = "board"
+path = "board.rs"
+
+[workspace]

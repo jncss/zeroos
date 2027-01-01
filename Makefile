@@ -80,12 +80,14 @@ QEMU_DISPLAY ?= gtk
 qemu: $(IMG) $(SDIMG)
 	qemu-system-aarch64 -M raspi3ap -no-reboot -kernel $< -append zeroos.nowatchdog -drive file=$(SDIMG),if=sd,format=raw -display $(QEMU_DISPLAY) -serial mon:stdio
 
-# Tests on the computer: first the parts of the kernel that can run on it (tests/unit), and then the
-# whole kernel in the emulator. Only some of them: make test ONLY=card
-test: $(IMG) $(SDIMG)
+# Tests on the computer: first the parts of the kernel that can run on it (tests/unit), then the
+# program for the computer, with made-up boards, and then the whole kernel in the emulator. Only some of them: make test ONLY=card
+test: $(IMG) $(SDIMG) build/board
 	rustc --edition 2024 --test -O -C debug-assertions=on -C overflow-checks=on -o build/test-unit tests/unit/main.rs
 	rustc --edition 2024 -O -o build/test-emulator tests/emulator.rs
+	rustc --edition 2024 --test -O -o build/test-board tests/board.rs
 	build/test-unit $(ONLY)
+	build/test-board $(ONLY)
 	build/test-emulator $(ONLY)
 
 # Changes only when others are chosen, so that the card is made again.
@@ -151,9 +153,9 @@ update: $(IMG) $(PROGRAMS) $(ALL_EXAMPLES) $(CHOSEN)
 # Restarts a board: make restart
 update settings programs files watch logs restart: build/board
 	@test -f $(KEY) || { echo "there is no key: create it with \"make key\""; exit 1; }
-	@build/board $@ $(BOARD) $(KEY) $($@_FILES)
+	@build/board $@ --board $(BOARD) --key $(KEY) $($@_FILES)
 
-build/board: tools/board.rs src/settings/lines.rs src/update.rs src/crypto.rs
+build/board: tools/board.rs $(wildcard tools/template/*) src/settings/lines.rs src/update.rs src/crypto.rs
 	@mkdir -p $(@D)
 	rustc --edition 2024 -O -o $@ $<
 
