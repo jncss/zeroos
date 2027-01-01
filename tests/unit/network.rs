@@ -211,6 +211,8 @@ struct Sender {
     /// Up to where it can send.
     limit: u32,
     answers: usize,
+    /// Where the content sent by the board starts, and its size.
+    arrived: Vec<(u32, usize)>,
 }
 
 impl Sender {
@@ -230,6 +232,7 @@ impl Sender {
             scale: 0,
             limit: 0,
             answers: 0,
+            arrived: vec![],
         };
         while sender.board.address().is_none() {
             sender.now += 1_000;
@@ -330,7 +333,21 @@ impl Sender {
                 self.limit = number(8).wrapping_add(window << self.scale);
             }
             self.answers += 1;
+            // Short frames could have something after the packet.
+            let end = usize::from(u16::from_be_bytes([frame[16], frame[17]])) + 14;
+            let size = end - 34 - usize::from(segment[12] >> 4) * 4;
+            if size > 0 {
+                self.arrived.push((number(4), size));
+            }
         }
+    }
+
+    /// Tells the board that everything before `number` has arrived. Returns what it sends then.
+    fn acknowledge(&mut self, number: u32) -> Vec<(u32, usize)> {
+        self.acknowledged = number;
+        self.send_segment(self.sequence, Self::ACKNOWLEDGE, &[], &[]);
+        self.listen();
+        std::mem::take(&mut self.arrived)
     }
 
     /// Reads what has been received by one of the connections.
@@ -446,6 +463,72 @@ fn what_is_missing_is_told_for_each_segment_after_it() {
         .flat_map(|n| content(first.wrapping_add(n * 1_000)))
         .collect();
     assert!(data == expected);
+}
+
+#[test]
+fn more_is_sent_at_once_as_it_arrives() {
+    let mut sender = Sender::new();
+    sender.connect(1, true);
+    sender.arrived.clear();
+    let first = sender.acknowledged;
+    let connection = sender.board.owned(1).unwrap();
+    connection.write(&vec![7; connection.room()]);
+    sender.listen();
+    let sent = std::mem::take(&mut sender.arrived);
+    assert_eq!(sent.len(), 10);
+    // A single acknowledgment for all of them is as good as one for each.
+    assert_eq!(sender.acknowledge(first + 10 * 1_460).len(), 20);
+    assert_eq!(sender.acknowledge(first + 30 * 1_460).len(), 40);
+}
+
+#[test]
+fn several_losses_are_repaired_without_waiting() {
+    let mut sender = Sender::new();
+    sender.connect(1, true);
+    sender.arrived.clear();
+    let first = sender.acknowledged;
+    let size = 30 * 1_460;
+    sender.board.owned(1).unwrap().write(&vec![7; size]);
+    sender.listen();
+    sender.arrived.clear();
+    let mut sent = sender.acknowledge(first + 10 * 1_460);
+    sent.retain(|(start, _)| ![10, 14, 15, 29].map(|n| first + n * 1_460).contains(start));
+    assert_eq!(sent.len(), 16);
+    let mut has_arrived = vec![false; 30];
+    has_arrived[..10].fill(true);
+    let mut repeated = 0;
+    // The time does not go by.
+    for (start, _) in sent.into_iter().chain([(first, 0); 200]) {
+        has_arrived[(start - first) as usize / 1_460] = true;
+        let whole = has_arrived.iter().take_while(|&&arrived| arrived).count();
+        for (start, _) in sender.acknowledge(first + whole as u32 * 1_460) {
+            has_arrived[(start - first) as usize / 1_460] = true;
+            repeated += 1;
+        }
+    }
+    assert!(has_arrived.iter().all(|&arrived| arrived));
+    assert!(repeated < 40, "{repeated}");
+    assert_eq!(sender.board.connections().next().unwrap().outgoing, 0);
+}
+
+#[test]
+fn connections_stand_some_time_without_network() {
+    let mut cable = Cable::new([board(1, 1, "one"), board(2, 2, "two")], 0);
+    cable.connect();
+    let received = |cable: &mut Cable| cable.boards[1].owned(SERVER).unwrap().received();
+    // After this, it is known that the acknowledgments do not take long.
+    for _ in 0..20 {
+        let before = received(&mut cable);
+        cable.boards[0].owned(CLIENT).unwrap().write(b"something");
+        assert!(cable.wait(5_000, |cable| received(cable) == before + 9));
+    }
+    cable.wait(1_000, |_| false);
+    cable.losses = 100;
+    let before = received(&mut cable);
+    cable.boards[0].owned(CLIENT).unwrap().write(b"and more");
+    cable.wait(35_000, |_| false);
+    cable.losses = 0;
+    assert!(cable.wait(40_000, |cable| received(cable) == before + 8));
 }
 
 #[test]

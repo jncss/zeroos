@@ -42,8 +42,11 @@ const MAX_EARLY: usize = MAX_WINDOW / MAX_CONTENT + 1;
 /// What has been received is kept in pieces of this size, so that it does not have to be moved.
 const CHUNK: usize = 16 << 10;
 /// Data that a program can leave waiting to be sent. Programs add more once per tick, every 10 ms: with
-/// less than this, the Wi-Fi network would have to wait for them.
-const MAX_WAITING: usize = 64 << 10;
+/// less than this, the Wi-Fi network would have to wait for them. With a lot more, a router with
+/// little memory would lose a lot at once.
+const MAX_WAITING: usize = 128 << 10;
+/// Segments sent at first without knowing what the network stands (RFC 6928).
+const FIRST_SEGMENTS: usize = 10;
 /// Those of the programs, whoever opened them.
 const MAX_OWNED: usize = 128;
 /// Those waiting for a program to take them, for each port.
@@ -51,11 +54,15 @@ const MAX_PENDING: usize = 32;
 /// From here on, ports are for the connections opened from here.
 pub const FIRST_FREE_PORT: u16 = 0xC000;
 
-/// Wait before repeating what has not been acknowledged (RFC 6298).
-const MIN_WAIT_MS: u64 = 1_000;
+/// Wait before repeating what has not been acknowledged (RFC 6298), until it is known how long the
+/// acknowledgments take. Then it can be shorter, but not than what others wait to send them.
+const FIRST_WAIT_MS: u64 = 1_000;
+const MIN_WAIT_MS: u64 = 300;
 const MAX_WAIT_MS: u64 = 60_000;
-/// Repetitions without any progress before giving up: about one minute.
+/// Repetitions without any progress before giving up, and how long the last wait has to be: about one
+/// minute in all, however short the first one was.
 const MAX_REPEATS: u32 = 5;
+const LAST_WAIT_MS: u64 = 30_000;
 /// Acknowledgments of the same data which mean that the next segment was lost.
 const DUPLICATES: u32 = 3;
 /// How long a closed connection is kept, to handle the segments that arrive late.
@@ -298,6 +305,8 @@ pub struct Connection {
     threshold: usize,
     duplicates: u32,
     must_repeat: bool,
+    /// After a loss, the end of what had been sent: until it arrives, there may be more losses.
+    repairing: Option<u32>,
     must_probe: bool,
 
     /// When to repeat what has not been acknowledged.
@@ -356,10 +365,11 @@ impl Connection {
             threshold: usize::MAX,
             duplicates: 0,
             must_repeat: false,
+            repairing: None,
             must_probe: false,
             timer: None,
             repeats: 0,
-            wait: MIN_WAIT_MS,
+            wait: FIRST_WAIT_MS,
             delay: None,
             timed: None,
             incoming: Incoming::default(),
@@ -391,7 +401,7 @@ impl Connection {
         let limit = segment.options.max_content;
         let limit = limit.map_or(DEFAULT_CONTENT, usize::from);
         self.max_content = limit.clamp(MIN_CONTENT, MAX_CONTENT);
-        self.congestion = 3 * self.max_content;
+        self.congestion = FIRST_SEGMENTS * self.max_content;
         // This one is always told as it is.
         self.window = segment.window.into();
         self.window_source = (segment.sequence, self.acknowledged);
@@ -597,8 +607,9 @@ impl Connection {
             && self.next != self.acknowledged
         {
             self.duplicates += 1;
-            if self.duplicates == DUPLICATES {
+            if self.duplicates == DUPLICATES && self.repairing.is_none() {
                 self.must_repeat = true;
+                self.repairing = Some(self.next);
                 self.timed = None;
                 self.threshold = self.reduced();
                 self.congestion = self.threshold;
@@ -638,11 +649,16 @@ impl Connection {
             self.timed = None;
             self.measure(now - sent_at);
         }
-        self.congestion += if self.congestion < self.threshold {
-            count.min(self.max_content)
+        self.repairing = self.repairing.filter(|&end| is_before(number, end));
+        if self.repairing.is_some() {
+            // Something else was lost. Sending all the rest again is faster than finding out what.
+            self.next = number;
+        } else if self.congestion < self.threshold {
+            // By what has arrived, and not by acknowledgments: computers send one for many segments.
+            self.congestion += count;
         } else {
-            (self.max_content * self.max_content / self.congestion).max(1)
-        };
+            self.congestion += (self.max_content * count / self.congestion).max(1);
+        }
         (self.repeats, self.duplicates, self.must_repeat) = (0, 0, false);
         self.timer = (self.next != number).then_some(now + self.wait);
     }
@@ -744,7 +760,7 @@ impl Connection {
             return self.reset();
         }
         if self.timer.is_some_and(|time| time <= now) {
-            if self.repeats == MAX_REPEATS {
+            if self.repeats >= MAX_REPEATS && self.wait >= LAST_WAIT_MS {
                 return self.reset();
             }
             self.repeats += 1;
@@ -756,6 +772,7 @@ impl Connection {
             self.must_probe = self.window == 0;
             self.next = self.acknowledged;
             (self.timer, self.timed, self.duplicates) = (None, None, 0);
+            self.repairing = None;
         }
         if matches!(self.state, State::Requesting | State::Opening) {
             if self.next != self.acknowledged {

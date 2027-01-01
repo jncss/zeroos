@@ -794,16 +794,22 @@ impl Wifi {
 
     fn transmit(&mut self, frame: &[u8]) -> Result<(), Cause> {
         const VERSION: u8 = 2 << 4;
+        /// The firmware only takes some packets at once, and may want more before the next tick:
+        /// sleeping until then would leave the radio without anything to send.
+        const AWAKE_MS: u64 = 20;
+        const CHECK_US: u64 = 100;
         let mut body = Vec::with_capacity(4 + frame.len());
         body.extend([VERSION, 0, 0, 0]);
         body.extend(frame);
 
         // The firmware tells how many more packets it can take in every packet it sends.
-        let deadline = timer::uptime_ms() + SEND_TIMEOUT_MS;
+        let start = timer::uptime_ms();
+        let deadline = start + SEND_TIMEOUT_MS;
         while !(1..0x80).contains(&self.window.wrapping_sub(self.sequence)) {
             match self.receive()? {
                 Some((channel, packet)) => self.keep(channel, &packet),
                 None if timer::uptime_ms() > deadline => return Err(Cause::NotReady),
+                None if timer::uptime_ms() < start + AWAKE_MS => timer::delay_us(CHECK_US),
                 None => sched::sleep_ms(1),
             }
         }
