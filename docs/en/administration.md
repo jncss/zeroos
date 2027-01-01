@@ -18,6 +18,7 @@ port, from 1 to 49151, there is `admin.port`. Without a user and a password ther
 | Schedule | What the board does by itself at certain times: see [Schedule](schedule.md)   |
 | Files    | Uploading, downloading, editing, renaming, copying, moving, removing files  |
 | Wi-Fi    | The current connection, and the networks nearby                             |
+| Network  | Ping, traceroute, name lookup, and who there is on the local network        |
 | Settings | `settings.txt`, as a form or as text                                        |
 | Update   | Installing a kernel and programs                                            |
 | Backup   | A copy of what is yours on the card, in a single file, and putting it back  |
@@ -91,6 +92,19 @@ they are sent, the log says how long it took, and what took the time: receiving 
 them on the card, or waiting for the next one. "Cancel" stops the transfer and removes what had
 arrived or been copied; if there was already a file with that name, it stays as it was. Smaller files are sent in
 one go: the one on its way arrives, and those after it are not sent.
+
+"Network" has the usual tools, used from the board:
+
+- **Ping** says whether somebody answers and how long they take. Many devices do not answer to pings even if they are on.
+- **Traceroute** shows the routers on the way to a place. Those that do not answer are left without a name.
+- **Name lookup** asks the name server, or another one, about a name or an address: its addresses, mail servers,
+  texts, and so on.
+- **Devices** asks for every address of the local network, which also finds those that do not answer to pings, with their MAC
+  address and, if it can be known, their name. Sleeping phones may be missing. In a network larger than
+  1,024 addresses, only those closest to the board are searched, and in many guest networks only the router is found.
+- **ARP table** has the devices that the board has talked to lately.
+
+These tools also find the names of other devices that end in `.local`. The times are in whole milliseconds.
 
 "Backup" downloads in a single ZIP file, which any computer can open, what you choose: the settings, the
 schedule, the programs, what they have saved and, if you want, the folder `shared` and the other files of the card, except `tmp`. To put it

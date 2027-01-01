@@ -5,10 +5,11 @@
 
 use crate::{
     abi::Error,
-    dns,
+    dns::{self, Answer, Question},
     lock::Mutex,
     mdns,
     net::{Host, Refusal},
+    probe::Echo,
     sched,
     tcp::{self, Connection},
     timer,
@@ -112,18 +113,39 @@ pub fn resolve(name: String) -> Result<Ipv4Addr, Error> {
     if with_host(|host| host.is_own_name(&name)) == Some(true) {
         return Ok(Ipv4Addr::LOCALHOST);
     }
-    let id = new_id();
-    with_host(|host| host.search(id, name)).ok_or(Error::Unreachable)??;
-    // The search has its own time limit.
-    let result = wait(u64::MAX / 2, || {
-        let result = with_host(|host| host.found(id));
-        result.unwrap_or(Some(Err(dns::Error::Silent))).map(Ok)
-    })?;
+    let server = with_host(|host| host.name_server()).flatten();
+    let question = Question {
+        name,
+        kind: dns::KIND_ADDRESS,
+        server: (server.ok_or(Error::Unreachable)?, dns::PORT),
+    };
+    let result = ask(question)?.and_then(|answer| answer.address());
     result.map_err(|error| match error {
         dns::Error::NotFound => Error::NotFound,
         dns::Error::Refused(_) => Error::Refused,
         dns::Error::Silent => Error::Timeout,
     })
+}
+
+/// Asks somebody about a name.
+pub fn ask(question: Question) -> Result<Result<Answer, dns::Error>, Error> {
+    let id = new_id();
+    with_host(|host| host.ask(id, question)).ok_or(Error::Unreachable)??;
+    // The search has its own time limit.
+    wait(u64::MAX / 2, || {
+        let result = with_host(|host| host.answer(id));
+        result.unwrap_or(Some(Err(dns::Error::Silent))).map(Ok)
+    })
+}
+
+/// Sends a ping that can reach up to `hops` routers, and waits for what comes back, for `limit_ms`
+/// at most.
+pub fn ping(address: Ipv4Addr, hops: u8, size: usize, limit_ms: u64) -> Result<Echo, Error> {
+    let id = new_id();
+    with_host(|host| host.ping(id, address, hops, size)).ok_or(Error::Unreachable)??;
+    let result = wait(limit_ms, || with_host(|host| host.echo(id))?.map(Ok));
+    with_host(|host| host.end_ping(id));
+    result
 }
 
 /// Port where a program accepts TCP connections, until it is dropped.

@@ -6,6 +6,7 @@
 use super::{
     databases, files,
     json::{self, Object},
+    tools,
 };
 use crate::{
     calendar::Date,
@@ -71,6 +72,7 @@ pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
         "run-job" => cron::run_now(content).map(done)?,
 
         "networks" => networks(next() == "scan")?,
+        _ if action.starts_with("net-") => tools::run(action, next)?,
 
         "settings" => return trial::settings().map_err(text),
         "save-settings" => save_settings(content)?,
@@ -189,7 +191,7 @@ fn wifi() -> String {
         .end()
 }
 
-fn address(mac: [u8; 6]) -> String {
+pub fn address(mac: [u8; 6]) -> String {
     let [a, b, c, d, e, f] = mac;
     format!("{a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}")
 }

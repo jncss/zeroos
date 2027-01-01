@@ -20,6 +20,7 @@ mod kernel {
     pub mod net;
     pub mod ntp;
     pub mod pins;
+    pub mod probe;
     pub mod pwm;
     pub mod settings;
     pub mod spi;

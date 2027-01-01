@@ -22,6 +22,9 @@ mod net;
 #[path = "../src/ntp.rs"]
 mod ntp;
 #[allow(dead_code)]
+#[path = "../src/probe.rs"]
+mod probe;
+#[allow(dead_code)]
 #[path = "../src/tcp.rs"]
 mod tcp;
 
@@ -54,7 +57,7 @@ type Check = Result<(), String>;
 /// A test: its name and what it does with a directory for its files.
 type Test = (&'static str, fn(&str) -> Check);
 
-const TESTS: [Test; 17] = [
+const TESTS: [Test; 18] = [
     ("programs run, fail alone and keep their files", programs),
     (
         "programs made outside the project run, unless they are for another version",
@@ -99,6 +102,10 @@ const TESTS: [Test; 17] = [
         network::settings,
     ),
     ("the administration page works in a browser", browser::page),
+    (
+        "the network tools of the page work in a browser",
+        browser::network,
+    ),
 ];
 
 fn main() {

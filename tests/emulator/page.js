@@ -581,6 +581,75 @@ globalThis.steps = (() => {
       for (const file of ['my stock.db', 'empty.db']) await board.json('remove', `/shared/${file}`);
     },
 
+    async network() {
+      const tab = async (name) => {
+        await press(name, () => document.querySelector('.tabs'));
+        await until(`the tool "${name}"`, () => document.querySelector('.tabs [aria-selected="true"]')?.textContent === name);
+      };
+      const shown = (...texts) => until(`"${texts.join('", "')}"`, () => texts.every((text) => document.querySelector('main').innerText.includes(text)));
+      const fill = async (label, text) => {
+        const input = await until(`the field "${label}"`, () => all('main label').find((field) => field.textContent.startsWith(label))?.querySelector('input, select'));
+        write(input, text);
+      };
+      const rows = () => all('main tbody tr').map((row) => [...row.cells].map((cell) => cell.innerText.trim()));
+      await open('Network');
+      await fill('Name or address', 'https://somewhere.test/page');
+      await press('Ping', () => document.querySelector('main form'));
+      await shown('somewhere.test (192.168.77.1)', 'Answer from 192.168.77.1');
+      await until('the four of them', () => rows().length === 4 && buttonIn(document.querySelector('main form'), 'Ping'));
+      const times = rows().map((cells) => cells[2]);
+      if (!times.every((time) => /^(< 1|\d+) ms$/.test(time)) || !document.querySelector('main').innerText.includes('0%')) throw new Error(`the times are ${times}`);
+      // Another device of the network, by the name that it says.
+      await fill('Name or address', 'router.local');
+      await fill('How many', '');
+      await press('Ping', () => document.querySelector('main form'));
+      await shown('router.local (192.168.77.1)');
+      await until('two of them', () => rows().length === 2);
+      await press('Stop', () => document.querySelector('main form'));
+      await until('that it stops', () => buttonIn(document.querySelector('main form'), 'Ping'));
+      for (const [name, why] of [['missing.test', 'does not exist'], ['nobody.local', 'no device says'], ['1.2.3', 'neither a name'], ['', 'neither a name']]) {
+        const error = await board.json('net-resolve', name).then(() => null, (error) => error);
+        if (!error?.message.toLowerCase().includes(why)) throw new Error(`${name}: ${error?.message ?? 'it is found'}`);
+      }
+      const ping = (...parameters) => board.json('net-ping', ...parameters).catch((error) => ({ outcome: error.message }));
+      for (const [parameters, expected] of [[['192.168.77.50', 64, 56], 'reply'], [['127.0.0.1', 64, 0], 'reply'], [['9.9.9.9', 64, 1472], 'reply'], [['9.9.9.9', 64, 1473], 'The size can'],
+        [['192.168.77.99', 64, 56], 'silence'], [['224.0.0.1', 64, 56], 'There is no network'], [['9.9.9.9', 0, 56], 'The size'], [['x', 64, 56], 'The request is not valid']]) {
+        const { outcome } = await ping(...parameters);
+        if (!outcome.startsWith(expected)) throw new Error(`ping ${parameters}: ${outcome}`);
+      }
+
+      await tab('Traceroute');
+      await fill('Name or address', '9.9.9.9');
+      await press('Trace', () => document.querySelector('main form'));
+      await shown('router.home 192.168.77.1', 'router.home 10.0.0.1', 'router.home 9.9.9.9', 'it arrives after 2 routers');
+      if (rows().length !== 3) throw new Error(`the way is ${rows().join('\n')}`);
+      await fill('Name or address', '203.0.113.1');
+      await press('Trace', () => document.querySelector('main form'));
+      await shown('the device does not answer to its router');
+
+      await tab('Name lookup');
+      await fill('Name or address', 'somewhere.test');
+      await press('Look up', () => document.querySelector('main form'));
+      await shown('from 192.168.77.1', '10 mail.somewhere.test', 'hello world');
+      if (rows().length !== 3) throw new Error(`the records are ${rows().join('\n')}`);
+      await fill('Name or address', '9.9.9.9');
+      await press('Look up', () => document.querySelector('main form'));
+      await until('the name', () => rows().join() === 'PTR,router.home,9.9.9.9.in-addr.arpa,1 min');
+      await fill('Name or address', 'missing.test');
+      await press('Look up', () => document.querySelector('main form'));
+      await told('The name does not exist');
+
+      await tab('Devices');
+      await shown('Press “Scan”');
+      await press('Scan');
+      await shown('2 devices', '192.168.77.1 – 192.168.77.254', 'ago', 'router.home', 'this board', 'gateway', '02:00:00:00:00:01');
+      await press('Ping', () => all('main tr').find((row) => row.textContent.includes('gateway')));
+      await shown('Answer from 192.168.77.1');
+      if (location.hash !== '#network/ping/192.168.77.1') throw new Error(`it is in ${location.hash}`);
+      await tab('ARP table');
+      await shown('192.168.77.1', '02:00:00:00:00:01', 'valid');
+    },
+
     async settings() {
       await open('Settings');
       await until('the form', () => all('main input').length > 10);

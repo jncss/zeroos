@@ -68,6 +68,21 @@ pub fn page(directory: &str) -> Check {
     board.expect_not("FATAL ")
 }
 
+/// Apart from the rest, so that both can be done at once.
+pub fn network(directory: &str) -> Check {
+    let browser = find().ok_or(MISSING)?;
+    let router = Router::start(&[ADMIN], &[]);
+    let card = new_card(directory, &format!("{NAME}{ACCOUNT}"));
+    let mut board = Board::start_with_network(directory, &card, &router);
+    board.wait(20, "net", "name zeroos-emulator.local")?;
+    let mut browser = Browser::start(browser, directory, &router.address(ADMIN))?;
+    browser.open(&format!("http://{HOST}:{ADMIN}/"))?;
+    browser.run("signIn('somebody', 'made-up password', 'Overview')")?;
+    browser.run("network()")?;
+    browser.run("signOut()")?;
+    board.expect_not("FATAL ")
+}
+
 /// The command for the browser of this computer.
 fn find() -> Option<Command> {
     const NAMES: [&str; 4] = [

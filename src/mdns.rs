@@ -57,7 +57,7 @@ const CLASS_ANY: u16 = 255;
 /// With the class: in a question, that the answer can be for whoever asks alone; in a record,
 /// that it replaces the ones known.
 const UNICAST: u16 = 1 << 15;
-const REPLACE: u16 = 1 << 15;
+pub const REPLACE: u16 = 1 << 15;
 
 /// Whether it can be the name of the board, without `DOMAIN`.
 pub fn is_name(name: &str) -> bool {

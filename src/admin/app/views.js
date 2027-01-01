@@ -29,6 +29,7 @@ const VIEWS = {
   // It is opened from the files, and is not in the menu.
   database: { title: 'Database', parent: 'files', build: database },
   wifi: { title: 'Wi-Fi', icon: 'wifi', build: wifi },
+  network: { title: 'Network', icon: 'network', build: networkTools },
   settings: { title: 'Settings', icon: 'settings', build: settings },
   update: { title: 'Update', icon: 'update', build: update },
   backup: { title: 'Backup', icon: 'backup', build: backup },

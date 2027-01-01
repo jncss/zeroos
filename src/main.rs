@@ -44,6 +44,7 @@ mod net;
 mod ntp;
 mod origins;
 mod pins;
+mod probe;
 mod process;
 mod programs;
 mod pwm;
@@ -406,6 +407,8 @@ fn attend_network(adapter: &mut dyn Adapter, zone: Zone) -> Result<(), wifi::Err
     const CHECK_MS: u64 = 10;
     /// Frames that are handled before sending anything: one answer is enough for all of them.
     const MAX_FRAMES: usize = 8;
+    /// How often it checks whether a frame has arrived, while the time of a ping is measured.
+    const MEASURE_US: u64 = 100;
     while !restart::is_coming() {
         let now = timer::uptime_ms();
         // Programs cannot use the network meanwhile: nothing here waits for the chip.
@@ -413,9 +416,9 @@ fn attend_network(adapter: &mut dyn Adapter, zone: Zone) -> Result<(), wifi::Err
             host.poll(now);
             let frames: Vec<_> = iter::from_fn(|| host.next_outgoing()).collect();
             let notices: Vec<_> = iter::from_fn(|| host.next_notice()).collect();
-            (frames, notices, host.deadline())
+            (frames, notices, host.deadline(), host.is_measuring(now))
         });
-        let Some((frames, notices, deadline)) = work else {
+        let Some((frames, notices, deadline, is_measuring)) = work else {
             return Ok(());
         };
         for frame in &frames {
@@ -450,6 +453,14 @@ fn attend_network(adapter: &mut dyn Adapter, zone: Zone) -> Result<(), wifi::Err
         adapter.attend(is_scan_wanted, is_signal_wanted);
         let mut frames = Vec::new();
         let mut deadline = deadline.min(now + CHECK_MS);
+        // Sleeping takes as long as many pings do: the time would be wrong.
+        while is_measuring && frames.is_empty() && timer::uptime_ms() < deadline {
+            timer::delay_us(MEASURE_US);
+            frames.extend(adapter.receive_frame(0)?);
+        }
+        if !frames.is_empty() {
+            deadline = 0;
+        }
         while frames.len() < MAX_FRAMES
             && let Some(frame) = adapter.receive_frame(deadline)?
         {

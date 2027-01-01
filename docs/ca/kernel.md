@@ -67,6 +67,7 @@ El kernel arrenca directament sobre el maquinari, sense cap altre sistema a sota
 | `src/dhcp.rs`      | Petició i renovació de l'adreça IP                            |
 | `src/mdns.rs`      | Nom de la placa a la xarxa local, `zeroos.local`              |
 | `src/dns.rs`       | Cerca de l'adreça d'un nom d'internet                         |
+| `src/probe.rs`     | Pings a altres, i qui hi ha a la xarxa local                  |
 | `src/tcp.rs`       | Connexions TCP                                                |
 | `src/socket.rs`    | Connexions de xarxa dels programes                            |
 | `src/crypto.rs`    | SHA-1, SHA-256, HMAC, PBKDF2 i AES                            |

@@ -67,6 +67,7 @@ El kernel arranca directamente sobre el hardware, sin ningún otro sistema debaj
 | `src/dhcp.rs`      | Petición y renovación de la dirección IP                     |
 | `src/mdns.rs`      | Nombre de la placa en la red local, `zeroos.local`           |
 | `src/dns.rs`       | Búsqueda de la dirección de un nombre de internet            |
+| `src/probe.rs`     | Pings a otros, y quién hay en la red local                   |
 | `src/tcp.rs`       | Conexiones TCP                                               |
 | `src/socket.rs`    | Conexiones de red de los programas                           |
 | `src/crypto.rs`    | SHA-1, SHA-256, HMAC, PBKDF2 y AES                           |

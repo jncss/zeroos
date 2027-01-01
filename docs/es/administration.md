@@ -18,6 +18,7 @@ otro puerto, del 1 al 49151, está `admin.port`. Sin usuario y contraseña no ha
 | Schedule | Lo que la placa hace sola a ciertas horas: mira [Tareas programadas](schedule.md) |
 | Files    | Subir, bajar, editar, cambiar de nombre, copiar, mover y borrar archivos                  |
 | Wi-Fi    | La conexión actual y las redes cercanas                                                   |
+| Network  | Ping, traceroute, consulta de nombres, y quién hay en la red local                        |
 | Settings | `settings.txt`, como formulario o como texto                                              |
 | Update   | Instalar un kernel y programas                                                            |
 | Backup   | Una copia de lo que es tuyo en la tarjeta, en un solo archivo, y recuperarla              |
@@ -93,6 +94,19 @@ los trozos, comprobarlos, escribirlos en la tarjeta o esperar el siguiente. "Can
 transferencia y borra lo que había llegado o se había copiado; si ya había un archivo con ese nombre, se queda como
 estaba. Los más pequeños se envían de una vez: el que se está enviando llega, y los siguientes ya no
 se envían.
+
+"Network" tiene las herramientas de siempre, usadas desde la placa:
+
+- **Ping** dice si alguien responde y cuánto tarda. Muchos aparatos no responden a los pings aunque estén encendidos.
+- **Traceroute** enseña los encaminadores que hay hasta un sitio. Los que no responden salen sin nombre.
+- **Name lookup** pregunta al servidor de nombres, o a otro, por un nombre o una dirección: sus direcciones, los servidores de
+  correo, los textos, etc.
+- **Devices** pregunta por todas las direcciones de la red local, y así también encuentra los aparatos que no responden a los pings, con su
+  dirección MAC y, si se puede saber, el nombre. Pueden faltar móviles dormidos. En una red de más de
+  1.024 direcciones solo busca las más cercanas a la placa, y en muchas redes de invitados solo encuentra el router.
+- **ARP table** tiene los aparatos con los que la placa ha hablado hace poco.
+
+Estas herramientas también encuentran los nombres de otros aparatos que acaban en `.local`. Los tiempos son en milisegundos enteros.
 
 "Backup" descarga en un solo archivo ZIP, que cualquier ordenador puede abrir, lo que elijas: la
 configuración, las tareas programadas, los programas, lo que han guardado y, si quieres, la carpeta

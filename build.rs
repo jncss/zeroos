@@ -5,7 +5,7 @@ use std::{env, fs, path::Path, process::Command};
 ///
 /// They share everything, as if they were one. The order matters only for what is used while the
 /// page is loading, which has to come before.
-const SCRIPTS: [&str; 28] = [
+const SCRIPTS: [&str; 30] = [
     "start",
     // What the sections use.
     "crypto",
@@ -30,6 +30,8 @@ const SCRIPTS: [&str; 28] = [
     "structure",
     "values",
     "wifi",
+    "network",
+    "devices",
     "settings",
     "update",
     "backup",

@@ -15,6 +15,7 @@ mod computer;
 mod databases;
 mod files;
 mod json;
+mod tools;
 
 use crate::{
     abi::Error,

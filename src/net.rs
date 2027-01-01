@@ -1,13 +1,16 @@
 //! Network: gets an IP address, answers pings and whoever looks for the name of the board, asks
-//! for the time, looks up names, and opens and accepts TCP connections.
+//! for the time, looks up names, sends pings, looks for other devices, and opens and accepts TCP
+//! connections.
 //!
 //! It does not send or receive anything: the caller provides the time and the Ethernet
 //! frames, and sends the ones it returns.
 
 use crate::{
     dhcp,
-    dns::{self, Lookup},
-    mdns, ntp, tcp,
+    dns::{self, Answer, Lookup, Question},
+    mdns, ntp,
+    probe::{Device, Echo, Pings, Sweep},
+    tcp,
 };
 use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::{fmt, mem, net::Ipv4Addr};
@@ -30,6 +33,11 @@ const PROTOCOL_UDP: u8 = 17;
 const UDP_HEADER: usize = 8;
 const ICMP_ECHO: [u8; 2] = [8, 0];
 const ICMP_ECHO_REPLY: [u8; 2] = [0, 0];
+/// Routers that a packet can go through. The messages about names must have this one.
+const MAX_HOPS: u8 = 255;
+
+/// How long the Ethernet address of a device is used without asking again.
+pub const NEIGHBOR_MS: u64 = 60_000;
 
 /// Messages asking for an address before warning that there is none. Normally two are
 /// enough.
@@ -54,10 +62,15 @@ pub struct Config {
 }
 
 impl Config {
+    /// Whether it is an address of the same network.
+    pub fn is_near(&self, address: Ipv4Addr) -> bool {
+        let differences = self.address.to_bits() ^ address.to_bits();
+        differences.leading_zeros() >= self.prefix
+    }
+
     /// Who a packet must be sent to so that it reaches `destination`.
     fn next_hop(&self, destination: Ipv4Addr) -> Option<Ipv4Addr> {
-        let differences = self.address.to_bits() ^ destination.to_bits();
-        if differences.leading_zeros() >= self.prefix {
+        if self.is_near(destination) {
             Some(destination)
         } else {
             self.gateway
@@ -79,11 +92,11 @@ pub struct Reply<'a> {
     pub content: &'a [u8],
 }
 
-/// Name that a program is looking up.
+/// Name that a program, or whoever manages the board, is looking up.
 struct Search {
     id: u64,
     lookup: Lookup,
-    result: Option<Result<Ipv4Addr, dns::Error>>,
+    result: Option<Result<Answer, dns::Error>>,
 }
 
 /// Why something cannot even be tried.
@@ -173,10 +186,11 @@ enum Addressing {
 }
 
 /// Device on the same network.
-struct Neighbor {
-    address: Ipv4Addr,
-    mac: [u8; 6],
-    expires_at: u64,
+pub struct Neighbor {
+    pub address: Ipv4Addr,
+    pub mac: [u8; 6],
+    /// `NEIGHBOR_MS` after the last time it was heard.
+    pub expires_at: u64,
 }
 
 /// Another name for the board, while a program wants it.
@@ -207,6 +221,9 @@ pub struct Host {
     has_time_server: bool,
     has_time_warning: bool,
     searches: Vec<Search>,
+    pings: Pings,
+    /// The last search for the devices of the network.
+    sweep: Option<Sweep>,
     connections: tcp::Connections,
     /// Where the last DHCP message came from: the server, or the router leading to it.
     server_mac: [u8; 6],
@@ -250,6 +267,8 @@ impl Host {
             has_time_server: false,
             has_time_warning: false,
             searches: Vec::new(),
+            pings: Pings::new(),
+            sweep: None,
             connections: tcp::Connections::new(random),
             server_mac: EVERYONE,
             received: 0,
@@ -272,6 +291,7 @@ impl Host {
             .min(names.unwrap_or(u64::MAX))
             .min(self.connections.deadline())
             .min(self.search_deadline())
+            .min(self.sweep.as_ref().map_or(u64::MAX, Sweep::deadline))
     }
 
     fn responders(&self) -> impl Iterator<Item = &mdns::Responder> {
@@ -366,13 +386,12 @@ impl Host {
         self.connections.release(id);
     }
 
-    /// Starts looking up a name, for which `dns::is_name` must be true. The search will be
-    /// called `id`: it must not be in use.
-    pub fn search(&mut self, id: u64, name: String) -> Result<(), Refusal> {
-        let name_server = self.name_server().ok_or(Refusal::Unreachable)?;
+    /// Starts looking up a name. The search will be called `id`: it must not be in use.
+    pub fn ask(&mut self, id: u64, question: Question) -> Result<(), Refusal> {
+        self.config().ok_or(Refusal::Unreachable)?;
         self.searches.push(Search {
             id,
-            lookup: Lookup::new(name, name_server, (self.random)()),
+            lookup: Lookup::ask(question, (self.random)()),
             result: None,
         });
         Ok(())
@@ -380,20 +399,76 @@ impl Host {
 
     /// Whether a search is over. If it is, it is forgotten. It is an error if it has been
     /// lost with the address.
-    pub fn found(&mut self, id: u64) -> Option<Result<Ipv4Addr, dns::Error>> {
+    pub fn answer(&mut self, id: u64) -> Option<Result<Answer, dns::Error>> {
         let mut searches = self.searches.iter();
         let Some(index) = searches.position(|search| search.id == id) else {
             return Some(Err(dns::Error::Silent));
         };
-        let result = self.searches[index].result?;
-        self.searches.swap_remove(index);
-        Some(result)
+        self.searches[index].result.as_ref()?;
+        self.searches.swap_remove(index).result
     }
 
     /// Who names are asked to.
-    fn name_server(&self) -> Option<Ipv4Addr> {
+    pub fn name_server(&self) -> Option<Ipv4Addr> {
         let config = self.config()?;
         config.name_server.or(config.gateway)
+    }
+
+    /// Sends a ping, which will be called `id`: it must not be in use. It is there until `end_ping`
+    /// is called. `hops` is how many routers it can reach.
+    pub fn ping(
+        &mut self,
+        id: u64,
+        mut destination: Ipv4Addr,
+        hops: u8,
+        size: usize,
+    ) -> Result<(), Refusal> {
+        let config = self.config().ok_or(Refusal::Unreachable)?;
+        if destination.is_loopback() {
+            destination = config.address;
+        }
+        if !is_host(destination) || config.next_hop(destination).is_none() {
+            return Err(Refusal::Unreachable);
+        }
+        let number = (self.random)() as u32;
+        let is_added = self.pings.add(id, destination, hops, size, number);
+        is_added.then_some(()).ok_or(Refusal::TooMany)
+    }
+
+    /// What has come back from a ping, if something has.
+    pub fn echo(&self, id: u64) -> Option<Echo> {
+        self.pings.echo(id)
+    }
+
+    pub fn end_ping(&mut self, id: u64) {
+        self.pings.remove(id);
+    }
+
+    /// Whether the time that the next frame takes to arrive is being measured.
+    pub fn is_measuring(&self, now: u64) -> bool {
+        self.pings.is_measuring(now)
+    }
+
+    /// Starts looking for the devices of the network, unless it is already doing it.
+    pub fn start_sweep(&mut self, now: u64) -> Result<(), Refusal> {
+        let config = self.config().ok_or(Refusal::Unreachable)?;
+        if !self.sweep.as_ref().is_some_and(Sweep::is_running) {
+            let own = Device {
+                address: config.address,
+                mac: self.mac,
+            };
+            self.sweep = Some(Sweep::new(own, config.prefix, now));
+        }
+        Ok(())
+    }
+
+    pub fn sweep(&self) -> Option<&Sweep> {
+        self.sweep.as_ref()
+    }
+
+    /// The devices whose Ethernet address is known, from the one heard the longest ago.
+    pub fn neighbors(&self) -> impl Iterator<Item = &Neighbor> {
+        self.neighbors.iter()
     }
 
     /// Does what is due at time `now`.
@@ -454,6 +529,12 @@ impl Host {
         for request in &requests {
             self.send_request(request, now);
         }
+        while let Some((destination, hops, message)) = self.pings.poll(now) {
+            self.send_ping(destination, hops, message, now);
+        }
+        while let Some(address) = self.sweep.as_mut().and_then(|sweep| sweep.poll(now)) {
+            self.send_arp(EVERYONE, ARP_REQUEST, [0; 6], address);
+        }
         while let Some((destination, segment)) = self.connections.poll(now) {
             self.send_segment(destination, segment, now);
         }
@@ -468,6 +549,21 @@ impl Host {
         let others = self.other_names.iter_mut();
         let events = others.filter_map(|other| other.responder.as_mut()?.take_event());
         self.notices.extend(events.map(Notice::OtherName));
+    }
+
+    fn send_ping(&mut self, destination: Ipv4Addr, hops: u8, mut message: Vec<u8>, now: u64) {
+        let Some(config) = self.config() else {
+            return;
+        };
+        if destination == config.address {
+            // It does not have to go out.
+            message[..2].copy_from_slice(&ICMP_ECHO_REPLY);
+            return self.pings.receive(destination, hops, &message, now);
+        }
+        let sum = checksum(&[&message]);
+        message[2..4].copy_from_slice(&sum.to_be_bytes());
+        let packet = ipv4_within(hops, PROTOCOL_ICMP, config.address, destination, &message);
+        self.route(config, destination, packet, now);
     }
 
     fn send_segment(&mut self, destination: Ipv4Addr, mut segment: Vec<u8>, now: u64) {
@@ -542,10 +638,15 @@ impl Host {
         self.send_arp(EVERYONE, ARP_REQUEST, [0; 6], hop);
     }
 
+    /// Whether something has been sent to a device of the network, or is waiting for it.
+    fn needs(&self, address: Ipv4Addr) -> bool {
+        self.waiting.iter().any(|&(hop, _)| hop == address)
+            || self.neighbors.iter().any(|known| known.address == address)
+    }
+
     /// Records the Ethernet address of a device, and sends it the packets waiting for it.
     fn learn(&mut self, address: Ipv4Addr, mac: [u8; 6], now: u64) {
         const MAX_NEIGHBORS: usize = 16;
-        const VALID_MS: u64 = 60_000;
         if !is_host(address) || !is_unicast(mac) {
             return;
         }
@@ -557,7 +658,7 @@ impl Host {
         self.neighbors.push_back(Neighbor {
             address,
             mac,
-            expires_at: now + VALID_MS,
+            expires_at: now + NEIGHBOR_MS,
         });
         for (hop, packet) in mem::take(&mut self.waiting) {
             if hop == address {
@@ -656,6 +757,8 @@ impl Host {
             other.responder = None;
         }
         self.searches.clear();
+        self.pings.clear();
+        self.sweep = None;
         self.connections.clear();
         let Some(config) = self.config() else {
             return self.notices.push_back(Notice::AddressLost);
@@ -722,7 +825,13 @@ impl Host {
             self.send_arp(sender_mac, ARP_REPLY, sender_mac, sender.into());
         }
         if self.address() == Some(target.into()) && sender_mac != self.mac {
-            self.learn(sender.into(), sender_mac, now);
+            let (address, mac) = (Ipv4Addr::from(sender), sender_mac);
+            let sweep = self.sweep.as_mut().filter(|_| is_unicast(mac));
+            let is_found = sweep.is_some_and(|sweep| sweep.add(Device { address, mac }));
+            // A whole network would take the place of those that are in use.
+            if !is_found || is_request || self.needs(address) {
+                self.learn(address, mac, now);
+            }
         }
     }
 
@@ -750,7 +859,12 @@ impl Host {
         };
         match packet.protocol {
             PROTOCOL_ICMP if is_own && self.address() == Some(packet.destination) => {
-                self.receive_ping(source_mac, &packet);
+                if packet.content.starts_with(&ICMP_ECHO) {
+                    self.receive_ping(source_mac, &packet);
+                } else if checksum(&[packet.content]) == 0 {
+                    let Packet { source, hops, .. } = packet;
+                    self.pings.receive(source, hops, packet.content, now);
+                }
             }
             PROTOCOL_TCP if is_own && self.address() == Some(packet.destination) => {
                 let (source, segment) = (packet.source, packet.content);
@@ -824,7 +938,7 @@ impl Host {
     fn receive_reply(&mut self, reply: &Reply, now: u64) {
         for search in &mut self.searches {
             if search.result.is_none() {
-                search.result = search.lookup.receive(reply);
+                search.result = search.lookup.answer(reply);
             }
         }
         let clock = self.clock.as_mut();
@@ -840,9 +954,7 @@ impl Host {
             && !source.is_unspecified()
             && !source.is_multicast()
             && !source.is_broadcast();
-        let is_ping = packet.content.len() >= 8
-            && packet.content[..2] == ICMP_ECHO
-            && checksum(&[packet.content]) == 0;
+        let is_ping = packet.content.len() >= 8 && checksum(&[packet.content]) == 0;
         if !can_reply || !is_ping {
             return;
         }
@@ -864,6 +976,8 @@ impl Host {
 
 /// Whole IPv4 packet.
 struct Packet<'a> {
+    /// Routers that it could still have gone through.
+    hops: u8,
     protocol: u8,
     source: Ipv4Addr,
     destination: Ipv4Addr,
@@ -887,6 +1001,7 @@ impl<'a> Packet<'a> {
             return None;
         }
         Some(Self {
+            hops: header[8],
             protocol: header[9],
             source: [header[12], header[13], header[14], header[15]].into(),
             destination: [header[16], header[17], header[18], header[19]].into(),
@@ -922,15 +1037,24 @@ pub fn ethernet(destination: [u8; 6], source: [u8; 6], kind: [u8; 2], content: &
 }
 
 fn ipv4(protocol: u8, source: Ipv4Addr, destination: Ipv4Addr, content: &[u8]) -> Vec<u8> {
+    ipv4_within(MAX_HOPS, protocol, source, destination, content)
+}
+
+/// The same, for a packet that can only go through some routers.
+fn ipv4_within(
+    hops: u8,
+    protocol: u8,
+    source: Ipv4Addr,
+    destination: Ipv4Addr,
+    content: &[u8],
+) -> Vec<u8> {
     const VERSION_AND_SIZE: u8 = 0x45;
     const DO_NOT_FRAGMENT: u8 = 0x40;
-    /// The messages about names must have this one.
-    const MAX_HOPS: u8 = 255;
     let size = (IPV4_HEADER + content.len()) as u16;
     let mut packet = Vec::with_capacity(size.into());
     packet.extend([VERSION_AND_SIZE, 0]);
     packet.extend(size.to_be_bytes());
-    packet.extend([0, 0, DO_NOT_FRAGMENT, 0, MAX_HOPS, protocol, 0, 0]);
+    packet.extend([0, 0, DO_NOT_FRAGMENT, 0, hops, protocol, 0, 0]);
     packet.extend(source.octets());
     packet.extend(destination.octets());
     let sum = checksum(&[&packet]);

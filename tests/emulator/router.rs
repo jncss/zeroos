@@ -280,6 +280,9 @@ fn send(cable: &mut TcpStream, frame: &[u8]) -> std::io::Result<()> {
 fn answer(frame: &[u8]) -> Option<Vec<u8>> {
     const UDP: u8 = 17;
     let (header, packet) = frame.split_at_checked(14)?;
+    if let Some(answer) = ping(header, packet) {
+        return Some([&frame[6..12], &ROUTER_MAC, &[8, 0], &answer].concat());
+    }
     if header[12..] != [8, 0] || packet.len() < 28 || packet[0] != 0x45 || packet[9] != UDP {
         return None;
     }
@@ -297,12 +300,8 @@ fn answer(frame: &[u8]) -> Option<Vec<u8>> {
     packet.extend([0, 0, 0, 0, 64, UDP, 0, 0]);
     packet.extend(ROUTER.octets());
     packet.extend(destination.octets());
-    let sum: u32 = packet
-        .chunks(2)
-        .map(|pair| u32::from(u16::from_be_bytes([pair[0], pair[1]])))
-        .sum();
-    let sum = !((sum & 0xFFFF) + (sum >> 16)) as u16;
-    packet[10..12].copy_from_slice(&sum.to_be_bytes());
+    let sum = checksum(&packet);
+    packet[10..12].copy_from_slice(&sum);
     packet.extend(to.to_be_bytes());
     packet.extend(from.to_be_bytes());
     packet.extend((8 + answer.len() as u16).to_be_bytes());
@@ -310,6 +309,48 @@ fn answer(frame: &[u8]) -> Option<Vec<u8>> {
     packet.extend([0, 0]);
     packet.extend(answer);
     Some([&frame[6..12], &ROUTER_MAC, &[8, 0], &packet].concat())
+}
+
+fn checksum(data: &[u8]) -> [u8; 2] {
+    let pairs = data.chunks(2);
+    let sum = pairs.map(|pair| u32::from(pair[0]) << 8 | pair.get(1).map_or(0, |&b| b.into()));
+    let sum = sum.fold(0, |sum: u32, pair| (sum + pair) % 0xFFFF);
+    (!(sum as u16)).to_be_bytes()
+}
+
+/// For a ping to the internet: everything there is behind this router and another one, and answers, but
+/// for `NOWHERE`.
+fn ping(header: &[u8], packet: &[u8]) -> Option<Vec<u8>> {
+    const ICMP: u8 = 1;
+    const SECOND: [u8; 4] = [10, 0, 0, 1];
+    const NOWHERE: [u8; 4] = [203, 0, 113, 1];
+    if header[12..] != [8, 0] || packet.len() < 28 || packet[0] != 0x45 || packet[9] != ICMP {
+        return None;
+    }
+    let destination: [u8; 4] = packet[16..20].try_into().unwrap();
+    if destination[..3] == ROUTER.octets()[..3] || packet[20] != 8 {
+        return None;
+    }
+    let size = usize::from(u16::from_be_bytes([packet[2], packet[3]]));
+    let quote = || packet[..28].to_vec();
+    let (source, kind, rest) = match packet[8] {
+        1 => (ROUTER.octets(), [11, 0], [vec![0; 4], quote()].concat()),
+        2 => (SECOND, [11, 0], [vec![0; 4], quote()].concat()),
+        _ if destination == NOWHERE => (SECOND, [3, 1], [vec![0; 4], quote()].concat()),
+        _ => (destination, [0, 0], packet[24..size].to_vec()),
+    };
+    let mut message = [&kind[..], &[0, 0], &rest].concat();
+    let sum = checksum(&message);
+    message[2..4].copy_from_slice(&sum);
+    let mut answer = vec![0x45, 0];
+    answer.extend((20 + message.len() as u16).to_be_bytes());
+    answer.extend([0, 0, 0, 0, 62, ICMP, 0, 0]);
+    answer.extend(source);
+    answer.extend(BOARD.octets());
+    let sum = checksum(&answer);
+    answer[10..12].copy_from_slice(&sum);
+    answer.extend(message);
+    Some(answer)
 }
 
 /// DHCP: always the same address, for an hour.
@@ -341,14 +382,33 @@ fn lease(request: &[u8]) -> Option<Vec<u8>> {
     Some(answer)
 }
 
-/// DNS: every name is the router.
+/// DNS: every name is the router, except `missing.test`, and so is the name of every address.
 fn name(question: &[u8]) -> Option<Vec<u8>> {
-    let mut answer = question.to_vec();
-    answer
-        .get_mut(2..8)?
-        .copy_from_slice(&[0x81, 0x80, 0, 1, 0, 1]);
-    answer.extend([0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
-    answer.extend(ROUTER.octets());
+    const MISSING: &[u8] = b"\x07missing\x04test\0";
+    let mut end = 12;
+    while question.get(end)? != &0 {
+        end += 1 + usize::from(question[end]);
+    }
+    // Without what may come after the question.
+    let mut answer = question.get(..end + 5)?.to_vec();
+    let is_missing = &answer[12..=end] == MISSING;
+    let content: &[u8] = match answer[end + 2] {
+        _ if is_missing => &[],
+        1 => &ROUTER.octets(),
+        12 => b"\x06router\x04home\0",
+        // The name is that of the question, after "mail".
+        15 => b"\0\x0A\x04mail\xC0\x0C",
+        16 => b"\x05hello\x06 world",
+        _ => &[],
+    };
+    let count = u8::from(!content.is_empty());
+    let code = if is_missing { 0x83 } else { 0x80 };
+    answer[2..12].copy_from_slice(&[0x81, code, 0, 1, 0, count, 0, 0, 0, 0]);
+    if count > 0 {
+        let kind = answer[end + 2];
+        answer.extend([0xC0, 12, 0, kind, 0, 1, 0, 0, 0, 60, 0, content.len() as u8]);
+        answer.extend(content);
+    }
     Some(answer)
 }
 

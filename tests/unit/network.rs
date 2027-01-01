@@ -7,6 +7,7 @@ use crate::{
     mdns,
     net::{Config, Host, Notice, Reply, ethernet},
     ntp,
+    probe::{MAX_SIZE, Outcome, Sweep},
 };
 use std::{cell::RefCell, net::Ipv4Addr};
 
@@ -603,7 +604,9 @@ fn strange_frames_do_not_break_the_kernel() {
     cable.connect();
     cable.boards[0].owned(CLIENT).unwrap().write(&[1; 5_000]);
     let mut samples = vec![];
-    for _ in 0..200 {
+    cable.boards[0].start_sweep(cable.now).unwrap();
+    for id in 0..200 {
+        let _ = cable.boards[0].ping(id, address(2), 64, 20);
         cable.step();
         samples.extend(cable.frames.iter().map(|(.., frame)| frame.clone()));
     }
@@ -621,6 +624,191 @@ fn strange_frames_do_not_break_the_kernel() {
         cable.boards[index].poll(cable.now);
         while cable.boards[index].next_outgoing().is_some() {}
     }
+}
+
+#[test]
+fn pings_come_back() {
+    let mut cable = Cable::new([board(1, 1, "one"), board(2, 2, "two")], 0);
+    cable.connect();
+    let places = [address(2), address(1), Ipv4Addr::LOCALHOST, address(3)];
+    for (id, (place, size)) in (0..).zip(places.map(|place| (place, MAX_SIZE))) {
+        cable.boards[0].ping(id, place, 64, size).unwrap();
+    }
+    assert!(cable.boards[0].is_measuring(cable.now));
+    cable.wait(3_000, |_| false);
+    let echoes = [0, 1, 2, 3].map(|id| cable.boards[0].echo(id));
+    let (remote, own) = (echoes[0].unwrap(), echoes[1].unwrap());
+    assert_eq!(
+        (remote.outcome, remote.source),
+        (Outcome::Reply, address(2))
+    );
+    assert!((2..=100).contains(&remote.time), "{}", remote.time);
+    assert_eq!((own.outcome, own.source), (Outcome::Reply, address(1)));
+    assert_eq!(echoes[2], echoes[1]);
+    assert!(echoes[3].is_none() && !cable.boards[0].is_measuring(cable.now));
+    // There is no gateway.
+    let board = &mut cable.boards[0];
+    for place in [[9, 9, 9, 9], [255; 4], [224, 0, 0, 1], [0; 4]] {
+        assert!(board.ping(9, place.into(), 64, 0).is_err(), "{place:?}");
+    }
+    (0..4).for_each(|id| board.end_ping(id));
+    assert!((10..42).all(|id| board.ping(id, address(2), 64, 0).is_ok()));
+    assert!(board.ping(42, address(2), 64, 0).is_err());
+    board.end_ping(10);
+    assert!(board.ping(42, address(2), 64, 0).is_ok());
+}
+
+/// A packet for the board that says what has happened to the one in `frame`.
+fn complaint(frame: &[u8], kind: [u8; 2]) -> Vec<u8> {
+    let mut message = [&kind[..], &[0; 6], &frame[14..42]].concat();
+    let sum = checksum(&message);
+    message[2..4].copy_from_slice(&sum.to_be_bytes());
+    let mut packet = vec![
+        0x45,
+        0,
+        0,
+        20 + message.len() as u8,
+        0,
+        0,
+        0,
+        0,
+        200,
+        1,
+        0,
+        0,
+    ];
+    packet.extend([[10, 0, 0, 1], address(1).octets()].concat());
+    let sum = checksum(&packet);
+    packet[10..12].copy_from_slice(&sum.to_be_bytes());
+    packet.extend(message);
+    ethernet(BOARD, OWN, [8, 0], &packet)
+}
+
+#[test]
+fn routers_on_the_way_are_found() {
+    let mut sender = Sender::new();
+    // So that it knows where the other device is.
+    sender.connect(1, true);
+    for (id, kind, hops) in [(10, [11, 0], 3), (11, [3, 1], 64)] {
+        sender.board.ping(id, address(9), hops, 20).unwrap();
+        sender.board.poll(sender.now);
+        let mut frames = std::iter::from_fn(|| sender.board.next_outgoing());
+        let frame = frames.find(|frame| frame[23] == 1).unwrap();
+        assert_eq!(frame[22], hops);
+        assert_eq!(
+            checksum(&frame[34..]),
+            0xFFFF,
+            "it is what this gives when it is right"
+        );
+        let good = complaint(&frame, kind);
+        // About another ping, about another destination and with something changed.
+        let mut others = [frame.clone(), frame.clone()].map(|mut other| {
+            other[14 + 24] ^= 1;
+            other
+        });
+        others[1] = frame.clone();
+        others[1][14 + 19] ^= 1;
+        let mut wrong = others.map(|other| complaint(&other, kind)).to_vec();
+        wrong.push(good.clone());
+        *wrong[2].last_mut().unwrap() ^= 1;
+        for wrong in wrong {
+            sender.board.receive(&wrong, sender.now + 5);
+            assert!(sender.board.echo(id).is_none());
+        }
+        sender.board.receive(&good, sender.now + 7);
+        let echo = sender.board.echo(id).unwrap();
+        assert_eq!((echo.source, echo.time), ([10, 0, 0, 1].into(), 7));
+        assert_eq!(echo.hops, 200);
+        assert_eq!(echo.outcome == Outcome::Expired, kind[0] == 11);
+        assert_eq!(
+            matches!(echo.outcome, Outcome::Unreachable(_)),
+            kind[0] == 3
+        );
+    }
+}
+
+#[test]
+fn the_devices_of_the_network_are_found() {
+    // Some of the questions are lost, but not all of them.
+    for losses in [0, 20] {
+        let mut cable = Cable::new([board(1, 1, "one"), board(2, 2, "two")], losses);
+        let has_addresses =
+            |cable: &mut Cable| cable.boards.iter().all(|board| board.address().is_some());
+        assert!(cable.wait(60_000, has_addresses));
+        cable.boards[0].start_sweep(cable.now).unwrap();
+        let start = cable.now;
+        let is_over = |cable: &mut Cable| !cable.boards[0].sweep().unwrap().is_running();
+        assert!(cable.wait(30_000, is_over));
+        assert!(cable.now - start < 10_000, "{}", cable.now - start);
+        let sweep = cable.boards[0].sweep().unwrap();
+        assert_eq!((sweep.first, sweep.last), (address(1), address(254)));
+        let found: Vec<_> = sweep
+            .devices
+            .iter()
+            .map(|one| (one.address, one.mac[5]))
+            .collect();
+        assert!(
+            losses > 0 || found == [(address(1), 1), (address(2), 2)],
+            "{found:?}"
+        );
+        assert!(found.len() <= 3, "{found:?}");
+        assert_eq!(sweep.progress(), 100);
+    }
+}
+
+#[test]
+fn only_a_part_of_a_large_network_is_searched() {
+    let range = |own: [u8; 4], prefix| {
+        let own = crate::probe::Device {
+            address: own.into(),
+            mac: BOARD,
+        };
+        let mut sweep = Sweep::new(own, prefix, 0);
+        let ends = [sweep.first, sweep.last].map(|end| end.octets());
+        let (mut count, mut now, mut before) = (0, 0, 0);
+        while sweep.is_running() {
+            now = sweep.deadline();
+            assert!(sweep.poll(now) != Some(own.address));
+            assert!((before..=100).contains(&sweep.progress()));
+            before = sweep.progress();
+            count += 1;
+            assert!(count < 5_000);
+        }
+        assert!(now < 20_000, "{now}");
+        (ends, sweep.is_partial)
+    };
+    assert_eq!(
+        range([192, 168, 1, 7], 24),
+        ([[192, 168, 1, 1], [192, 168, 1, 254]], false)
+    );
+    assert_eq!(
+        range([10, 1, 2, 3], 8),
+        ([[10, 1, 0, 0], [10, 1, 3, 255]], true)
+    );
+    assert_eq!(
+        range([10, 0, 2, 3], 8),
+        ([[10, 0, 0, 1], [10, 0, 3, 255]], true)
+    );
+    assert_eq!(
+        range([10, 0, 2, 3], 22),
+        ([[10, 0, 0, 1], [10, 0, 3, 254]], false)
+    );
+    assert_eq!(
+        range([10, 0, 0, 2], 30),
+        ([[10, 0, 0, 1], [10, 0, 0, 2]], false)
+    );
+    assert_eq!(
+        range([10, 0, 0, 2], 31),
+        ([[10, 0, 0, 2], [10, 0, 0, 3]], false)
+    );
+    assert_eq!(
+        range([10, 0, 0, 2], 32),
+        ([[10, 0, 0, 2], [10, 0, 0, 2]], false)
+    );
+    assert_eq!(
+        range([1, 0, 0, 2], 0),
+        ([[1, 0, 0, 0], [1, 0, 3, 255]], true)
+    );
 }
 
 /// What the router answers to a request for an address. `kind`: 2, offered; 5, accepted.
@@ -720,6 +908,117 @@ fn names_are_looked_up() {
     }
     assert!(now < 60_000);
     assert!(dns::is_name("a-1.example.com") && !dns::is_name("a..b") && !dns::is_name(""));
+}
+
+#[test]
+fn everything_about_a_name_is_read() {
+    let question = |kind: &str, server| dns::Question {
+        name: "example.com".into(),
+        kind: dns::kind(kind).unwrap(),
+        server,
+    };
+    let mut lookup = Lookup::ask(question("mx", (address(1), 53)), random());
+    let request = lookup.poll(0).unwrap().ok().unwrap();
+    // The record that says that long answers are welcome goes after the question.
+    assert_eq!(request.content.len(), 12 + 17 + 11);
+    let record = |kind: u8, content: &[u8]| {
+        let head = [0xC0, 12, 0, kind, 0, 1, 0, 0, 1, 0, 0, content.len() as u8];
+        [&head, content].concat()
+    };
+    let build = |flags: u8, records: &[Vec<u8>]| {
+        let mut answer = request.content[..29].to_vec();
+        answer[2..12].copy_from_slice(&[flags, 0x80, 0, 1, 0, records.len() as u8, 0, 0, 0, 0]);
+        answer.extend(records.concat());
+        answer
+    };
+    let receive = |content: &[u8]| {
+        lookup.answer(&Reply {
+            source: (address(1), 53),
+            destination_port: request.source_port,
+            content,
+        })
+    };
+    let six = [0x20, 1, 0x0D, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+    let all = [
+        (
+            15,
+            &b"\0\x0A\x04mail\xC0\x0C"[..],
+            "MX",
+            "10 mail.example.com",
+        ),
+        (28, &six, "AAAA", "2001:db8::1"),
+        (5, b"\x03www\xC0\x0C", "CNAME", "www.example.com"),
+        (16, b"\x02ab\0\x03c d", "TXT", "abc d"),
+        (
+            33,
+            b"\0\x01\0\x02\0\x50\xC0\x0C",
+            "SRV",
+            "1 2 80 example.com",
+        ),
+        (
+            6,
+            b"\x02ns\xC0\x0C\x02me\xC0\x0C\0\0\x01\0",
+            "SOA",
+            "ns.example.com me.example.com 256",
+        ),
+        (1, &[1, 2, 3, 4], "A", "1.2.3.4"),
+    ];
+    let records: Vec<_> = all
+        .iter()
+        .map(|(kind, content, ..)| record(*kind, content))
+        .collect();
+    let good = build(0x81, &records);
+    let answer = receive(&good).unwrap().unwrap();
+    assert_eq!(answer.address(), Ok([1, 2, 3, 4].into()));
+    assert!(!answer.is_partial);
+    assert_eq!(answer.records.len(), all.len());
+    for (record, (.., kind, value)) in answer.records.iter().zip(all) {
+        assert_eq!((record.kind, &*record.value), (kind, value));
+        assert_eq!((&*record.name, record.lifetime), ("example.com", 256));
+    }
+    // One that is not known, one that says nothing, and one that did not fit.
+    let others = build(0x81, &[record(99, b"?"), record(1, b"?")]);
+    assert_eq!(receive(&others).unwrap().unwrap().records, []);
+    assert!(
+        receive(&build(0x83, &records)[..60])
+            .unwrap()
+            .unwrap()
+            .is_partial
+    );
+    // A name that leads to itself.
+    let endless = build(0x81, &[record(5, &[0xC0, 41])]);
+    assert_eq!(receive(&endless).unwrap().unwrap().records, []);
+    let mut random = Random::new(11);
+    for _ in 0..50_000 {
+        let mut content = good.clone();
+        for _ in 0..1 + random.below(4) {
+            let place = random.below(content.len());
+            content[place] = [0xC0, random.next() as u8][random.below(2)];
+        }
+        content.truncate(1 + random.below(2 * content.len()));
+        receive(&content);
+    }
+    assert_eq!(
+        dns::reverse_name([1, 2, 3, 4].into()),
+        "4.3.2.1.in-addr.arpa"
+    );
+    assert!(dns::can_ask("_dmarc.example.com") && !dns::can_ask("a..b") && !dns::can_ask("a b"));
+
+    // On the local network anybody can answer, but only from the right port.
+    let lookup = Lookup::ask(question("a", (mdns::GROUP, mdns::PORT)), self::random());
+    let mut lookup = lookup;
+    let request = lookup.poll(0).unwrap().ok().unwrap();
+    let mut answer = request.content.clone();
+    answer[2..8].copy_from_slice(&[0x84, 0, 0, 1, 0, 1]);
+    answer.extend([0xC0, 12, 0, 1, 0x80, 1, 0, 0, 0, 10, 0, 4, 192, 168, 1, 7]);
+    for (port, expected) in [(mdns::PORT, Some(Ok(address(7)))), (53, None)] {
+        let found = lookup.receive(&Reply {
+            source: (address(7), port),
+            destination_port: request.source_port,
+            content: &answer,
+        });
+        assert!(found == expected);
+    }
 }
 
 #[test]
