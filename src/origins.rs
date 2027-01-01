@@ -24,9 +24,8 @@ impl Origins {
             Some((_, directory)) => directory.into(),
             // It may have been put in both places from the computer. The source of an example stays.
             None => {
-                let examples = programs::EXAMPLES;
-                fat::open(&format!("{examples}/{name}.rs")).ok()?;
-                format!("/{examples}")
+                fat::open(&format!("{}/{name}.rs", programs::SOURCES)).ok()?;
+                format!("/{}", programs::EXAMPLES)
             }
         };
         fat::list(&directory).is_ok().then_some(directory)

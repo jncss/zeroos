@@ -118,20 +118,22 @@ $(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS) $(ALL_EXAMPLES) $(SOURCES)
 	truncate -s 64M $@
 	echo 'start=2048, type=c' | sfdisk -q $@
 	mkfs.fat -F 32 --offset 2048 $@ 64512 > /dev/null
-	mmd -i $@@@1M ::/programs ::/examples ::/system
+	mmd -i $@@@1M ::/programs ::/examples ::/examples/src ::/system
 	mcopy -i $@@@1M $(CONFIGS) ::/
 	mcopy -i $@@@1M $(SLOT) ::/system/kernel-a.img
 	mcopy -i $@@@1M $(SLOT) ::/system/kernel-b.img
 	mcopy -i $@@@1M sd/trial.txt ::/system/
 	mcopy -i $@@@1M $(PROGRAMS) $(CHOSEN) ::/programs/
-	mcopy -i $@@@1M $(ALL_EXAMPLES) $(SOURCES) ::/examples/
+	mcopy -i $@@@1M $(ALL_EXAMPLES) ::/examples/
+	mcopy -i $@@@1M $(SOURCES) ::/examples/src/
 
 # Leaves in build/sdcard everything that has to be copied to the microSD card.
 sdcard: $(SLOT) $(CONFIGS) $(PROGRAMS) $(ALL_EXAMPLES) $(CHOSEN) $(FW) $(WIFI)
-	@mkdir -p $(SDCARD)/programs $(SDCARD)/examples $(SDCARD)/system/wifi
+	@mkdir -p $(SDCARD)/programs $(SDCARD)/examples/src $(SDCARD)/system/wifi
 	cp $(FW) $(CONFIGS) $(SDCARD)/
 	cp $(PROGRAMS) $(CHOSEN) $(SDCARD)/programs/
-	cp $(ALL_EXAMPLES) $(SOURCES) $(SDCARD)/examples/
+	cp $(ALL_EXAMPLES) $(SDCARD)/examples/
+	cp $(SOURCES) $(SDCARD)/examples/src/
 	cp $(SLOT) $(SDCARD)/system/kernel-a.img
 	cp $(SLOT) $(SDCARD)/system/kernel-b.img
 	cp sd/trial.txt sd/settings-example.txt $(SDCARD)/system/

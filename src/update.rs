@@ -36,7 +36,7 @@ pub enum Action<'a> {
     /// Write a program, whose file has this name.
     Program(&'a str),
     /// The same, but in the directory of the examples, where it is not started. It can also be the
-    /// source of one.
+    /// source of one, which goes in a directory inside that one.
     Example(&'a str),
     Restart,
     /// List the programs.

@@ -79,7 +79,7 @@ La tarjeta queda ordenada así:
     settings.txt                                     tu configuración
     crontab.txt                                      lo que se hace a ciertas horas, si hay algo
     programs/                                        tus programas
-    examples/                                        programas que no se arrancan, y sus fuentes
+    examples/                                        programas que no se arrancan, y sus fuentes en src
     data/                                            lo que guardan los programas
     system/                                          el kernel, sus archivos y los registros
 

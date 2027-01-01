@@ -72,8 +72,8 @@ ha un de breu per a cada cosa que poden fer els programes:
 | `i2c`       | I2C: busca els aparells connectats                                    |
 | `spi`       | SPI: comprova el bus, amb un fil entre els GPIO 10 i 9                |
 
-A la targeta, els exemples són a la carpeta `examples`, on no s'engeguen. Al costat de cadascun hi
-ha el codi font, com `web.rs`, que es pot llegir a "Files" de la
+A la targeta, els exemples són a la carpeta `examples`, on no s'engeguen. Els fonts, com
+`web.rs`, són a `examples/src`, i es poden llegir a "Files" de la
 [pàgina d'administració](administration.md). Per fer servir un exemple, mou des d'allà el seu
 fitxer `.elf` a `programs`. `make` també els deixa a `build/examples`, i els pot posar amb els programes, a la targeta o a una placa:
 

@@ -551,7 +551,7 @@ fn update(board: &Board, kernel: &str, files: &[&str]) -> Result<()> {
         let target = format!("PUT /update/examples/{file}");
         let (answer, _) = board.request(&target, Action::Example(file), content)?;
         if answer.code == 201 {
-            println!("examples/{file}: written");
+            println!("example {file}: written");
             new_examples += 1;
         }
     }

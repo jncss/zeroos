@@ -78,7 +78,7 @@ La targeta queda ordenada així:
     settings.txt                                     la teva configuració
     crontab.txt                                      el que es fa a certes hores, si hi ha res
     programs/                                        els teus programes
-    examples/                                        programes que no s'engeguen, i els seus fonts
+    examples/                                        programes que no s'engeguen, i els seus fonts a src
     data/                                            el que desen els programes
     system/                                          el kernel, els seus fitxers i els registres
 

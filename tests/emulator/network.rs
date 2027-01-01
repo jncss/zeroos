@@ -321,6 +321,16 @@ pub fn kernel(directory: &str) -> Check {
     let answer = computer.zboard(&["update", &better])?;
     expect_in(&answer, "the board was already up to date")?;
 
+    // The examples, each thing in its place.
+    let source = format!("{directory}/web.rs");
+    fs::write(&source, "// another web").unwrap();
+    let example = "build/examples/time.elf";
+    let answer = computer.zboard(&["update", &better, "examples", example, &source])?;
+    expect_in(&answer, "example web.rs: written")?;
+    if answer.contains("time.elf") || read(&card, "examples/src/web.rs")? != "// another web" {
+        return Err(format!("the examples are not as they should be:\n{answer}"));
+    }
+
     // Now one that cannot be reached. Nobody waits here for the 3 minutes that it has: the board is
     // unplugged, which has to be the same.
     let worse = format!("{directory}/worse.img");

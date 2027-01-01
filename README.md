@@ -76,7 +76,7 @@ The card is laid out like this:
     settings.txt                                     your settings
     crontab.txt                                      what is done at certain times, if there is something
     programs/                                        your programs
-    examples/                                        programs that are not started, and their sources
+    examples/                                        programs that are not started, and their sources in src
     data/                                            what the programs save
     system/                                          the kernel, its files and the logs
 

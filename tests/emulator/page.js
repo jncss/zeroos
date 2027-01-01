@@ -118,7 +118,9 @@ globalThis.steps = (() => {
       await press('examples', () => row('examples'));
       await press('Move to programs', () => row('chat.elf'));
       await told('chat.elf is now in programs');
-      await until('the examples without "chat"', () => !row('chat.elf') && row('chat.rs'));
+      await until('the examples without "chat"', () => !row('chat.elf') && row('client.elf'));
+      await press('src', () => row('src'));
+      await until('the sources', () => row('chat.rs') && row('web.rs'));
       await open('Programs');
       await press('Start', () => row('chat'));
       await rowWith('chat', 'running');

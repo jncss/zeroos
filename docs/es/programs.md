@@ -71,8 +71,8 @@ uno breve para cada cosa que pueden hacer los programas:
 | `i2c`       | I2C: busca los aparatos conectados                                    |
 | `spi`       | SPI: comprueba el bus, con un hilo entre los GPIO 10 y 9              |
 
-En la tarjeta, los ejemplos están en la carpeta `examples`, donde no se arrancan. Al lado de cada uno
-está el código fuente, como `web.rs`, que se puede leer en "Files" de la
+En la tarjeta, los ejemplos están en la carpeta `examples`, donde no se arrancan. Las fuentes, como
+`web.rs`, están en `examples/src`, y se pueden leer en "Files" de la
 [página de administración](administration.md). Para usar un ejemplo, mueve desde ahí su archivo
 `.elf` a `programs`. `make` también los deja en `build/examples`, y los puede poner con los programas, en la tarjeta o en una
 placa:

@@ -72,8 +72,8 @@ There is only one in `programs`: `hello`, the smallest one, which prints "Hello,
 | `i2c`       | I2C: looks for the devices that are connected                         |
 | `spi`       | SPI: checks the bus, with a wire between GPIO 10 and 9                |
 
-On the card, the examples are in the `examples` directory, where they are not started. Next to each one
-there is its source, such as `web.rs`, which can be read in "Files" on the
+On the card, the examples are in the `examples` directory, where they are not started. Their
+sources, such as `web.rs`, are in `examples/src`, and can be read in "Files" on the
 [administration page](administration.md). To use an example, move its `.elf` file to `programs` from
 there. `make` also leaves them in `build/examples`, and can put them with the programs, on the card or on a board:
 

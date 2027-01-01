@@ -245,8 +245,13 @@ fn write_example(name: &str, content: &[u8]) -> Result<bool, String> {
     if !trial::is_idle() {
         return Err(text(trial::Error::Busy));
     }
-    let path = format!("{}/{name}", programs::EXAMPLES);
+    let directory = match name.ends_with(".rs") {
+        true => programs::SOURCES,
+        false => programs::EXAMPLES,
+    };
+    let path = format!("{directory}/{name}");
     let result = fat::create_directory(programs::EXAMPLES)
+        .and_then(|_| fat::create_directory(directory))
         .and_then(|_| fat::write(&path, content, clock::local_time()));
     match &result {
         Ok(true) => note!("update", "{path} written, {} KiB", kibibytes(content.len())),
