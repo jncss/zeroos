@@ -7,6 +7,7 @@ use crate::{
     abi::Error,
     dns,
     lock::Mutex,
+    mdns,
     net::{Host, Refusal},
     sched,
     tcp::{self, Connection},
@@ -20,10 +21,13 @@ use core::{
 
 /// How long the other end can take to accept a connection.
 const OPEN_WAIT_MS: u64 = 15_000;
+/// Names of the board that the programs can have asked for, all together.
+const MAX_NAMES: usize = 64;
 
 static NETWORK: Mutex<Network> = Mutex::new(Network {
     host: None,
     ports: Vec::new(),
+    names: Vec::new(),
 });
 
 struct Network {
@@ -32,6 +36,8 @@ struct Network {
     /// Identifier of each `Listener`, and its port. They are still there without a network, so
     /// that programs do not have to do anything when it comes back.
     ports: Vec<(u64, u16)>,
+    /// The same for each `Name`.
+    names: Vec<(u64, String)>,
 }
 
 /// Makes the network available to the programs.
@@ -39,6 +45,9 @@ pub fn start(mut host: Host) {
     NETWORK.with(|network| {
         for &(id, port) in &network.ports {
             host.listen(id, port);
+        }
+        for (id, name) in &network.names {
+            host.add_name(*id, name.clone());
         }
         network.host = Some(host);
     });
@@ -162,6 +171,47 @@ impl Listener {
     }
 }
 
+/// Another name of the board on the local network, which a program wants until it is dropped.
+pub struct Name {
+    id: u64,
+}
+
+impl Drop for Name {
+    fn drop(&mut self) {
+        NETWORK.with(|network| {
+            network.names.retain(|&(id, _)| id != self.id);
+            if let Some(host) = &mut network.host {
+                host.remove_name(self.id);
+            }
+        });
+    }
+}
+
+impl Name {
+    /// It can end in `mdns::DOMAIN` or not. The network is not needed yet.
+    pub fn open(name: &str) -> Result<Self, Error> {
+        let name = name.to_ascii_lowercase();
+        let name = name.strip_suffix(mdns::DOMAIN).unwrap_or(&name);
+        if !mdns::is_name(name) {
+            return Err(Error::Invalid);
+        }
+        NETWORK.with(|network| {
+            if network.names.iter().any(|(_, used)| used == name) {
+                return Err(Error::InUse);
+            }
+            if network.names.len() == MAX_NAMES {
+                return Err(Error::TooMany);
+            }
+            let id = new_id();
+            network.names.push((id, name.into()));
+            if let Some(host) = &mut network.host {
+                host.add_name(id, name.into());
+            }
+            Ok(Self { id })
+        })
+    }
+}
+
 /// Something that `wait_any` watches, and what is wanted from it or can already be done.
 pub struct Watch<'a> {
     pub source: Source<'a>,
@@ -236,10 +286,16 @@ impl Drop for Socket {
 }
 
 impl Socket {
-    /// Waits until the other end accepts it.
-    pub fn open(address: Ipv4Addr, port: u16) -> Result<Self, Error> {
+    /// Does not wait until the other end accepts it. Until then, nothing can be sent.
+    pub fn start(address: Ipv4Addr, port: u16) -> Result<Self, Error> {
         let socket = Self { id: new_id() };
         with_host(|host| host.open(socket.id, (address, port))).ok_or(Error::Unreachable)??;
+        Ok(socket)
+    }
+
+    /// Waits until the other end accepts it.
+    pub fn open(address: Ipv4Addr, port: u16) -> Result<Self, Error> {
+        let socket = Self::start(address, port)?;
         wait(OPEN_WAIT_MS, || {
             socket.check(|connection| match connection {
                 connection if connection.was_refused() => Some(Err(Error::Refused)),
@@ -266,6 +322,12 @@ impl Socket {
     pub fn send_within(&self, data: &[u8], limit_ms: u64) -> Result<usize, Error> {
         wait(limit_ms, || {
             self.check(|connection| {
+                if connection.is_requesting() {
+                    return None;
+                }
+                if connection.was_refused() {
+                    return Some(Err(Error::Refused));
+                }
                 if !connection.is_open() {
                     return Some(Err(Error::Lost));
                 }

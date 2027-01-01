@@ -18,7 +18,7 @@ use core::fmt;
 
 /// Version of the system calls. It goes up when one is added or changes, so that a program that needs
 /// it is not started by an older kernel. Each program carries the one it was built for.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 /// The oldest one that still works. It only goes up when something that programs already use changes or
 /// is removed.
 pub const OLDEST_VERSION: u32 = 1;
@@ -79,8 +79,9 @@ pub const ADDRESS: usize = 14;
 /// Looks up the address of an internet name. x0, x1: name; if it is already an address, it
 /// is returned as it is.
 pub const RESOLVE: usize = 15;
-/// Opens a TCP connection, and waits until the other end accepts it. x0: address; x1: port.
-/// Returns the number.
+/// Opens a TCP connection. x0: address; x1: port; x2: 0 to wait until the other end accepts it, or 1 not to:
+/// `WAIT_ANY` will say `CAN_SEND` when it has accepted or refused it, and then `SEND` tells which. Returns
+/// the number.
 pub const CONNECT: usize = 16;
 /// Sends data. x0: number of a connection; x1, x2: data. Waits until there is room for a
 /// part at least, and returns how many bytes will be sent, which are never more than
@@ -175,7 +176,7 @@ pub const WAIT_ANY: usize = 37;
 /// `RECEIVE` would not wait, as something has arrived or nothing else will. With a port, somebody is
 /// waiting for `ACCEPT`.
 pub const CAN_RECEIVE: u32 = 1 << 16;
-/// `SEND` would not wait, as there is room or the connection has been lost. Not for ports.
+/// `SEND` would not wait, as there is room or the connection has been lost or refused. Not for ports.
 pub const CAN_SEND: u32 = 1 << 17;
 
 /// Gives another name to a file, or takes it to another directory, among those where the program can write.
@@ -192,6 +193,12 @@ pub const FILE_INFO: usize = 41;
 /// Returns how many bytes can still be saved in `/shared`, if x0 is 0, or all those that the card has,
 /// if it is 1. The first time, it takes a moment.
 pub const CARD_SPACE: usize = 42;
+
+/// Gives the board another name on the local network, besides its own. x0, x1: the name, such as
+/// `lamp.local`, or `lamp` alone. Returns a number, and the board answers to the name until `CLOSE` is called
+/// or the program ends. If another device has it, the board waits for it to be free. The error is `InUse` if
+/// another program has asked for it.
+pub const ADD_NAME: usize = 43;
 
 /// Input, without any resistor or with one inside the chip.
 pub const PIN_INPUT: usize = 0;

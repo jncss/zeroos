@@ -4,6 +4,7 @@
 use crate::{
     Random, dhcp,
     dns::{self, Lookup},
+    mdns,
     net::{Config, Host, Notice, Reply, ethernet},
     ntp,
 };
@@ -512,12 +513,30 @@ fn a_board_connects_to_itself() {
         cable.wait(5_000, |_| false);
     }
 
+    // Until it has been accepted, nothing can be sent.
+    let board = &mut cable.boards[0];
+    board.open(310, (address(1), WEB)).unwrap();
+    assert!(!board.owned(310).unwrap().can_send());
+    assert!(cable.wait(5_000, |cable| {
+        cable.boards[0].owned(310).unwrap().can_send()
+    }));
+    assert!(cable.boards[0].owned(310).unwrap().is_open());
+    assert!(cable.boards[0].take(LISTENER, 311));
+    for id in [310, 311] {
+        cable.boards[0].release(id);
+    }
+    cable.wait(5_000, |_| false);
+
     // Where nobody listens, not even the connection itself.
     for port in [WEB + 1, 50_000] {
         for id in 200..300 {
             cable.boards[0].open(id, (address(1), port)).unwrap();
             let was_refused = |cable: &mut Cable| cable.boards[0].owned(id).unwrap().was_refused();
             assert!(cable.wait(5_000, was_refused));
+            assert!(
+                cable.boards[0].owned(id).unwrap().can_send(),
+                "it has to be told"
+            );
             cable.boards[0].release(id);
         }
     }
@@ -534,6 +553,38 @@ fn boards_do_not_share_address_nor_name() {
     let mut names = cable.boards.each_ref().map(|board| board.name().unwrap());
     names.sort();
     assert_eq!(names, ["zeroos-2.local", "zeroos.local"]);
+
+    // Another name that both want, for some program: one has it, and the other waits for it.
+    for board in &mut cable.boards {
+        board.add_name(1, "lamp".into());
+    }
+    let is_lamp = |board: &Host| board.is_own_name("LAMP.local");
+    assert!(cable.wait(5_000, |cable| cable.boards.iter().any(is_lamp)));
+    cable.wait(200_000, |_| false);
+    let with_it = cable.boards.each_ref().map(is_lamp);
+    assert!(with_it[0] != with_it[1]);
+    let count = |cable: &Cable, wanted: fn(&mdns::Event) -> bool| {
+        let is_wanted = |notice: &&Notice| matches!(notice, Notice::OtherName(e) if wanted(e));
+        let all = cable.notices.each_ref();
+        all.map(|notices| notices.iter().filter(is_wanted).count())
+    };
+    let owner = usize::from(with_it[1]);
+    let named =
+        |event: &mdns::Event| matches!(event, mdns::Event::Named(name) if name == "lamp.local");
+    let taken = |event: &mdns::Event| matches!(event, mdns::Event::Taken(..));
+    assert_eq!(count(&cable, named)[owner], 1);
+    assert_eq!(count(&cable, taken)[owner], 0);
+    assert_eq!(count(&cable, named)[1 - owner], 0);
+    assert_eq!(count(&cable, taken)[1 - owner], 1, "it is told once");
+    cable.boards[owner].remove_name(1);
+    assert!(!is_lamp(&cable.boards[owner]));
+    assert!(cable.wait(70_000, |cable| is_lamp(&cable.boards[1 - owner])));
+    // That of the board does not need anything else.
+    let own = cable.boards[0].name().unwrap();
+    cable.boards[0].add_name(2, "zeroos".into());
+    cable.boards[0].remove_name(2);
+    cable.wait(10_000, |_| false);
+    assert_eq!(cable.boards[0].name(), Some(own));
 
     // The same address, starting at the same time: only one of them takes it, and the other says so.
     let mut cable = Cable::new([board(1, 1, "one"), board(2, 1, "two")], 0);

@@ -433,7 +433,9 @@ fn attend_network(adapter: &mut dyn Adapter, zone: Zone) -> Result<(), wifi::Err
                         note!("net", "the board is now at {place}");
                     }
                 }
-                Notice::TimeServer(..) => detail!("net", "{notice}"),
+                Notice::TimeServer(..) | Notice::OtherName(mdns::Event::Named(_)) => {
+                    detail!("net", "{notice}");
+                }
                 notice => warning!("net", "{notice}"),
             }
         }

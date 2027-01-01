@@ -2,7 +2,8 @@
 //!
 //! There is no server: whoever looks for a name asks everybody, and the device that has it
 //! answers. Before using a name, the board asks whether somebody already has it. If so, it adds a
-//! number: `zeroos-2.local`.
+//! number: `zeroos-2.local`. The programs can ask for other names, which do not change: if somebody has
+//! one, the board waits for it.
 //!
 //! It does not send or receive anything: the caller provides the time and the messages.
 
@@ -25,6 +26,8 @@ const TIE_WAIT_MS: u64 = 1_000;
 /// After so many names already taken, it stops trying them in a hurry.
 const HURRIED_NAMES: u32 = 10;
 const TAKEN_WAIT_MS: u64 = 5_000;
+/// Until it tries again one that cannot be changed.
+const RETRY_WAIT_MS: u64 = 60_000;
 /// Times it tells everybody that it has the name.
 const ANNOUNCEMENTS: u32 = 2;
 const ANNOUNCEMENT_WAIT_MS: u64 = 1_000;
@@ -69,7 +72,8 @@ pub fn is_name(name: &str) -> bool {
 pub enum Event {
     /// The board can now be reached by this name.
     Named(String),
-    /// This device already has the name. The second name will be tried.
+    /// This device already has the name. The second name will be tried, which is the same one if it cannot
+    /// be changed.
     Taken(String, Ipv4Addr, String),
 }
 
@@ -85,6 +89,7 @@ enum State {
 pub struct Responder {
     /// The one in the settings, without `DOMAIN`.
     wanted: String,
+    can_change: bool,
     /// The first one is `wanted`, the second one ends in 2, and so on.
     number: u32,
     /// The current one, as it is written in the messages.
@@ -95,14 +100,16 @@ pub struct Responder {
     /// When everybody was last told the address.
     told_at: Option<u64>,
     has_shown_name: bool,
+    has_told_taken: bool,
     event: Option<Event>,
 }
 
 impl Responder {
-    /// `is_name(&name)` must be true.
-    pub fn new(name: String, address: Ipv4Addr) -> Self {
+    /// `is_name(&name)` must be true. With `can_change`, it will be another one if somebody has it.
+    pub fn new(name: String, address: Ipv4Addr, can_change: bool) -> Self {
         let mut responder = Self {
             wanted: name,
+            can_change,
             number: 1,
             encoded: Vec::new(),
             address,
@@ -110,6 +117,7 @@ impl Responder {
             next: 0,
             told_at: None,
             has_shown_name: false,
+            has_told_taken: false,
             event: None,
         };
         responder.encoded = encode(&responder.label());
@@ -119,6 +127,15 @@ impl Responder {
     /// Name of the board, once it is known that nobody else has it.
     pub fn name(&self) -> Option<String> {
         matches!(self.state, State::Owned(_)).then(|| self.full_name())
+    }
+
+    /// Message that tells everybody to forget the name, if it was ours.
+    pub fn farewell(&self) -> Option<Request> {
+        matches!(self.state, State::Owned(1..)).then(|| {
+            let mut message = Writer::new(0, FLAG_RESPONSE | FLAG_AUTHORITY);
+            message.section(ANSWERS, &[self.address_record(0, REPLACE)]);
+            tell(message.content)
+        })
     }
 
     fn full_name(&self) -> String {
@@ -152,6 +169,7 @@ impl Responder {
         if self.state == State::Probing(PROBES) {
             // Nobody has complained.
             self.state = State::Owned(0);
+            self.has_told_taken = false;
             if !mem::replace(&mut self.has_shown_name, true) {
                 self.event = Some(Event::Named(self.full_name()));
             }
@@ -216,6 +234,16 @@ impl Responder {
                     return;
                 }
                 let taken = self.full_name();
+                if !self.can_change {
+                    // It is only told once.
+                    if !mem::replace(&mut self.has_told_taken, true) {
+                        self.event = Some(Event::Taken(taken.clone(), source, taken));
+                    }
+                    self.has_shown_name = false;
+                    self.state = State::Probing(0);
+                    self.next = now + RETRY_WAIT_MS;
+                    return;
+                }
                 self.number += 1;
                 self.encoded = encode(&self.label());
                 self.has_shown_name = false;

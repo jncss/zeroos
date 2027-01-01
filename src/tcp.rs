@@ -46,7 +46,7 @@ const MAX_WAITING: usize = 16 * 1024;
 /// Those of the programs, whoever opened them.
 const MAX_OWNED: usize = 128;
 /// Those waiting for a program to take them, for each port.
-const MAX_PENDING: usize = 8;
+const MAX_PENDING: usize = 32;
 /// From here on, ports are for the connections opened from here.
 pub const FIRST_FREE_PORT: u16 = 0xC000;
 
@@ -440,9 +440,10 @@ impl Connection {
         self.received() > 0 || self.is_finished || self.is_over()
     }
 
-    /// Whether there is room for something, or there is no point in waiting for it.
+    /// Whether there is room for something, or there is no point in waiting for it. Not until the other end
+    /// has accepted the connection.
     pub fn can_send(&self) -> bool {
-        self.room() > 0 || !self.is_open()
+        !self.is_requesting() && (self.room() > 0 || !self.is_open())
     }
 
     /// Takes the first bytes received, up to `size`, and makes room for more.

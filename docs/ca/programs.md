@@ -232,7 +232,7 @@ Els programes també poden ser servidors:
     let (address, port) = connection.remote()?;
 
 El port continua obert quan la Wi-Fi es perd i torna, i queda lliure quan el programa acaba. Fins a
-8 connexions poden esperar que les acceptin; les següents ho han de tornar a provar.
+32 connexions poden esperar que les acceptin; les següents ho han de tornar a provar.
 
 Així, cadascuna espera que acabi l'anterior. Per atendre'n moltes alhora, fins a 50, hi ha `Server`:
 
@@ -256,7 +256,20 @@ llisten i diuen d'on ve cadascun.
 
 Per a qualsevol altra cosa, com atendre clients i una connexió amb un altre servidor en el mateix
 programa, `net::wait_any` espera unes quantes connexions i ports, i diu què es pot fer amb cadascun;
-i `send_some` envia només el que hi cap sense esperar. Per a pàgines web, la biblioteca ja ho fa:
+`send_some` envia només el que hi cap sense esperar; i `Connection::start` comença una connexió sense
+esperar que l'altra banda respongui: `wait_any` diu quan s'hi pot enviar alguna cosa.
+
+Un servidor també pot tenir un nom propi, perquè la gent no n'hagi de recordar el port ni el dels
+altres: amb `net::Name`, la placa també respon a aquell nom a la xarxa local mentre el programa el
+conserva.
+
+    use programs::net::Name;
+
+    let name = Name::open("lamp")?;                 // http://lamp.local
+
+Si ja el té un altre aparell, el registre ho diu, i es torna a provar cada minut.
+
+Per a pàgines web, la biblioteca ja ho fa:
 
     use programs::web::{Answer, Server};
 
@@ -376,7 +389,7 @@ ha un d'obert aquests pins no es poden fer servir per a res més. En cada transf
 
 Tot això es fa amb crides al kernel, descrites a `programs/src/abi.rs`. Els límits són:
 
-- 255 programes en marxa, i 64 fitxers, carpetes, programes, connexions, ports,
+- 255 programes en marxa, i 64 fitxers, carpetes, programes, connexions, ports, noms,
   pins o aparells I2C o SPI oberts per cadascun. Entre tots, 128 connexions.
 - 64 KiB de pila per programa.
 - Tota la memòria lliure menys 32 MiB, que queden reservats per al kernel. Cada zona fa

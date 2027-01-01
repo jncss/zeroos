@@ -232,7 +232,7 @@ Programs can also be servers:
     let (address, port) = connection.remote()?;
 
 The port goes on when the Wi-Fi is lost and comes back, and it is free again when the program ends.
-Up to 8 connections can wait to be accepted; the next ones have to try again.
+Up to 32 connections can wait to be accepted; the next ones have to try again.
 
 Like this, each one waits for the one before to finish. To attend to many at once, up to 50, there
 is `Server`:
@@ -257,8 +257,20 @@ client, list them and tell where each one comes from.
 
 For anything else, such as attending to clients and to a connection with another server in the same
 program, `net::wait_any` waits for several connections and ports, and tells what can be done with
-each one; and `send_some` sends only what fits without waiting. For web pages, the library already
-does it:
+each one; `send_some` sends only what fits without waiting; and `Connection::start` begins a
+connection without waiting for the other end to answer: `wait_any` tells when something can be sent.
+
+A server can also have a name of its own, so that people do not have to remember its port nor that
+of others: with `net::Name`, the board answers to that name too in the local network while the
+program keeps it.
+
+    use programs::net::Name;
+
+    let name = Name::open("lamp")?;                 // http://lamp.local
+
+If another device already has it, the log says so, and it is tried again every minute.
+
+For web pages, the library already does it:
 
     use programs::web::{Answer, Server};
 
@@ -377,7 +389,7 @@ tells whether the device is there: if it is not, what is read has no meaning.
 
 All this is done with system calls, described in `programs/src/abi.rs`. The limits are:
 
-- 255 running programs, and 64 open files, directories, programs, connections, ports, pins,
+- 255 running programs, and 64 open files, directories, programs, connections, ports, names, pins,
   or I2C or SPI devices for each of them. All of them together, 128 connections.
 - 64 KiB of stack per program.
 - All the free memory except 32 MiB, which are reserved for the kernel. Each region is at most

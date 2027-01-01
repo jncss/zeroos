@@ -232,7 +232,7 @@ Los programas también pueden ser servidores:
     let (address, port) = connection.remote()?;
 
 El puerto sigue abierto cuando la Wi-Fi se pierde y vuelve, y queda libre cuando el programa acaba.
-Hasta 8 conexiones pueden esperar a que las acepten; las siguientes tienen que volver a probar.
+Hasta 32 conexiones pueden esperar a que las acepten; las siguientes tienen que volver a probar.
 
 Así, cada una espera a que acabe la anterior. Para atender muchas a la vez, hasta 50, está `Server`:
 
@@ -256,7 +256,20 @@ cliente, los listan y dicen de dónde viene cada uno.
 
 Para cualquier otra cosa, como atender clientes y una conexión con otro servidor en el mismo
 programa, `net::wait_any` espera varias conexiones y puertos, y dice qué se puede hacer con cada
-uno; y `send_some` envía solo lo que cabe sin esperar. Para páginas web, la biblioteca ya lo hace:
+uno; `send_some` envía solo lo que cabe sin esperar; y `Connection::start` empieza una conexión sin
+esperar a que el otro extremo responda: `wait_any` dice cuándo se le puede enviar algo.
+
+Un servidor también puede tener un nombre propio, para que la gente no tenga que recordar su puerto
+ni el de los demás: con `net::Name`, la placa también responde a ese nombre en la red local mientras
+el programa lo conserva.
+
+    use programs::net::Name;
+
+    let name = Name::open("lamp")?;                 // http://lamp.local
+
+Si ya lo tiene otro aparato, el registro lo dice, y se vuelve a probar cada minuto.
+
+Para páginas web, la biblioteca ya lo hace:
 
     use programs::web::{Answer, Server};
 
@@ -377,7 +390,7 @@ está: si no está, lo que se lee no significa nada.
 Todo esto se hace con llamadas al kernel, descritas en `programs/src/abi.rs`. Los límites
 son:
 
-- 255 programas en marcha, y 64 archivos, carpetas, programas, conexiones, puertos,
+- 255 programas en marcha, y 64 archivos, carpetas, programas, conexiones, puertos, nombres,
   pines o aparatos I2C o SPI abiertos por cada uno. Entre todos, 128 conexiones.
 - 64 KiB de pila por programa.
 - Toda la memoria libre menos 32 MiB, que quedan reservados para el kernel. Cada zona mide como

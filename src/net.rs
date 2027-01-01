@@ -100,6 +100,8 @@ pub enum Notice {
     Address(Config),
     FixedAddress(Config),
     Name(mdns::Event),
+    /// The same, for a name that a program has asked for.
+    OtherName(mdns::Event),
     /// The device with this Ethernet address already has the fixed address.
     AddressTaken(Ipv4Addr, [u8; 6]),
     AddressLost,
@@ -126,6 +128,14 @@ impl fmt::Display for Notice {
             Notice::Name(mdns::Event::Taken(name, address, next)) => write!(
                 f,
                 "another device already has the name {name} ({address}); trying {next}"
+            ),
+            Notice::OtherName(mdns::Event::Named(name)) => {
+                write!(f, "name {name}, for a program")
+            }
+            Notice::OtherName(mdns::Event::Taken(name, address, _)) => write!(
+                f,
+                "another device already has the name {name} ({address}), which a program wants; \
+                 still trying"
             ),
             Notice::AddressLost => write!(f, "the IP address has expired; asking for another one"),
             Notice::NoAddress(frames) => write!(
@@ -169,6 +179,15 @@ struct Neighbor {
     expires_at: u64,
 }
 
+/// Another name for the board, while a program wants it.
+struct OtherName {
+    id: u64,
+    /// Without `mdns::DOMAIN`.
+    name: String,
+    /// While it has an address.
+    responder: Option<mdns::Responder>,
+}
+
 pub struct Host {
     mac: [u8; 6],
     random: fn() -> u64,
@@ -184,6 +203,7 @@ pub struct Host {
     /// While it has an address.
     clock: Option<ntp::Client>,
     responder: Option<mdns::Responder>,
+    other_names: Vec<OtherName>,
     has_time_server: bool,
     has_time_warning: bool,
     searches: Vec<Search>,
@@ -226,6 +246,7 @@ impl Host {
             waiting: VecDeque::new(),
             clock: None,
             responder: None,
+            other_names: Vec::new(),
             has_time_server: false,
             has_time_warning: false,
             searches: Vec::new(),
@@ -245,12 +266,51 @@ impl Host {
             Addressing::Fixed { next, .. } => *next,
         };
         let clock = self.clock.as_ref().map(ntp::Client::deadline);
-        let name = self.responder.as_ref().map(mdns::Responder::deadline);
+        let names = self.responders().map(mdns::Responder::deadline).min();
         address
             .min(clock.unwrap_or(u64::MAX))
-            .min(name.unwrap_or(u64::MAX))
+            .min(names.unwrap_or(u64::MAX))
             .min(self.connections.deadline())
             .min(self.search_deadline())
+    }
+
+    fn responders(&self) -> impl Iterator<Item = &mdns::Responder> {
+        let others = self.other_names.iter();
+        let others = others.filter_map(|other| other.responder.as_ref());
+        self.responder.iter().chain(others)
+    }
+
+    fn responders_mut(&mut self) -> impl Iterator<Item = &mut mdns::Responder> {
+        let others = self.other_names.iter_mut();
+        let others = others.filter_map(|other| other.responder.as_mut());
+        self.responder.iter_mut().chain(others)
+    }
+
+    /// Answers to another name too, for which `mdns::is_name` must be true, until `remove_name` is
+    /// called, even if the address changes. It will be called `id`: it must not be in use.
+    pub fn add_name(&mut self, id: u64, name: String) {
+        // That of the board is already answered.
+        if name.eq_ignore_ascii_case(&self.name) {
+            return;
+        }
+        let address = self.address();
+        self.other_names.push(OtherName {
+            id,
+            responder: address.map(|address| mdns::Responder::new(name.clone(), address, false)),
+            name,
+        });
+    }
+
+    pub fn remove_name(&mut self, id: u64) {
+        let mut names = self.other_names.iter();
+        let Some(index) = names.position(|other| other.id == id) else {
+            return;
+        };
+        let other = self.other_names.remove(index);
+        if let Some(message) = other.responder.and_then(|responder| responder.farewell()) {
+            // It is for everybody: the time is only for those whose Ethernet address has to be known.
+            self.send_request(&message, 0);
+        }
     }
 
     fn search_deadline(&self) -> u64 {
@@ -376,10 +436,11 @@ impl Host {
             Some(Err(failure)) => self.receive_time(ntp::Outcome::Failed(failure)),
             None => {}
         }
-        if let Some(request) = self.responder.as_mut().and_then(|name| name.poll(now)) {
+        let requests = self.responders_mut().filter_map(|name| name.poll(now));
+        for request in requests.collect::<Vec<_>>() {
             self.send_request(&request, now);
         }
-        self.take_name_event();
+        self.take_name_events();
         let mut requests = Vec::new();
         for search in &mut self.searches {
             if search.result.is_none() {
@@ -398,12 +459,15 @@ impl Host {
         }
     }
 
-    fn take_name_event(&mut self) {
+    fn take_name_events(&mut self) {
         let event = self
             .responder
             .as_mut()
             .and_then(mdns::Responder::take_event);
         self.notices.extend(event.map(Notice::Name));
+        let others = self.other_names.iter_mut();
+        let events = others.filter_map(|other| other.responder.as_mut()?.take_event());
+        self.notices.extend(events.map(Notice::OtherName));
     }
 
     fn send_segment(&mut self, destination: Ipv4Addr, mut segment: Vec<u8>, now: u64) {
@@ -561,8 +625,9 @@ impl Host {
 
     /// Whether a name is that of the board itself.
     pub fn is_own_name(&self, name: &str) -> bool {
-        let is_same = |own: &str| own.eq_ignore_ascii_case(name);
-        is_same("localhost") || self.name().is_some_and(|own| is_same(&own))
+        let is_same = |own: String| own.eq_ignore_ascii_case(name);
+        name.eq_ignore_ascii_case("localhost")
+            || self.responders().filter_map(|own| own.name()).any(is_same)
     }
 
     /// The address in use, with those of the network.
@@ -587,6 +652,9 @@ impl Host {
         self.waiting.clear();
         self.clock = None;
         self.responder = None;
+        for other in &mut self.other_names {
+            other.responder = None;
+        }
         self.searches.clear();
         self.connections.clear();
         let Some(config) = self.config() else {
@@ -604,7 +672,17 @@ impl Host {
             name_server,
             self.random,
         ));
-        self.responder = Some(mdns::Responder::new(self.name.clone(), config.address));
+        let new = |name: &String, can_change| {
+            Some(mdns::Responder::new(
+                name.clone(),
+                config.address,
+                can_change,
+            ))
+        };
+        self.responder = new(&self.name, true);
+        for other in &mut self.other_names {
+            other.responder = new(&other.name, false);
+        }
     }
 
     /// Answers whoever asks who has our address, and checks whether somebody already has
@@ -735,11 +813,12 @@ impl Host {
         if !is_for_us || !is_near || source == config.address {
             return;
         }
-        let responder = self.responder.as_mut();
-        if let Some(answer) = responder.and_then(|name| name.receive(message, now)) {
+        let answers = self.responders_mut();
+        let answers = answers.filter_map(|name| name.receive(message, now));
+        for answer in answers.collect::<Vec<_>>() {
             self.send_request(&answer, now);
         }
-        self.take_name_event();
+        self.take_name_events();
     }
 
     fn receive_reply(&mut self, reply: &Reply, now: u64) {

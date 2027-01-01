@@ -11,7 +11,7 @@ use crate::{
     pins::Pin,
     programs, pwm, random, sched,
     settings::{self, Permissions},
-    socket::{self, Listener, Socket, Source, Watch},
+    socket::{self, Listener, Name, Socket, Source, Watch},
     space::{self, AddressSpace, USER},
     spi, timer, trial,
 };
@@ -310,6 +310,8 @@ enum Handle {
     Child(Arc<AtomicUsize>),
     Connection(Socket),
     Port(Listener),
+    /// It is only kept so that it is dropped with the program.
+    Name(#[expect(dead_code)] Name),
     Pin(Pin),
     I2c(i2c::Device),
     Spi(spi::Device),
@@ -454,7 +456,9 @@ impl Running<'_> {
         [a, b, c, d]: [usize; 4],
     ) -> Result<usize, abi::Error> {
         let is_allowed = match number {
-            abi::ADDRESS | abi::RESOLVE | abi::CONNECT | abi::LISTEN => self.permissions.network,
+            abi::ADDRESS | abi::RESOLVE | abi::CONNECT | abi::LISTEN | abi::ADD_NAME => {
+                self.permissions.network
+            }
             abi::OPEN_PIN | abi::OPEN_PWM | abi::OPEN_I2C | abi::OPEN_SPI => self.permissions.pins,
             // For files, see `Folder`. The others need the number of something already open.
             _ => true,
@@ -594,9 +598,10 @@ impl Running<'_> {
             abi::CONNECT => {
                 let address = u32::try_from(a).map_err(|_| abi::Error::Invalid)?;
                 let port = u16::try_from(b).map_err(|_| abi::Error::Invalid)?;
-                check(port != 0)?;
+                check(port != 0 && c <= 1)?;
+                let open = if c == 1 { Socket::start } else { Socket::open };
                 self.open(|_| {
-                    let socket = Socket::open(Ipv4Addr::from_bits(address), port)?;
+                    let socket = open(Ipv4Addr::from_bits(address), port)?;
                     Ok(Handle::Connection(socket))
                 })
             }
@@ -629,6 +634,10 @@ impl Running<'_> {
             abi::REMOTE => {
                 let (address, port) = self.connection(a)?.remote()?;
                 Ok(usize::from(port) << 32 | address.to_bits() as usize)
+            }
+            abi::ADD_NAME => {
+                let name = read_text(space, a, b)?;
+                self.open(|_| Ok(Handle::Name(Name::open(&name)?)))
             }
             abi::WAIT_ANY => self.wait_any(space, a, b, c.min(MAX_WAIT_MS) as u64),
 

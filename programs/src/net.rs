@@ -106,6 +106,22 @@ impl Listener {
     }
 }
 
+/// Another name for the board on the local network, such as `lamp.local`, until it is dropped. If another
+/// device has it, the board waits for it to be free, and says so in its messages.
+pub struct Name {
+    _handle: Handle,
+}
+
+impl Name {
+    /// The error is `Error::InUse` if another program has asked for it.
+    pub fn open(name: &str) -> Result<Self, Error> {
+        let number = call(abi::ADD_NAME, [name.as_ptr() as usize, name.len(), 0, 0])?;
+        Ok(Self {
+            _handle: Handle(number),
+        })
+    }
+}
+
 /// TCP connection. When it is dropped, it ends once everything has been sent.
 pub struct Connection {
     handle: Handle,
@@ -118,6 +134,14 @@ impl Connection {
     pub fn open(server: &str, port: u16) -> Result<Self, Error> {
         let address = resolve(server)?.to_bits() as usize;
         call(abi::CONNECT, [address, port.into(), 0, 0]).map(Self::new)
+    }
+
+    /// The same, without waiting for the other end to accept it: `Watch::send` tells when it has answered.
+    /// Then `send_some` fails with `Error::Refused` if it did not want the connection, or with `Error::Lost`
+    /// if it did not say anything for a long time. Until then, it sends nothing.
+    pub fn start(server: Ipv4Addr, port: u16) -> Result<Self, Error> {
+        let address = server.to_bits() as usize;
+        call(abi::CONNECT, [address, port.into(), 1, 0]).map(Self::new)
     }
 
     fn new(number: usize) -> Self {

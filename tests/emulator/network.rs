@@ -25,7 +25,7 @@ const INSIDE: &str = r#"
 #![no_main]
 extern crate alloc;
 use alloc::vec::Vec;
-use programs::{Error, http::Request, net::Connection, println, sleep_ms};
+use programs::{Error, http::Request, net::{self, Connection, Ipv4Addr, Name, Watch}, println, sleep_ms};
 
 programs::program!(main);
 
@@ -59,6 +59,25 @@ fn main() -> Result<(), Error> {
         println!("{name}: {} bytes back from {address}, and the web says {}", back.len(), answer.status);
     }
     println!("nobody at 8084: {:?}", Connection::open("localhost", 8084).err().ok_or(Error::Invalid)?);
+
+    // Another name, and connections that are not waited for.
+    let name = Name::open("lamp.local")?;
+    assert_eq!(Name::open("LAMP").err(), Some(Error::InUse));
+    assert_eq!(Name::open("lamp.home").err(), Some(Error::Invalid));
+    while net::resolve("lamp.local") != Ok(Ipv4Addr::LOCALHOST) {
+        sleep_ms(100);
+    }
+    let mut open = Connection::start(Ipv4Addr::LOCALHOST, 8081)?;
+    let mut closed = Connection::start(Ipv4Addr::LOCALHOST, 8084)?;
+    let answers = [&open, &closed].map(|connection| {
+        net::wait_any(&[Watch::send(connection)], 5_000).is_ok_and(|ready| ready[0].send)
+    });
+    assert_eq!(answers, [true; 2]);
+    assert_eq!(open.send_some(b"hello"), Ok(5));
+    assert_eq!(closed.send_some(b"hello"), Err(Error::Refused));
+    drop(name);
+    assert!(Name::open("lamp").is_ok());
+    println!("the other name and the connections are right");
     Ok(())
 }
 "#;
@@ -110,6 +129,12 @@ pub fn programs(directory: &str) -> Check {
         board.wait(20, "inside |", &text)?;
     }
     board.wait(20, "inside |", "nobody at 8084: Refused")?;
+    board.wait(20, "net", "name lamp.local, for a program")?;
+    board.wait(
+        20,
+        "inside |",
+        "the other name and the connections are right",
+    )?;
 
     let web = router.address(8080);
     expect_in(&get(&web, "GET", "/")?, "The count is 0")?;
