@@ -43,8 +43,10 @@ There is only one in `programs`: `hello`, the smallest one, which prints "Hello,
 | `mqtt`      | The board in Home Assistant, with a switch for its green LED          |
 | `blink`     | The green LED of the board: makes it blink                            |
 | `led`       | Outputs: makes a LED blink, on GPIO 17                                |
+| `pwm`       | PWM: dims a LED, on GPIO 18                                           |
 | `button`    | Inputs: tells when a button is pressed, on GPIO 27                    |
 | `i2c`       | I2C: looks for the devices that are connected                         |
+| `spi`       | SPI: checks the bus, with a wire between GPIO 10 and 9                |
 
 On the card, the examples are in the `examples` directory, where they are not started. Next to each one
 there is its source, such as `web.rs`, which can be read in "Files" on the
@@ -217,6 +219,20 @@ for fast signals.
 **The pins work at 3.3 V: 5 V damage the board.** Each output gives 16 mA at most, so a LED needs
 a resistor, of 330 ohms for example, and a motor or a relay cannot be connected directly.
 
+To dim a LED or move a servo, the chip can make a pin go up and down by itself (PWM), much faster and
+more precisely than a program:
+
+    use programs::pin::Pwm;
+
+    let mut led = Pwm::open(18, 1000)?;             // GPIO 18, 1000 times per second
+    led.set_percent(25)?;
+    let mut servo = Pwm::open(13, 50)?;             // a servo: 50 times per second
+    servo.set_pulse_us(1500)?;                      // 1.5 ms each time: the middle
+
+Only GPIO 12, 13, 18 and 19 can do it, and two at most: 12 and 18 share a channel, and so do 13 and
+19. It starts low, and goes from 1 to 100,000 times per second. A servo needs its own 5 V supply, with its
+GND joined to that of the board: only the signal goes to the pin.
+
 Sensors, small screens and other devices can be connected through I2C, with two wires that all
 of them share:
 
@@ -235,10 +251,27 @@ pins cannot be used for anything else. Up to 4096 bytes can be sent or read at o
 or at 400 kHz with `Device::open_fast`. Devices that hold the clock to ask for time may not work
 well, because of a fault in the chip of the board.
 
+Many screens and faster sensors use SPI:
+
+    use programs::spi::Device;
+
+    let mut sensor = Device::open(0, 1_000_000, 0)?; // device 0, at 1 MHz, mode 0
+    let mut value = [0; 2];
+    sensor.write_read(&[0x80], &mut value)?;        // sends 0x80, and reads the answer
+    sensor.write(&[1, 0x60])?;                      // only sends
+    sensor.transfer(&mut data)?;                    // sends, and receives at once
+
+MOSI goes to GPIO 10, MISO to GPIO 9 and SCLK to GPIO 11. The wire that chooses the device (CS or CE)
+goes to GPIO 8 for device 0, or to GPIO 7 for device 1. They have to work at 3.3 V. The speed, from
+100 kHz to 50 MHz, and the mode, from 0 to 3, are in the documentation of the device. Each one is only
+for one program at a time, and while one is open those pins cannot be used for anything else. Up to
+4096 bytes can go in each transfer: an image for a screen has to be sent in pieces. With SPI, nothing
+tells whether the device is there: if it is not, what is read has no meaning.
+
 All this is done with system calls, described in `programs/src/abi.rs`. The limits are:
 
-- 255 running programs, and 16 open files, directories, programs, connections, ports, pins
-  or I2C devices for each of them. All of them together, 32 connections.
+- 255 running programs, and 16 open files, directories, programs, connections, ports, pins,
+  or I2C or SPI devices for each of them. All of them together, 32 connections.
 - 64 KiB of stack per program.
 - All the free memory except 32 MiB, which are reserved for the kernel. Each region is at most
   128 MiB, and takes up a power of two.

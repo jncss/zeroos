@@ -49,7 +49,17 @@ test = false
 bench = false
 
 [[bin]]
+name = "pwm"
+test = false
+bench = false
+
+[[bin]]
 name = "server"
+test = false
+bench = false
+
+[[bin]]
+name = "spi"
 test = false
 bench = false
 

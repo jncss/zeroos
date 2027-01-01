@@ -24,7 +24,7 @@ type Check = Result<(), String>;
 /// A test: its name and what it does with a directory for its files.
 type Test = (&'static str, fn(&str) -> Check);
 
-const TESTS: [Test; 5] = [
+const TESTS: [Test; 6] = [
     ("programs run, fail alone and keep their files", programs),
     (
         "programs made outside the project run, unless they are for another version",
@@ -34,6 +34,7 @@ const TESTS: [Test; 5] = [
         "wrong settings are told and do not stop the board",
         wrong_settings,
     ),
+    ("programs use the SPI bus", spi),
     ("the serial port has colours if they are asked for", colors),
     ("without a card, the kernel starts", no_card),
 ];
@@ -118,6 +119,17 @@ fn programs(directory: &str) -> Check {
         Some(part) => Err(format!("the log does not have {part:?}:\n{log}")),
         None => Ok(()),
     }
+}
+
+fn spi(directory: &str) -> Check {
+    let card = new_card(directory, "programs.startup=spi\n");
+    copy(&card, "build/examples/spi.elf", "programs/spi.elf");
+    let mut board = Board::start(directory, "board", Some(&card));
+    // There is nothing connected: what matters is that the transfer ends. There is no test for PWM,
+    // as QEMU does not have it.
+    board.wait(30, "spi |", "It has not come back")?;
+    board.wait(10, "spi", "ended with code 0")?;
+    board.expect_not("FATAL ")
 }
 
 fn outside(directory: &str) -> Check {

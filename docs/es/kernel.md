@@ -112,6 +112,8 @@ El kernel arranca directamente sobre el hardware, sin ningún otro sistema debaj
 | `src/gpio.rs`      | Pines y LED                                                  |
 | `src/pins.rs`      | Pines del conector para los programas                        |
 | `src/i2c.rs`       | Aparatos I2C para los programas                              |
+| `src/spi.rs`       | Aparatos SPI para los programas                              |
+| `src/pwm.rs`       | Pines que suben y bajan solos (PWM)                          |
 | `src/mailbox.rs`   | Peticiones al firmware de la GPU                             |
 | `src/mmio.rs`      | Acceso a los registros del chip                              |
 | `sd/config.txt`    | Configuración del firmware                                   |

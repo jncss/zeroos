@@ -9,9 +9,8 @@ stands power cuts, hangs and bad updates.
 | #  | Suggestion                                              | What for                    | Size   |
 | -- | ------------------------------------------------------- | --------------------------- | ------ |
 | 1  | [Automatic tests](#1-automatic-tests) (started)         | Changing things without fear | Medium |
-| 2  | [PWM and SPI](#2-pwm-and-spi)                           | More devices                | Medium |
-| 3  | [HTTPS for the programs](#3-https-for-the-programs)     | Services on the internet    | Large  |
-| 4  | [Permissions for each program](#4-permissions-for-each-program) | Security            | Medium |
+| 2  | [HTTPS for the programs](#2-https-for-the-programs)     | Services on the internet    | Large  |
+| 3  | [Permissions for each program](#3-permissions-for-each-program) | Security            | Medium |
 
 They are in the order in which I would do them. The first one protects everything else. HTTPS is the
 one that opens the most doors, but also the longest.
@@ -29,12 +28,7 @@ act as servers.
 
 ## Using it every day
 
-### 2. PWM and SPI
-
-Programs have pins and I2C. With PWM they could also dim a LED or move a servo, and with SPI, use
-many small screens and faster sensors.
-
-### 3. HTTPS for the programs
+### 2. HTTPS for the programs
 
 The greatest limitation: almost no service on the internet accepts connections without encryption.
 
@@ -45,7 +39,7 @@ the kernel would not grow.
 
 ## Security
 
-### 4. Permissions for each program
+### 3. Permissions for each program
 
 Any program can use the network and the pins, and read almost the whole card, except the settings
 and `system`. The section "Programs" of the page could have a choice for each one: network, pins, files
@@ -61,4 +55,6 @@ These work in the emulator, or have only been checked in part:
 - "Full screen" in the console of the page.
 - MQTT: the client and the example have only been tried on the computer, with a Mosquitto server and
   without Home Assistant.
+- PWM, which the emulator does not have: only with a made-up chip. And SPI, which has only been tried
+  without any device.
 - A Zero 2 W with the 43436S Wi-Fi chip.

@@ -42,8 +42,10 @@ ha un de breu per a cada cosa que poden fer els programes:
 | `mqtt`      | La placa a Home Assistant, amb un interruptor per al LED verd         |
 | `blink`     | El LED verd de la placa: hi fa pampallugues                           |
 | `led`       | Sortides: fa pampallugues amb un LED, al GPIO 17                      |
+| `pwm`       | PWM: regula la llum d'un LED, al GPIO 18                              |
 | `button`    | Entrades: avisa quan es prem un botó, al GPIO 27                      |
 | `i2c`       | I2C: busca els aparells connectats                                    |
+| `spi`       | SPI: comprova el bus, amb un fil entre els GPIO 10 i 9                |
 
 A la targeta, els exemples són a la carpeta `examples`, on no s'engeguen. Al costat de cadascun hi
 ha el codi font, com `web.rs`, que es pot llegir a "Files" de la
@@ -218,6 +220,20 @@ serveix per a senyals ràpids.
 necessita una resistència, per exemple de 330 ohms, i un motor o un relé no s'hi poden connectar
 directament.
 
+Per regular la llum d'un LED o moure un servo, el xip pot fer pujar i baixar un pin tot sol (PWM), molt
+més de pressa i amb més precisió que un programa:
+
+    use programs::pin::Pwm;
+
+    let mut led = Pwm::open(18, 1000)?;             // GPIO 18, 1000 vegades per segon
+    led.set_percent(25)?;
+    let mut servo = Pwm::open(13, 50)?;             // un servo: 50 vegades per segon
+    servo.set_pulse_us(1500)?;                      // 1,5 ms cada vegada: al mig
+
+Només ho poden fer els GPIO 12, 13, 18 i 19, i dos com a màxim: el 12 i el 18 comparteixen un canal, i el
+13 i el 19 també. Comença a nivell baix, i va d'1 a 100.000 vegades per segon. Un servo necessita una
+alimentació pròpia de 5 V, amb el GND unit al de la placa: al pin només hi va el senyal.
+
 Els sensors, les pantalles petites i altres aparells es poden connectar per I2C, amb dos fils que
 comparteixen tots:
 
@@ -236,10 +252,27 @@ poden fer servir per a res més. Es poden enviar o llegir fins a 4096 bytes de c
 400 kHz amb `Device::open_fast`. Els aparells que aguanten el rellotge per demanar temps potser no
 funcionen bé, per un defecte del xip de la placa.
 
+Moltes pantalles i els sensors més ràpids fan servir SPI:
+
+    use programs::spi::Device;
+
+    let mut sensor = Device::open(0, 1_000_000, 0)?; // aparell 0, a 1 MHz, mode 0
+    let mut value = [0; 2];
+    sensor.write_read(&[0x80], &mut value)?;        // envia 0x80, i llegeix la resposta
+    sensor.write(&[1, 0x60])?;                      // només envia
+    sensor.transfer(&mut data)?;                    // envia i rep alhora
+
+MOSI va al GPIO 10, MISO al GPIO 9 i SCLK al GPIO 11. El fil que tria l'aparell (CS o CE) va al GPIO 8 per a
+l'aparell 0, o al GPIO 7 per a l'aparell 1. Han de funcionar a 3,3 V. La velocitat, de 100 kHz a 50 MHz, i el
+mode, de 0 a 3, són a la documentació de l'aparell. Cadascun només és d'un programa alhora, i mentre n'hi
+ha un d'obert aquests pins no es poden fer servir per a res més. En cada transferència hi caben fins a
+4096 bytes: la imatge d'una pantalla s'ha d'enviar a trossos. Amb SPI res no diu si l'aparell hi és: si no hi
+és, el que es llegeix no vol dir res.
+
 Tot això es fa amb crides al kernel, descrites a `programs/src/abi.rs`. Els límits són:
 
 - 255 programes en marxa, i 16 fitxers, carpetes, programes, connexions, ports,
-  pins o aparells I2C oberts per cadascun. Entre tots, 32 connexions.
+  pins o aparells I2C o SPI oberts per cadascun. Entre tots, 32 connexions.
 - 64 KiB de pila per programa.
 - Tota la memòria lliure menys 32 MiB, que queden reservats per al kernel. Cada zona fa
   com a molt 128 MiB, i ocupa una potència de dos.

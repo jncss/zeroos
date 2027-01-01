@@ -11,7 +11,7 @@ a keyboard.
 
 - **Programs.** It runs those on the card at once, on the four cores, each one in its own memory: one
   that fails does not affect the others, and is started again. They are written in Rust, with a
-  library for files, network, web pages, pins, I2C, and date and time, and there is a short example of
+  library for files, network, web pages, pins, I2C, SPI, and date and time, and there is a short example of
   each thing.
 - **Administration page.** The state of the board, programs, files, Wi-Fi, settings, updates and
   logs, from any browser, with a user and a password.
@@ -82,18 +82,18 @@ The card is laid out like this:
 
 ## Documentation
 
-| Subject                                          | What is there                                                                      |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| [Programs](docs/en/programs.md)                  | Starting them, writing them, and what they can do: files, network, pins, I2C, time |
-| [Programs of your own](docs/en/projects.md)      | Making them with VSCode, without this project, and for several boards              |
-| [Administration page](docs/en/administration.md) | The web page, section by section, and how it is protected                          |
-| [Schedule](docs/en/schedule.md)                  | What the board does by itself at certain times                                     |
-| [From the computer](docs/en/computer.md)         | Everything that can be done with `make`: updates, programs, files, settings, logs  |
-| [Log](docs/en/log.md)                            | The messages, what is saved on the card, and the serial port                       |
-| [All the settings](docs/en/settings.md)          | What can be written in `settings.txt`                                              |
-| [Network](docs/en/network.md)                    | Wi-Fi, name, address, time, and what programs can do with them                     |
-| [Building and testing](docs/en/building.md)      | The `make` commands, the emulator and the tests                                    |
-| [Inside the kernel](docs/en/kernel.md)           | How it works inside, and what each source file does                                |
+| Subject                                          | What is there                                                                           |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| [Programs](docs/en/programs.md)                  | Starting them, writing them, and what they can do: files, network, pins, I2C, SPI, time |
+| [Programs of your own](docs/en/projects.md)      | Making them with VSCode, without this project, and for several boards                   |
+| [Administration page](docs/en/administration.md) | The web page, section by section, and how it is protected                               |
+| [Schedule](docs/en/schedule.md)                  | What the board does by itself at certain times                                          |
+| [From the computer](docs/en/computer.md)         | Everything that can be done with `make`: updates, programs, files, settings, logs       |
+| [Log](docs/en/log.md)                            | The messages, what is saved on the card, and the serial port                            |
+| [All the settings](docs/en/settings.md)          | What can be written in `settings.txt`                                                   |
+| [Network](docs/en/network.md)                    | Wi-Fi, name, address, time, and what programs can do with them                          |
+| [Building and testing](docs/en/building.md)      | The `make` commands, the emulator and the tests                                         |
+| [Inside the kernel](docs/en/kernel.md)           | How it works inside, and what each source file does                                     |
 
 ## License
 

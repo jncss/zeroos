@@ -10,14 +10,14 @@
 //! write. A program that is not in `/programs` uses the one of the program that starts it. Some
 //! paths cannot be used: see `Error::Forbidden`.
 //!
-//! Files, directories, started programs, connections, ports, pins and I2C devices are identified by
-//! a number given by the kernel, which is valid until `CLOSE` is called or the program ends.
+//! Files, directories, started programs, connections, ports, pins, and I2C and SPI devices are
+//! identified by a number given by the kernel, which is valid until `CLOSE` is called or the program ends.
 
 use core::fmt;
 
 /// Version of the system calls. It goes up when one is added or changes, so that a program that needs
 /// it is not started by an older kernel. Each program carries the one it was built for.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// The oldest one that still works. It only goes up when something that programs already use changes or
 /// is removed.
 pub const OLDEST_VERSION: u32 = 1;
@@ -138,6 +138,26 @@ pub const I2C_STANDARD: usize = 0;
 pub const I2C_FAST: usize = 1;
 pub const MAX_TRANSFER: usize = 4096;
 pub const MAX_REQUEST: usize = 15;
+
+/// Reserves a device connected through SPI. x0: 0 or 1, which are chosen with GPIO 8 and 7; x1:
+/// highest frequency, in Hz, from `MIN_SPI_FREQUENCY` to `MAX_SPI_FREQUENCY`; x2: mode, from 0 to 3.
+/// Returns the number. That pin and GPIO 9, 10 and 11 cannot be used for anything else meanwhile.
+pub const OPEN_SPI: usize = 32;
+/// Sends bytes to a device, and replaces them with those that it sends at the same time. x0: number;
+/// x1, x2: where they are, and how many, from 1 to `MAX_TRANSFER`.
+pub const TRANSFER_SPI: usize = 33;
+
+pub const MIN_SPI_FREQUENCY: usize = 100_000;
+pub const MAX_SPI_FREQUENCY: usize = 50_000_000;
+
+/// Reserves a pin whose level goes up and down by itself. x0: GPIO number: 12 or 18, which cannot be
+/// used at once, or 13 or 19, which cannot either; x1: times per second, from 1 to
+/// `MAX_PWM_FREQUENCY`. Returns the number. It is low until `WRITE_PWM` is called.
+pub const OPEN_PWM: usize = 34;
+/// Changes how much of the time it is high. x0: number; x1, x2: x1 out of every x2.
+pub const WRITE_PWM: usize = 35;
+
+pub const MAX_PWM_FREQUENCY: usize = 100_000;
 
 /// Input, without any resistor or with one inside the chip.
 pub const PIN_INPUT: usize = 0;

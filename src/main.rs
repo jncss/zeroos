@@ -39,6 +39,7 @@ mod ntp;
 mod pins;
 mod process;
 mod programs;
+mod pwm;
 mod random;
 mod restart;
 mod scan;
@@ -51,6 +52,7 @@ mod settings;
 mod smp;
 mod socket;
 mod space;
+mod spi;
 mod tcp;
 mod timer;
 mod trial;
@@ -100,6 +102,7 @@ extern "C" fn kernel_main() -> ! {
 
     let sd_clock = mailbox::sd_clock();
     i2c::init(sd_clock);
+    spi::init(sd_clock);
     let wifi_clock = mailbox::wifi_clock();
 
     screen::write(

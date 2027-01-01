@@ -13,7 +13,7 @@ El código, los mensajes y la página de administración están en inglés.
 
 - **Programas.** Ejecuta a la vez los de la tarjeta, en los cuatro núcleos y cada uno en su memoria: si
   uno falla no afecta a los demás, y se vuelve a arrancar. Se hacen en Rust, con una biblioteca para
-  archivos, red, páginas web, pines, I2C y fecha y hora, y hay un ejemplo breve de cada cosa.
+  archivos, red, páginas web, pines, I2C, SPI y fecha y hora, y hay un ejemplo breve de cada cosa.
 - **Página de administración.** El estado de la placa, los programas, los archivos, el Wi-Fi, la
   configuración, las actualizaciones y los registros, desde cualquier navegador, con usuario y
   contraseña.
@@ -87,7 +87,7 @@ La tarjeta queda ordenada así:
 
 | Tema                                                  | Qué hay                                                                                               |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| [Programas](docs/es/programs.md)                      | Arrancarlos, escribirlos y qué pueden hacer: archivos, red, pines, I2C, hora                          |
+| [Programas](docs/es/programs.md)                      | Arrancarlos, escribirlos y qué pueden hacer: archivos, red, pines, I2C, SPI, hora                     |
 | [Programas propios](docs/es/projects.md)              | Hacerlos con VSCode, sin este proyecto, y para varias placas                                          |
 | [Página de administración](docs/es/administration.md) | La página web, sección por sección, y cómo está protegida                                             |
 | [Tareas programadas](docs/es/schedule.md)             | Lo que la placa hace sola a ciertas horas                                                             |

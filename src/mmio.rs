@@ -10,8 +10,11 @@ pub const MAILBOX: usize = PERIPHERAL_BASE + 0xB880;
 pub const GPIO: usize = PERIPHERAL_BASE + 0x20_0000;
 pub const UART0: usize = PERIPHERAL_BASE + 0x20_1000;
 pub const POWER: usize = PERIPHERAL_BASE + 0x10_0000;
+pub const CLOCKS: usize = PERIPHERAL_BASE + 0x10_1000;
 pub const RANDOM: usize = PERIPHERAL_BASE + 0x10_4000;
 pub const SDHOST: usize = PERIPHERAL_BASE + 0x20_2000;
+pub const SPI: usize = PERIPHERAL_BASE + 0x20_4000;
+pub const PWM: usize = PERIPHERAL_BASE + 0x20_C000;
 pub const I2C: usize = PERIPHERAL_BASE + 0x80_4000;
 pub const EMMC: usize = PERIPHERAL_BASE + 0x30_0000;
 

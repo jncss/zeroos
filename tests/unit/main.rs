@@ -15,10 +15,14 @@ mod kernel {
     pub mod dns;
     pub mod elf;
     pub mod fat;
+    pub mod gpio;
     pub mod mdns;
     pub mod net;
     pub mod ntp;
+    pub mod pins;
+    pub mod pwm;
     pub mod settings;
+    pub mod spi;
     pub mod tcp;
     pub mod update;
     pub mod zone;
@@ -30,10 +34,13 @@ mod kernel {
     }
 }
 
+#[path = "../../programs/src/abi.rs"]
+mod abi;
 #[path = "../../programs/src/calendar.rs"]
 mod calendar;
 
 mod card;
+mod devices;
 mod formats;
 mod messages;
 mod network;
@@ -128,6 +135,11 @@ mod lock {
 
 mod sched {
     pub fn sleep_ms(_: u64) {}
+
+    /// Another task runs for a while.
+    pub fn yield_now() {
+        super::timer::pass_ms(1);
+    }
 }
 
 mod space {
@@ -139,14 +151,56 @@ mod space {
     }
 }
 
+/// The registers of a chip that is made up in `devices`.
+mod mmio {
+    use super::devices::CHIP;
+
+    pub const GPIO: usize = 0x1000;
+    pub const SPI: usize = 0x2000;
+    pub const PWM: usize = 0x3000;
+    pub const CLOCKS: usize = 0x4000;
+
+    pub fn read(address: usize) -> u32 {
+        CHIP.lock().unwrap().read(address)
+    }
+
+    pub fn write(address: usize, value: u32) {
+        CHIP.lock().unwrap().write(address, value);
+    }
+}
+
 mod timer {
-    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::{
+        cell::Cell,
+        sync::atomic::{AtomicU64, Ordering::Relaxed},
+    };
 
     pub static NOW: AtomicU64 = AtomicU64::new(0);
 
-    pub fn uptime_ms() -> u64 {
-        NOW.load(Relaxed)
+    thread_local! {
+        /// Time that has gone by only for this test.
+        static PASSED: Cell<u64> = const { Cell::new(0) };
     }
+
+    pub fn pass_ms(ms: u64) {
+        PASSED.set(PASSED.get() + ms);
+    }
+
+    pub fn uptime_ms() -> u64 {
+        NOW.load(Relaxed) + PASSED.get()
+    }
+
+    pub fn wait_until(timeout_ms: u64, mut condition: impl FnMut() -> bool) -> bool {
+        for _ in 0..timeout_ms {
+            if condition() {
+                return true;
+            }
+            pass_ms(1);
+        }
+        false
+    }
+
+    pub fn delay_us(_: u64) {}
 }
 
 mod clock {

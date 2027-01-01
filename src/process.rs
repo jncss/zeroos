@@ -9,10 +9,10 @@ use crate::{
     data::Folder,
     elf, fat, heap, i2c, irq,
     pins::Pin,
-    sched,
+    pwm, sched,
     socket::{self, Listener, Socket},
     space::{self, AddressSpace, USER},
-    timer,
+    spi, timer,
 };
 use alloc::{string::String, sync::Arc, vec, vec::Vec};
 use core::{
@@ -309,6 +309,8 @@ enum Handle {
     Port(Listener),
     Pin(Pin),
     I2c(i2c::Device),
+    Spi(spi::Device),
+    Pwm(pwm::Channel),
 }
 
 const RUNNING: usize = usize::MAX;
@@ -598,6 +600,27 @@ impl Running<'_> {
                 check(space.read(b, &mut data))?;
                 let answer = device.transfer(&data, d)?;
                 check(space.write(b, &answer))
+            }
+
+            abi::OPEN_SPI => self.open(|_| Ok(Handle::Spi(spi::Device::open(a, b, c)?))),
+            abi::TRANSFER_SPI => {
+                let Handle::Spi(device) = self.handle(a)? else {
+                    return Err(abi::Error::Invalid);
+                };
+                check((1..=abi::MAX_TRANSFER).contains(&c))?;
+                let mut data = vec![0; c];
+                check(space.read(b, &mut data))?;
+                device.transfer(&mut data)?;
+                check(space.write(b, &data))
+            }
+
+            abi::OPEN_PWM => self.open(|_| Ok(Handle::Pwm(pwm::Channel::open(a, b)?))),
+            abi::WRITE_PWM => {
+                let Handle::Pwm(channel) = self.handle(a)? else {
+                    return Err(abi::Error::Invalid);
+                };
+                channel.set(b, c)?;
+                Ok(0)
             }
 
             abi::OPEN_PIN => self.open(|_| Ok(Handle::Pin(Pin::open(a, b)?))),

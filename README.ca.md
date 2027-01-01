@@ -12,7 +12,7 @@ El codi, els missatges i la pàgina d'administració són en anglès.
 
 - **Programes.** Executa alhora els de la targeta, en els quatre nuclis i cadascun a la seva memòria:
   si un falla no afecta els altres, i es torna a engegar. Es fan en Rust, amb una biblioteca per a
-  fitxers, xarxa, pàgines web, pins, I2C i data i hora, i hi ha un exemple breu de cada cosa.
+  fitxers, xarxa, pàgines web, pins, I2C, SPI i data i hora, i hi ha un exemple breu de cada cosa.
 - **Pàgina d'administració.** L'estat de la placa, els programes, els fitxers, el Wi-Fi, la
   configuració, les actualitzacions i els registres, des de qualsevol navegador, amb usuari i
   contrasenya.
@@ -86,7 +86,7 @@ La targeta queda ordenada així:
 
 | Tema                                                | Què hi ha                                                                                      |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [Programes](docs/ca/programs.md)                    | Engegar-los, escriure'ls i què poden fer: fitxers, xarxa, pins, I2C, hora                      |
+| [Programes](docs/ca/programs.md)                    | Engegar-los, escriure'ls i què poden fer: fitxers, xarxa, pins, I2C, SPI, hora                 |
 | [Programes propis](docs/ca/projects.md)             | Fer-los amb VSCode, sense aquest projecte, i per a diverses plaques                            |
 | [Pàgina d'administració](docs/ca/administration.md) | La pàgina web, secció per secció, i com està protegida                                         |
 | [Tasques programades](docs/ca/schedule.md)          | El que la placa fa sola a certes hores                                                         |

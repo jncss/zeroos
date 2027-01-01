@@ -19,6 +19,7 @@ pub enum Function {
     Output = 0b001,
     Alt0 = 0b100,
     Alt3 = 0b111,
+    Alt5 = 0b010,
 }
 
 #[derive(Clone, Copy)]

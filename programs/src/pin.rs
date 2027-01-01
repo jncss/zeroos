@@ -55,6 +55,39 @@ impl Output {
     }
 }
 
+/// Output that goes up and down by itself (PWM), to dim a LED or move a servo. Only GPIO 12, 13, 18
+/// and 19 can do it, and at most two at once: 12 and 18 share a channel, and so do 13 and 19.
+pub struct Pwm {
+    handle: Handle,
+    frequency: u32,
+}
+
+impl Pwm {
+    /// `frequency` is how many times it goes up per second, up to 100,000. It starts low.
+    pub fn open(gpio: u32, frequency: u32) -> Result<Self, Error> {
+        let number = call(abi::OPEN_PWM, [gpio as usize, frequency as usize, 0, 0])?;
+        Ok(Self {
+            handle: Handle(number),
+            frequency,
+        })
+    }
+
+    /// How much of the time it is high: 0 is never, and 100 is always.
+    pub fn set_percent(&mut self, percent: u32) -> Result<(), Error> {
+        self.set(percent as usize, 100)
+    }
+
+    /// How long it is high each time, in microseconds. It cannot be longer than the time from one to
+    /// the next.
+    pub fn set_pulse_us(&mut self, us: u32) -> Result<(), Error> {
+        self.set(us as usize * self.frequency as usize, 1_000_000)
+    }
+
+    fn set(&mut self, part: usize, whole: usize) -> Result<(), Error> {
+        call(abi::WRITE_PWM, [self.handle.0, part, whole, 0]).map(|_| ())
+    }
+}
+
 fn open(gpio: u32, mode: usize) -> Result<Handle, Error> {
     call(abi::OPEN_PIN, [gpio as usize, mode, 0, 0]).map(Handle)
 }

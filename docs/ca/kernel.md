@@ -112,6 +112,8 @@ El kernel arrenca directament sobre el maquinari, sense cap altre sistema a sota
 | `src/gpio.rs`      | Pins i LED                                                    |
 | `src/pins.rs`      | Pins del connector per als programes                          |
 | `src/i2c.rs`       | Aparells I2C per als programes                                |
+| `src/spi.rs`       | Aparells SPI per als programes                                |
+| `src/pwm.rs`       | Pins que pugen i baixen sols (PWM)                            |
 | `src/mailbox.rs`   | Peticions al firmware de la GPU                               |
 | `src/mmio.rs`      | Accés als registres del xip                                   |
 | `sd/config.txt`    | Configuració del firmware                                     |

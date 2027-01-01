@@ -112,6 +112,8 @@ The kernel starts on the bare hardware, with no other system below, and does not
 | `src/gpio.rs`      | Pins and LED                                                 |
 | `src/pins.rs`      | Pins of the connector for the programs                       |
 | `src/i2c.rs`       | I2C devices for the programs                                 |
+| `src/spi.rs`       | SPI devices for the programs                                 |
+| `src/pwm.rs`       | Pins that go up and down by themselves (PWM)                 |
 | `src/mailbox.rs`   | Requests to the GPU firmware                                 |
 | `src/mmio.rs`      | Access to the registers of the chip                          |
 | `sd/config.txt`    | Firmware configuration                                       |
