@@ -392,6 +392,11 @@ impl Writing<'_> {
         Ok(result)
     }
 
+    /// Something has been left halfway: this cannot be saved.
+    pub fn spoil(&mut self) {
+        self.is_broken = true;
+    }
+
     /// A new page, full of zeros.
     pub fn add(&mut self) -> PageId {
         let empty = vec![0; self.pages.meta.page_size];

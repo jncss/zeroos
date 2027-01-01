@@ -14,21 +14,42 @@
 //! goisam also lets others read while somebody writes. Here the kernel lends the file to one that writes
 //! or to many that read, so nobody can be reading an old page when it is used again.
 
-// The tables, which will use all of it, are not here yet.
+// Some things are only for the tests.
 #![allow(dead_code)]
 
+mod adapt;
 mod crc;
+mod database;
+#[doc(hidden)]
+pub mod fields;
 mod fold;
 mod free;
+#[doc(hidden)]
+pub mod json;
+#[doc(hidden)]
 pub mod key;
+#[doc(hidden)]
 pub mod node;
+#[doc(hidden)]
 pub mod pages;
+mod query;
+#[doc(hidden)]
 pub mod record;
+#[doc(hidden)]
+pub mod schema;
+mod table;
+#[doc(hidden)]
 pub mod tree;
 
-// Only the tests use them from outside.
-#[allow(unused_imports)]
+#[doc(hidden)]
 pub use self::{crc::checksum, fold::fold};
+// The tests do not need all of them.
+#[allow(unused_imports)]
+pub use self::{
+    database::{Changes, Database, View},
+    fields::{FieldType, Record, Values},
+    query::Query,
+};
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 
@@ -49,6 +70,24 @@ pub enum Error {
     WrongType(String),
     /// Something has failed halfway, and the transaction can no longer be saved.
     Broken,
+    /// There is no table with this name: `Database::prepare` makes them.
+    NoTable(String),
+    /// The table has no index with this name.
+    NoIndex(String),
+    /// The struct is wrong, or does not go with the table that there is.
+    Definition(String),
+    /// There is no record with this key.
+    NotFound,
+    /// Another record already has the same value in these fields, as in "clients.email".
+    Duplicate(String),
+    /// This field refers to a record that does not exist, as in "invoices.client".
+    NoReference(String),
+    /// A record cannot be removed, as others refer to it with this field, as in "invoices.client".
+    InUse(String),
+    /// The serial field has used up its numbers.
+    SerialFull,
+    /// For the programs, which can return it to undo what they have changed. Nothing else gives it.
+    Cancelled,
 }
 
 impl From<crate::Error> for Error {
@@ -73,6 +112,17 @@ impl fmt::Display for Error {
             Self::ValueTooLarge => f.write_str("the value is too large"),
             Self::WrongType(field) => write!(f, "wrong value for the field \"{field}\""),
             Self::Broken => f.write_str("the transaction has failed before, and cannot be saved"),
+            Self::NoTable(name) => write!(f, "there is no table \"{name}\""),
+            Self::NoIndex(name) => write!(f, "there is no index \"{name}\""),
+            Self::Definition(what) => write!(f, "wrong struct for the table: {what}"),
+            Self::NotFound => f.write_str("the record does not exist"),
+            Self::Duplicate(fields) => {
+                write!(f, "there is already a record with the same {fields}")
+            }
+            Self::NoReference(field) => write!(f, "the record of {field} does not exist"),
+            Self::InUse(field) => write!(f, "there are records that refer to it in {field}"),
+            Self::SerialFull => f.write_str("there are no more numbers for the serial field"),
+            Self::Cancelled => f.write_str("the changes have been cancelled"),
         }
     }
 }

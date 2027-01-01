@@ -12,7 +12,7 @@ El codi, els missatges i la pàgina d'administració són en anglès.
 
 - **Programes.** Executa alhora els de la targeta, en els quatre nuclis i cadascun a la seva memòria:
   si un falla no afecta els altres, i es torna a engegar. Es fan en Rust, amb una biblioteca per a
-  fitxers, xarxa, HTTPS, pàgines web, pins, I2C, SPI i data i hora, i hi ha un exemple breu de cada cosa.
+  fitxers, bases de dades, xarxa, HTTPS, pàgines web, pins, I2C, SPI i data i hora, i hi ha un exemple breu de cada cosa.
 - **Serveis.** Hi ha programes ja fets per als altres aparells de casa, com un servidor MQTT o una carpeta de xarxa, en un projecte a
   part, [zeroos-services](https://github.com/jncss/zeroos-services/blob/main/README.ca.md): a la placa només hi poses els que vols.
 - **Pàgina d'administració.** L'estat de la placa, els programes, els fitxers, el Wi-Fi, la
@@ -91,6 +91,7 @@ La targeta queda ordenada així:
 | Tema                                                | Què hi ha                                                                                      |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | [Programes](docs/ca/programs.md)                    | Engegar-los, escriure'ls i què poden fer: fitxers, xarxa, pins, I2C, SPI, hora                 |
+| [Bases de dades](docs/ca/databases.md)              | Desar registres en taules, i buscar-los                                                        |
 | [Programes propis](docs/ca/projects.md)             | Fer-los amb VSCode, sense aquest projecte, i per a diverses plaques                            |
 | [Pàgina d'administració](docs/ca/administration.md) | La pàgina web, secció per secció, i com està protegida                                         |
 | [Tasques programades](docs/ca/schedule.md)          | El que la placa fa sola a certes hores                                                         |

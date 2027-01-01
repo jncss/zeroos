@@ -716,11 +716,12 @@ fn main() -> Result<(), Error> {
 "#;
 
 fn turns(directory: &str) -> Check {
-    let card = new_card(directory, "programs.startup=editor,records\n");
+    let card = new_card(directory, "programs.startup=editor,records,database\n");
     let file = format!("{directory}/editor.elf");
     fs::write(&file, build_outside("editor", Some(EDITOR))?).unwrap();
     copy(&card, &file, "programs/editor.elf");
     copy(&card, "build/examples/records.elf", "programs/records.elf");
+    copy(&card, "build/examples/database.elf", "programs/database.elf");
     let mut board = Board::start(directory, "board", Some(&card));
     board.wait(90, "editor |", "alone, everything works")?;
     board.wait(90, "editor |", "100 turns, and none is lost")?;
@@ -728,6 +729,11 @@ fn turns(directory: &str) -> Check {
     board.wait(20, "editor", "ended with code 0")?;
     board.wait(30, "records |", "Writing the whole file takes")?;
     board.wait(20, "records", "ended with code 0")?;
+    board.wait(30, "database |", "There are 0 clients")?;
+    board.wait(30, "database |", "21: Àngels 10, from Vic")?;
+    board.wait(30, "database |", "Changing the 127 of Vic")?;
+    board.wait(30, "database |", "Everything is right")?;
+    board.wait(20, "database", "ended with code 0")?;
     board.expect_not("FATAL ")?;
     drop(board);
     check_card(directory, &card)

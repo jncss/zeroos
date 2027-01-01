@@ -30,6 +30,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "database"
+test = false
+bench = false
+
+[[bin]]
 name = "hello"
 test = false
 bench = false

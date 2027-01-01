@@ -50,7 +50,7 @@ pub fn check_page(body: &[u8]) -> Result<(), Error> {
     }
 }
 
-fn load(source: &impl Source, id: PageId) -> Result<Page, Error> {
+fn load(source: &dyn Source, id: PageId) -> Result<Page, Error> {
     let page = source.page(id)?;
     match page.body()[4] {
         LEAF | INTERIOR => Ok(page),
@@ -59,7 +59,7 @@ fn load(source: &impl Source, id: PageId) -> Result<Page, Error> {
 }
 
 /// Goes down to the leaf where a key should be. Tells whether it is there.
-fn find(source: &impl Source, root: PageId, key: &[u8]) -> Result<(Vec<Step>, bool), Error> {
+fn find(source: &dyn Source, root: PageId, key: &[u8]) -> Result<(Vec<Step>, bool), Error> {
     let mut path = Vec::new();
     let mut id = root;
     while path.len() < MAX_DEPTH {
@@ -77,7 +77,7 @@ fn find(source: &impl Source, root: PageId, key: &[u8]) -> Result<(Vec<Step>, bo
     Err(TOO_DEEP)
 }
 
-pub fn get(source: &impl Source, root: PageId, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+pub fn get(source: &dyn Source, root: PageId, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
     if root == 0 {
         return Ok(None);
     }
@@ -88,7 +88,12 @@ pub fn get(source: &impl Source, root: PageId, key: &[u8]) -> Result<Option<Vec<
     }
 }
 
-fn value(source: &impl Source, leaf: &Step) -> Result<Vec<u8>, Error> {
+/// Whether a key is there, without reading its value.
+pub fn contains(source: &dyn Source, root: PageId, key: &[u8]) -> Result<bool, Error> {
+    Ok(root != 0 && find(source, root, key)?.1)
+}
+
+fn value(source: &dyn Source, leaf: &Step) -> Result<Vec<u8>, Error> {
     let page = load(source, leaf.id)?;
     match Node(page.body()).content(leaf.index) {
         Content::Here(value) => Ok(value.into()),
@@ -102,7 +107,7 @@ fn value(source: &impl Source, leaf: &Step) -> Result<Vec<u8>, Error> {
 
 /// Goes through the pages of a large value.
 fn for_each_part(
-    source: &impl Source,
+    source: &dyn Source,
     overflow: Overflow,
     mut f: impl FnMut(PageId, &[u8]),
 ) -> Result<(), Error> {
@@ -485,15 +490,15 @@ fn share(
 }
 
 /// Goes through a tree in the order of its keys. It is nowhere until it is told where to go.
-pub struct Cursor<'a, S> {
-    source: &'a S,
+pub struct Cursor<'a> {
+    source: &'a dyn Source,
     root: PageId,
     /// Empty if it is nowhere. The pages are kept so that they do not have to be looked for again.
     path: Vec<(Page, Step)>,
 }
 
-impl<'a, S: Source> Cursor<'a, S> {
-    pub fn new(source: &'a S, root: PageId) -> Self {
+impl<'a> Cursor<'a> {
+    pub fn new(source: &'a dyn Source, root: PageId) -> Self {
         Self {
             source,
             root,
@@ -622,7 +627,7 @@ pub struct Shape {
 
 /// Checks a whole tree, and adds its pages to `seen`, where none of them can be already.
 pub fn check(
-    source: &impl Source,
+    source: &dyn Source,
     root: PageId,
     seen: &mut BTreeSet<PageId>,
 ) -> Result<Shape, Error> {
@@ -635,7 +640,7 @@ pub fn check(
 
 /// The keys have to be from the first limit on, and before the second one.
 fn check_from(
-    source: &impl Source,
+    source: &dyn Source,
     id: PageId,
     depth: usize,
     (low, high): (&[u8], Option<&[u8]>),

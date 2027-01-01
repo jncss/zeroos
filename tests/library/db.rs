@@ -185,20 +185,20 @@ fn create(page_size: usize) {
     }
 }
 
-struct Random(u64);
+pub struct Random(pub u64);
 
 /// Keys of the small pages that only differ at the end: then, those of the interior pages are long too.
 const LONG: std::ops::Range<usize> = 60..129;
 
 impl Random {
-    fn next(&mut self) -> u64 {
+    pub fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0 >> 16
     }
 
-    fn below(&mut self, limit: usize) -> usize {
+    pub fn below(&mut self, limit: usize) -> usize {
         self.next() as usize % limit
     }
 

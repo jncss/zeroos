@@ -60,6 +60,7 @@ fer els programes:
 | `memory`    | La memòria dinàmica: llistes i textos                                 |
 | `storage`   | Desar fitxers, i comptar quantes vegades s'ha engegat                 |
 | `records`   | Canviar trossos d'un fitxer, per torns amb altres programes           |
+| `database`  | Desar registres en una base de dades, i buscar-los                    |
 | `processes` | Engegar altres programes i esperar-ne el resultat                     |
 | `client`    | Connectar-se a un servidor d'internet, `example.com`                  |
 | `https`     | Demanar una cosa a un servidor amb una connexió xifrada               |
@@ -186,6 +187,9 @@ es destorbin, poden fer torns:
 
 Fins que aquest `file` s'allibera, o el programa s'acaba pel motiu que sigui, no el té ningú més dels que el demanen.
 Amb `lock_to_read` en poden llegir molts alhora, i no hi escriu ningú. No atura els que no el demanen.
+
+Per a dades que s'han de buscar, un fitxer pot ser una base de dades, amb taules fetes de structs: mira
+[Bases de dades](databases.md).
 
 Per saber la data i l'hora:
 

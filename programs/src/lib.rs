@@ -1,4 +1,4 @@
-//! Library for ZeroOS programs: `println!`, date and time, files, other programs, network, servers,
+//! Library for ZeroOS programs: `println!`, date and time, files, databases, other programs, network, servers,
 //! encrypted connections, web pages, MQTT, pins, I2C and SPI devices, random numbers, and dynamic
 //! memory.
 
@@ -9,7 +9,7 @@ extern crate alloc;
 pub mod abi;
 mod calendar;
 pub mod crypto;
-mod db;
+pub mod db;
 pub mod file;
 pub mod http;
 pub mod i2c;
@@ -85,7 +85,7 @@ impl Outcome for () {
     }
 }
 
-impl Outcome for Result<(), Error> {
+impl<E: fmt::Display> Outcome for Result<(), E> {
     fn end(self) -> ! {
         if let Err(error) = self {
             println!("Error: {error}");

@@ -11,7 +11,7 @@ a keyboard.
 
 - **Programs.** It runs those on the card at once, on the four cores, each one in its own memory: one
   that fails does not affect the others, and is started again. They are written in Rust, with a
-  library for files, network, HTTPS, web pages, pins, I2C, SPI, and date and time, and there is a short example of
+  library for files, databases, network, HTTPS, web pages, pins, I2C, SPI, and date and time, and there is a short example of
   each thing.
 - **Services.** Ready-made programs for the other devices at home, such as an MQTT server or a network folder, are in a project
   of their own, [zeroos-services](https://github.com/jncss/zeroos-services): only those that you want go on the board.
@@ -89,6 +89,7 @@ The card is laid out like this:
 | Subject                                          | What is there                                                                           |
 | ------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | [Programs](docs/en/programs.md)                  | Starting them, writing them, and what they can do: files, network, pins, I2C, SPI, time |
+| [Databases](docs/en/databases.md)                | Keeping records in tables, and looking for them                                         |
 | [Programs of your own](docs/en/projects.md)      | Making them with VSCode, without this project, and for several boards                   |
 | [Administration page](docs/en/administration.md) | The web page, section by section, and how it is protected                               |
 | [Schedule](docs/en/schedule.md)                  | What the board does by itself at certain times                                          |

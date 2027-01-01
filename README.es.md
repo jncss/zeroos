@@ -13,7 +13,7 @@ El código, los mensajes y la página de administración están en inglés.
 
 - **Programas.** Ejecuta a la vez los de la tarjeta, en los cuatro núcleos y cada uno en su memoria: si
   uno falla no afecta a los demás, y se vuelve a arrancar. Se hacen en Rust, con una biblioteca para
-  archivos, red, HTTPS, páginas web, pines, I2C, SPI y fecha y hora, y hay un ejemplo breve de cada cosa.
+  archivos, bases de datos, red, HTTPS, páginas web, pines, I2C, SPI y fecha y hora, y hay un ejemplo breve de cada cosa.
 - **Servicios.** Hay programas ya hechos para los demás aparatos de casa, como un servidor MQTT o una carpeta de red, en un proyecto
   aparte, [zeroos-services](https://github.com/jncss/zeroos-services/blob/main/README.es.md): en la placa solo pones los que quieres.
 - **Página de administración.** El estado de la placa, los programas, los archivos, el Wi-Fi, la
@@ -92,6 +92,7 @@ La tarjeta queda ordenada así:
 | Tema                                                  | Qué hay                                                                                               |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | [Programas](docs/es/programs.md)                      | Arrancarlos, escribirlos y qué pueden hacer: archivos, red, pines, I2C, SPI, hora                     |
+| [Bases de datos](docs/es/databases.md)                | Guardar registros en tablas, y buscarlos                                                              |
 | [Programas propios](docs/es/projects.md)              | Hacerlos con VSCode, sin este proyecto, y para varias placas                                          |
 | [Página de administración](docs/es/administration.md) | La página web, sección por sección, y cómo está protegida                                             |
 | [Tareas programadas](docs/es/schedule.md)             | Lo que la placa hace sola a ciertas horas                                                             |

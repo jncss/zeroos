@@ -60,6 +60,7 @@ can do:
 | `memory`    | Dynamic memory: lists and texts                                       |
 | `storage`   | Saving files, and counting how many times it has been started         |
 | `records`   | Changing parts of a file, by turns with other programs                |
+| `database`  | Saving records in a database, and looking for them                    |
 | `processes` | Starting other programs and waiting for their results                 |
 | `client`    | Connecting to an internet server, `example.com`                       |
 | `https`     | Asking a server for something through an encrypted connection          |
@@ -185,6 +186,9 @@ get in the way of each other, they can take turns:
 
 Until this `file` is dropped, or the program ends for whatever reason, nobody else that asks for it has it. With
 `lock_to_read` many can read at once, and nobody writes. It does not stop those that do not ask.
+
+For data that has to be looked for, a file can be a database, with tables made of structs: see
+[Databases](databases.md).
 
 To know the date and time:
 

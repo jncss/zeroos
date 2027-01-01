@@ -29,6 +29,8 @@ mod mqtt;
 mod server;
 #[path = "library/servers.rs"]
 mod server_tests;
+#[path = "library/tables.rs"]
+mod table_tests;
 #[path = "../programs/src/tls/mod.rs"]
 mod tls;
 #[path = "library/tls_server.rs"]
@@ -67,6 +69,7 @@ fn skip(ms: u64) {
 }
 
 mod time {
+    #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
     pub struct Time {
         pub unix_ms: u64,
     }

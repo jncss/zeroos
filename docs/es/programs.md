@@ -59,6 +59,7 @@ pueden hacer los programas:
 | `memory`    | La memoria dinámica: listas y textos                                  |
 | `storage`   | Guardar archivos, y contar cuántas veces se ha arrancado              |
 | `records`   | Cambiar trozos de un archivo, por turnos con otros programas          |
+| `database`  | Guardar registros en una base de datos, y buscarlos                   |
 | `processes` | Arrancar otros programas y esperar su resultado                       |
 | `client`    | Conectarse a un servidor de internet, `example.com`                   |
 | `https`     | Pedir algo a un servidor con una conexión cifrada                     |
@@ -186,6 +187,9 @@ se estorben, pueden hacer turnos:
 
 Hasta que este `file` se libera, o el programa termina por el motivo que sea, no lo tiene nadie más de los que lo
 piden. Con `lock_to_read` pueden leer muchos a la vez, y no escribe nadie. No detiene a los que no lo piden.
+
+Para datos que hay que buscar, un archivo puede ser una base de datos, con tablas hechas de structs: mira
+[Bases de datos](databases.md).
 
 Para saber la fecha y la hora:
 
