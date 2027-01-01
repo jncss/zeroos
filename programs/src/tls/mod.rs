@@ -12,7 +12,7 @@ pub(crate) mod certificate;
 pub(crate) mod cipher;
 #[allow(dead_code)] // The kernel uses the rest.
 #[path = "../../../src/crypto.rs"]
-mod crypto;
+pub(crate) mod crypto;
 mod der;
 pub(crate) mod hash;
 mod number;

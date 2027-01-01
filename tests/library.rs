@@ -12,6 +12,11 @@ extern crate alloc;
 mod abi;
 #[path = "../programs/src/calendar.rs"]
 mod calendar;
+#[allow(unused_imports)]
+#[path = "../programs/src/crypto/mod.rs"]
+mod crypto;
+#[path = "library/crypto.rs"]
+mod crypto_tests;
 #[path = "../programs/src/http.rs"]
 mod http;
 #[path = "../programs/src/mqtt.rs"]

@@ -220,6 +220,9 @@ is also what happens with the devices at home that sign their own certificate. K
 - The list of authorities is inside each program, and takes up 70 KiB. To bring it up to date, run
   `make authorities` and build the programs again.
 
+For protocols that are encrypted in some other way, `programs::crypto` has the pieces: SHA-2, HMAC, X25519,
+Ed25519, ML-KEM, ChaCha20-Poly1305 and AES. Joining them well is hard: use them only if nothing else will do.
+
 Programs can also be servers:
 
     use programs::net::Listener;

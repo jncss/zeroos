@@ -153,6 +153,33 @@ fn for_each_block(header: &[u8], data: &[u8], mut f: impl FnMut(&[u8; 16])) {
     }
 }
 
+/// Encrypts with ChaCha20, or the other way round, as it was before it was a standard: the other one has
+/// longer nonces. `block` is the number of the first one of 64 bytes.
+pub fn chacha20(key: &[u8; 32], nonce: &[u8; 8], block: u32, data: &mut [u8]) {
+    let mut full = [0; 12];
+    full[4..].copy_from_slice(nonce);
+    let chacha = ChaCha::new(key, &full);
+    for (part, number) in data.chunks_mut(64).zip(block..) {
+        mix(part, &chacha.block(number));
+    }
+}
+
+/// What proves that some data has not changed. Each key can only be used once.
+pub fn poly1305(key: &[u8; 32], data: &[u8]) -> [u8; TAG_SIZE] {
+    let mut poly = Poly1305::new(key);
+    let (blocks, rest) = data.as_chunks();
+    for block in blocks {
+        poly.add(block);
+    }
+    if !rest.is_empty() {
+        let mut block = [0; 16];
+        block[..rest.len()].copy_from_slice(rest);
+        block[rest.len()] = 1;
+        poly.add_parts(&block, 0);
+    }
+    poly.finish()
+}
+
 /// Arithmetic modulo 2^130 - 5, in parts of 44, 44 and 42 bits.
 struct Poly1305 {
     key: [u64; 3],
@@ -183,10 +210,14 @@ impl Poly1305 {
     }
 
     fn add(&mut self, block: &[u8; 16]) {
+        self.add_parts(block, 1 << 40); // a one after each block
+    }
+
+    fn add_parts(&mut self, block: &[u8; 16], end: u64) {
         let [mut a, mut b, mut c] = split(u128::from_le_bytes(*block));
         a += self.sum[0];
         b += self.sum[1];
-        c += self.sum[2] + (1 << 40); // a one after each block
+        c += self.sum[2] + end;
         let [d, e, f] = self.key;
         let product = |a: u64, b: u64| u128::from(a) * u128::from(b);
         // What goes over 2^130 comes back multiplied by 5; and by 4 more, as the parts add up to 132.
@@ -267,6 +298,45 @@ impl Gcm {
         let mut tag = sum.to_be_bytes();
         mix(&mut tag, &self.blocks(1)[..16]);
         tag
+    }
+}
+
+/// Encrypts with AES-128 and a number that goes up with each block (CTR), or the other way round. It can be
+/// done in several parts. Nothing proves that the data has not changed.
+pub struct Aes128Counter {
+    aes: Aes,
+    counter: u128,
+    blocks: [u8; 64],
+    /// How much of `blocks` has been used.
+    used: usize,
+}
+
+impl Aes128Counter {
+    pub fn new(key: &[u8; 16], first: &[u8; 16]) -> Self {
+        Self {
+            aes: Aes::new(key),
+            counter: u128::from_be_bytes(*first),
+            blocks: [0; 64],
+            used: 64,
+        }
+    }
+
+    pub fn apply(&mut self, mut data: &mut [u8]) {
+        while !data.is_empty() {
+            if self.used == self.blocks.len() {
+                for block in self.blocks.as_chunks_mut().0 {
+                    *block = self.counter.to_be_bytes();
+                    self.counter = self.counter.wrapping_add(1);
+                }
+                self.aes.encrypt(&mut self.blocks);
+                self.used = 0;
+            }
+            let count = data.len().min(self.blocks.len() - self.used);
+            let (part, rest) = data.split_at_mut(count);
+            mix(part, &self.blocks[self.used..]);
+            self.used += count;
+            data = rest;
+        }
     }
 }
 

@@ -6,16 +6,16 @@ use core::hint::black_box;
 
 /// Number modulo 2^255 - 19, in parts of 51 bits, which can have some more.
 #[derive(Clone, Copy)]
-struct Number([u64; 5]);
+pub struct Number([u64; 5]);
 
 const MASK: u64 = (1 << 51) - 1;
 
 impl Number {
-    const ZERO: Self = Self([0; 5]);
-    const ONE: Self = Self([1, 0, 0, 0, 0]);
+    pub const ZERO: Self = Self([0; 5]);
+    pub const ONE: Self = Self([1, 0, 0, 0, 0]);
 
     /// The highest bit does not count.
-    fn from_bytes(bytes: &[u8; 32]) -> Self {
+    pub fn from_bytes(bytes: &[u8; 32]) -> Self {
         let word = |start: usize| u64::from_le_bytes(*bytes[start..].first_chunk().unwrap());
         Self([
             word(0) & MASK,
@@ -26,7 +26,7 @@ impl Number {
         ])
     }
 
-    fn to_bytes(self) -> [u8; 32] {
+    pub fn to_bytes(self) -> [u8; 32] {
         let mut parts = self.0;
         for _ in 0..2 {
             carry(&mut parts);
@@ -53,12 +53,12 @@ impl Number {
         bytes
     }
 
-    fn add(self, other: Self) -> Self {
+    pub fn add(self, other: Self) -> Self {
         Self(core::array::from_fn(|i| self.0[i] + other.0[i]))
     }
 
-    /// `other` must come from a product.
-    fn subtract(self, other: Self) -> Self {
+    /// `other` must come from a product, or be one of the constants.
+    pub fn subtract(self, other: Self) -> Self {
         // Twice the modulus, so that no part is negative.
         const TWICE: [u64; 5] = [2 * (MASK - 18), 2 * MASK, 2 * MASK, 2 * MASK, 2 * MASK];
         Self(core::array::from_fn(|i| self.0[i] + TWICE[i] - other.0[i]))
@@ -66,7 +66,7 @@ impl Number {
 
     /// It is used in many places: a copy in each one would take up 20 KiB more.
     #[inline(never)]
-    fn multiply(self, other: Self) -> Self {
+    pub fn multiply(self, other: Self) -> Self {
         let mut sums = [0u128; 5];
         for (i, a) in self.0.into_iter().enumerate() {
             for (j, b) in other.0.into_iter().enumerate() {
@@ -88,12 +88,18 @@ impl Number {
         Self(parts)
     }
 
-    fn square(self, times: usize) -> Self {
+    pub fn square(self, times: usize) -> Self {
         (0..times).fold(self, |number, _| number.multiply(number))
     }
 
     /// Its power 2^255 - 21.
-    fn invert(self) -> Self {
+    pub fn invert(self) -> Self {
+        let (ones250, eleventh) = self.ones250();
+        ones250.square(5).multiply(eleventh)
+    }
+
+    /// Its powers 2^250 - 1 and 11.
+    fn ones250(self) -> (Self, Self) {
         let second = self.square(1);
         let ninth = second.square(2).multiply(self);
         let eleventh = ninth.multiply(second);
@@ -105,8 +111,15 @@ impl Number {
         let ones50 = ones40.square(10).multiply(ones10);
         let ones100 = ones50.square(50).multiply(ones50);
         let ones200 = ones100.square(100).multiply(ones100);
-        let ones250 = ones200.square(50).multiply(ones50);
-        ones250.square(5).multiply(eleventh)
+        (ones200.square(50).multiply(ones50), eleventh)
+    }
+}
+
+#[allow(dead_code)] // The kernel does not sign anything.
+impl Number {
+    /// Its power 2^252 - 3, which is almost a square root.
+    pub fn root_power(self) -> Self {
+        self.ones250().0.square(2).multiply(self)
     }
 }
 
@@ -119,7 +132,8 @@ fn carry(parts: &mut [u64; 5]) {
     parts[4] &= MASK;
 }
 
-fn swap(a: &mut Number, b: &mut Number, is_swapped: u64) {
+/// Only if the last one is 1, and it does not show whether it has done it.
+pub fn swap(a: &mut Number, b: &mut Number, is_swapped: u64) {
     let mask = black_box(0u64.wrapping_sub(is_swapped));
     for (a, b) in a.0.iter_mut().zip(&mut b.0) {
         let change = (*a ^ *b) & mask;

@@ -219,6 +219,10 @@ els aparells de casa que se signen ells mateixos el certificat. Tingues en compt
 - La llista d'autoritats va dins de cada programa, i ocupa 70 KiB. Per posar-la al dia, fes
   `make authorities` i torna a compilar els programes.
 
+Per als protocols que xifren d'alguna altra manera, `programs::crypto` té les peces: SHA-2, HMAC, X25519,
+Ed25519, ML-KEM, ChaCha20-Poly1305 i AES. Ajuntar-les bé és difícil: fes-les servir només si no hi ha res més
+que serveixi.
+
 Els programes també poden ser servidors:
 
     use programs::net::Listener;

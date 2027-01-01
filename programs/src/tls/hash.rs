@@ -23,15 +23,20 @@ impl Hash {
     pub fn digest(self, parts: &[&[u8]]) -> Vec<u8> {
         match self {
             Hash::Sha256 => crypto::sha256(parts).to_vec(),
-            Hash::Sha384 => sha512(START_384, parts)[..self.size()].to_vec(),
-            Hash::Sha512 => sha512(START_512, parts).to_vec(),
+            Hash::Sha384 => digest(START_384, parts)[..self.size()].to_vec(),
+            Hash::Sha512 => sha512(parts).to_vec(),
         }
     }
 }
 
 const BLOCK: usize = 128;
 
-fn sha512(start: [u64; 8], parts: &[&[u8]]) -> [u8; 64] {
+/// The data is that of all the parts, one after another.
+pub fn sha512(parts: &[&[u8]]) -> [u8; 64] {
+    digest(START_512, parts)
+}
+
+fn digest(start: [u64; 8], parts: &[&[u8]]) -> [u8; 64] {
     let mut state = start;
     let mut block = [0; BLOCK];
     let mut size = 0;

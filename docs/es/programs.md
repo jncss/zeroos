@@ -220,6 +220,9 @@ no se envía. También pasa con los aparatos de casa que se firman ellos mismos 
 - La lista de autoridades va dentro de cada programa, y ocupa 70 KiB. Para ponerla al día, haz
   `make authorities` y vuelve a compilar los programas.
 
+Para los protocolos que cifran de alguna otra manera, `programs::crypto` tiene las piezas: SHA-2, HMAC, X25519,
+Ed25519, ML-KEM, ChaCha20-Poly1305 y AES. Juntarlas bien es difícil: úsalas solo si no hay nada más que sirva.
+
 Los programas también pueden ser servidores:
 
     use programs::net::Listener;

@@ -20,7 +20,7 @@ const RECORDINGS: [&str; 2] = [
     include_str!("../tls/recording-gcm.txt"),
 ];
 
-fn from_hex(text: &str) -> Vec<u8> {
+pub fn from_hex(text: &str) -> Vec<u8> {
     let digits = text.trim_matches('-').as_bytes().chunks(2);
     digits
         .map(|two| u8::from_str_radix(str::from_utf8(two).unwrap(), 16).unwrap())
