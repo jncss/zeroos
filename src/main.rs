@@ -60,6 +60,8 @@ mod uart;
 mod update;
 mod wifi;
 mod wpa;
+#[path = "../programs/src/tls/x25519.rs"]
+mod x25519;
 mod zone;
 
 use alloc::{format, string::String, vec::Vec};

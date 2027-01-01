@@ -64,6 +64,8 @@ impl Number {
         Self(core::array::from_fn(|i| self.0[i] + TWICE[i] - other.0[i]))
     }
 
+    /// It is used in many places: a copy in each one would take up 20 KiB more.
+    #[inline(never)]
     fn multiply(self, other: Self) -> Self {
         let mut sums = [0u128; 5];
         for (i, a) in self.0.into_iter().enumerate() {

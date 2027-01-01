@@ -73,12 +73,14 @@ Les mides compten de 1024 en 1024, en KiB i MiB. Un gestor de fitxers que compti
 mostra un número més gran per al mateix fitxer: 71,0 MB són 67,7 MiB.
 
 La pàgina forma part del kernel, i no fa servir HTTPS. En lloc d'això, la contrasenya no viatja mai
-per la xarxa: el navegador només demostra que la sap, i tots dos extrems en treuen una clau per xifrar
-i signar tot el que es demanen i es responen. Després de 5 contrasenyes dolentes des de la mateixa
+per la xarxa: el navegador només demostra que la sap. Després cada extrem obté les mateixes claus, a
+partir de la contrasenya i d'un intercanvi que qui escolti no pot seguir (X25519), i tot el que es demanen i es
+responen va xifrat i signat amb elles. El que algú hagi enregistrat no serveix per provar
+contrasenyes, ni es pot llegir si més endavant se sap la contrasenya. Després de 5 contrasenyes dolentes des de la mateixa
 adreça, ha d'esperar 30 segons, i una sessió s'acaba al cap de 10 minuts sense fer-se servir. Tot i
 així:
 
-- Qui enregistri una entrada pot provar contrasenyes al seu ordinador. Tria'n una de llarga.
-- Sense HTTPS, el navegador no pot saber si algú de la xarxa ha canviat la pàgina abans d'arribar-hi.
+- Sense HTTPS, el navegador no pot saber si algú de la xarxa ha canviat la pàgina abans d'arribar-hi, o
+  respon en lloc de la placa. Llavors podria aconseguir la contrasenya, o provar-ne moltes: tria'n una de llarga.
   Fes-la servir només en una xarxa de confiança, i no obris el port a internet.
 - Qui tingui la targeta pot llegir la contrasenya, com la de la Wi-Fi.

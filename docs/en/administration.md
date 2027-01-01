@@ -73,11 +73,13 @@ Sizes count by 1024, in KiB and MiB. A file manager that counts by 1000 shows a 
 the same file: 71.0 MB are 67.7 MiB.
 
 The page is part of the kernel, and does not use HTTPS. Instead, the password never goes over the
-network: the browser only proves that it knows it, and both ends get a key from it to encrypt and
-sign everything they ask and answer. After 5 wrong passwords from the same address, it has to wait
+network: the browser only proves that it knows it. Each end then gets the same keys, from the password and
+from an exchange that whoever listens cannot follow (X25519), and everything they ask and answer is encrypted and
+signed with them. What somebody has recorded is no good for trying out passwords, nor can it be read
+if the password is found out later. After 5 wrong passwords from the same address, it has to wait
 for 30 seconds, and a session ends after 10 minutes without use. Even so:
 
-- Whoever records a sign-in can try out passwords on their own computer. Choose a long one.
 - Without HTTPS, the browser cannot know whether somebody on the network has changed the page before
-  it arrives. Use it only on a network that you trust, and do not open the port to the internet.
+  it arrives, or answers in the place of the board. They could then get the password, or try out many:
+  choose a long one. Use it only on a network that you trust, and do not open the port to the internet.
 - Whoever has the card can read the password, like the one of the Wi-Fi.

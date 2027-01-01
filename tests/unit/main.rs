@@ -25,8 +25,11 @@ mod kernel {
     pub mod spi;
     pub mod tcp;
     pub mod update;
+    #[path = "../programs/src/tls/x25519.rs"]
+    pub mod x25519;
     pub mod zone;
     pub mod admin {
+        pub mod agreement;
         pub mod json;
     }
     pub mod cron {

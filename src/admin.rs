@@ -4,11 +4,12 @@
 //!
 //! There is no HTTPS, so the page does by itself what matters most. The password never travels:
 //! whoever signs in proves that they know it by answering to a number that the board gives. Each
-//! end then works out the same key, which nobody else knows, and from there on every request and
-//! every answer is encrypted and signed with it.
+//! end then works out the same keys, which nobody else knows (see `agreement`), and from there on
+//! every request and every answer is encrypted and signed with them.
 //!
 //! The code in `admin/app` is the other end: both have to change together.
 
+mod agreement;
 mod api;
 mod computer;
 mod files;
@@ -25,6 +26,7 @@ use crate::{
     timer, trial,
     update::{MAX_SIZE, from_hex, to_hex},
 };
+use agreement::{Agreement, Pair};
 use alloc::{format, string::String, sync::Arc, vec::Vec};
 use computer::Computer;
 use core::{
@@ -82,6 +84,8 @@ struct Service {
     salt: [u8; 16],
     /// Only this start of the board knows it.
     secret: [u8; 32],
+    /// To agree on the keys of the sessions.
+    pair: Pair,
     sessions: Mutex<Vec<Session>>,
     suspects: Mutex<Vec<Suspect>>,
 }
@@ -375,6 +379,7 @@ impl Service {
             user: account.user,
             salt,
             secret: random::bytes()?,
+            pair: Pair::new(random::bytes()?),
             sessions: Mutex::new(Vec::new()),
             suspects: Mutex::new(Vec::new()),
         })
@@ -406,6 +411,7 @@ impl Service {
             .text("salt", &to_hex(&self.salt))
             .number("rounds", ROUNDS)
             .text("nonce", &to_hex(&nonce))
+            .text("key", &to_hex(&self.pair.public))
             .end()
     }
 
@@ -421,8 +427,8 @@ impl Service {
         crypto::is_equal(&self.nonce_mark(&time), mark) && age.is_some_and(|age| age < NONCE_MS)
     }
 
-    /// The content has four lines: the user, the number given by `hello`, another one chosen by
-    /// the browser, and the proof that it knows the password.
+    /// The content has four lines: the user, the number given by `hello`, the public key of the
+    /// browser, and the proof that it knows the password.
     ///
     /// Whoever repeats a login seen on the network gets a session, but not its key.
     fn login(&self, request: &Request, address: Ipv4Addr) -> Reply {
@@ -433,16 +439,26 @@ impl Service {
         let content = str::from_utf8(&request.content).unwrap_or_default();
         let mut lines = content.split('\n');
         let mut next = || lines.next().unwrap_or_default();
-        let (user, nonce, client_nonce, proof) = (next(), next(), next(), next());
+        let (user, nonce, key, proof) = (next(), next(), next(), next());
         let nonce = from_hex::<24>(nonce.as_bytes()).filter(|nonce| self.is_nonce(nonce));
-        let client_nonce = from_hex::<16>(client_nonce.as_bytes());
-        let Some((nonce, client_nonce)) = nonce.zip(client_nonce) else {
+        let Some(nonce) = nonce else {
             return Reply::text("409 Conflict", "it has taken too long: try again");
         };
-        let both = [&nonce[..], &client_nonce].concat();
-        let expected = crypto::hmac_sha256(&self.key, &[b"login\n", user.as_bytes(), b"\n", &both]);
+        // A page that was open before changing the kernel may do this in another way.
+        let key = from_hex::<32>(key.as_bytes());
+        let agreement = key.and_then(|key| self.pair.agree(&self.key, user, &nonce, &key));
+        let Some(Agreement {
+            browser_proof,
+            board_proof,
+            signing_key,
+            encryption_key,
+        }) = agreement
+        else {
+            let error = "this page is from another version of ZeroOS: reload it";
+            return Reply::text("409 Conflict", error);
+        };
         let proof = from_hex::<32>(proof.as_bytes()).unwrap_or_default();
-        if !crypto::is_equal(&expected, &proof) || user != self.user {
+        if !crypto::is_equal(&browser_proof, &proof) || user != self.user {
             self.note_failure(address);
             return Reply::text("403 Forbidden", "wrong user or password");
         }
@@ -451,20 +467,17 @@ impl Service {
         let Some(number) = random::bytes() else {
             return Reply::text("503 Service Unavailable", "there are no random numbers");
         };
-        let key = crypto::hmac_sha256(&self.key, &[b"session\n", &both]);
         let now = timer::uptime_ms();
         let session = Session {
             number,
-            signing_key: crypto::hmac_sha256(&key, &[b"signature"]),
-            encryption_key: crypto::hmac_sha256(&key, &[b"encryption"]),
+            signing_key,
+            encryption_key,
             counts: Counts {
                 recent: Vec::new(),
                 floor: 0,
             },
             used_at: now,
         };
-        // The browser checks it, to know that it is talking to the board.
-        let proof = crypto::hmac_sha256(&key, &[b"board"]);
         self.sessions.with(|sessions| {
             sessions.retain(|session| now < session.used_at + SESSION_MS);
             if sessions.len() >= MAX_SESSIONS {
@@ -479,7 +492,8 @@ impl Service {
         detail!("admin", "{} signs in from {address}", self.user);
         let answer = Object::new()
             .text("session", &to_hex(&number))
-            .text("proof", &to_hex(&proof));
+            // The browser checks it, to know that it is talking to the board.
+            .text("proof", &to_hex(&board_proof));
         Reply::new("200 OK", "application/json", answer.end())
     }
 

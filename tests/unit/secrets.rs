@@ -1,6 +1,7 @@
 //! Hashes and keys, with the examples of the standards, and what the computer sends to the board.
 
 use crate::{
+    admin::agreement::Pair,
     crypto,
     update::{self, Action, from_hex, to_hex},
 };
@@ -111,4 +112,40 @@ fn names_of_programs_cannot_leave_their_directory() {
     for text in ["0a", "0aff00", "0afg", "0af", ""] {
         assert_eq!(from_hex::<2>(text.as_bytes()), None, "{text}");
     }
+}
+
+/// What the code of the page (`src/admin/app`) gives with the same numbers.
+#[test]
+fn signing_in_gives_the_same_as_the_page() {
+    let board = Pair::new([0x11; 32]);
+    let browser = Pair::new([0x22; 32]);
+    let agree = |password_key, user, nonce: [u8; 24]| {
+        let agreement = board.agree(&password_key, user, &nonce, &browser.public);
+        let agreement = agreement.unwrap();
+        [
+            agreement.browser_proof,
+            agreement.board_proof,
+            agreement.signing_key,
+            agreement.encryption_key,
+        ]
+        .map(|key| to_hex(&key))
+    };
+    let expected = [
+        "956ff7dc6f43bae63e9d2df7f63e80a786b41dd88e83d90de4f9ebcca1064930",
+        "058cc75367f27da63a47877df3549a5d6ae69688c13479eb0b870dc95befb070",
+        "ff0036a611f27c04282d701c004ef28afab2208219be451ffea6d3a0e096e912",
+        "5211bbae57ad2cbfafd1bb9707d469c3d8b95dd3c4a6004e648797b0550a1216",
+    ];
+    assert_eq!(agree([0x44; 32], "me", [0x33; 24]), expected);
+    // Another password, another number from the board, or another user.
+    for others in [
+        agree([0x45; 32], "me", [0x33; 24]),
+        agree([0x44; 32], "me", [0x34; 24]),
+    ] {
+        assert!(others.iter().zip(expected).all(|(other, one)| other != one));
+    }
+    assert_ne!(agree([0x44; 32], "you", [0x33; 24])[0], expected[0]);
+    // With this key, anybody would know what comes out.
+    let agreement = board.agree(&[0x44; 32], "me", &[0x33; 24], &[0; 32]);
+    assert!(agreement.is_none());
 }

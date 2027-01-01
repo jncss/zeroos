@@ -74,11 +74,13 @@ Los tamaños cuentan de 1024 en 1024, en KiB y MiB. Un gestor de archivos que cu
 muestra un número mayor para el mismo archivo: 71,0 MB son 67,7 MiB.
 
 La página forma parte del kernel, y no usa HTTPS. En su lugar, la contraseña no viaja nunca por la
-red: el navegador solo demuestra que la sabe, y ambos extremos sacan de ella una clave para cifrar y
-firmar todo lo que se piden y se responden. Tras 5 contraseñas erróneas desde la misma dirección, tiene
+red: el navegador solo demuestra que la sabe. Después cada extremo obtiene las mismas claves, a partir de
+la contraseña y de un intercambio que quien escuche no puede seguir (X25519), y todo lo que se piden y se
+responden va cifrado y firmado con ellas. Lo que alguien haya grabado no sirve para probar contraseñas,
+ni se puede leer si más adelante se sabe la contraseña. Tras 5 contraseñas erróneas desde la misma dirección, tiene
 que esperar 30 segundos, y una sesión termina tras 10 minutos sin usarse. Aun así:
 
-- Quien grabe una entrada puede probar contraseñas en su ordenador. Elige una larga.
-- Sin HTTPS, el navegador no puede saber si alguien de la red ha cambiado la página antes de llegar.
+- Sin HTTPS, el navegador no puede saber si alguien de la red ha cambiado la página antes de llegar, o
+  responde en lugar de la placa. Entonces podría conseguir la contraseña, o probar muchas: elige una larga.
   Úsala solo en una red de confianza, y no abras el puerto a internet.
 - Quien tenga la tarjeta puede leer la contraseña, como la de la Wi-Fi.

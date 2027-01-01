@@ -32,24 +32,26 @@ const board = {
   },
 
   async signIn(identity) {
-    const { nonce, start } = await this.hello();
-    const own = crypto.getRandomValues(new Uint8Array(16));
-    const both = concat(fromHex(nonce), own);
-    const key = fromHex(identity.key);
-    const proof = hmac(key, utf8(`login\n${identity.user}\n`), both);
+    const { nonce, start, key: boardKey } = await this.hello();
+    if (!boardKey) throw new Failure('error', 'This page is from another version of ZeroOS: reload it');
+    // See src/admin/agreement.rs, which is the other end.
+    const secret = crypto.getRandomValues(new Uint8Array(32));
+    const own = publicKey(secret);
+    const shared = sharedKey(secret, fromHex(boardKey));
+    const key = hmac(fromHex(identity.key), utf8('exchange\n'), fromHex(nonce), fromHex(boardKey), own, shared);
+    const proof = hmac(key, utf8(`login\n${identity.user}`));
     const body = [identity.user, nonce, hex(own), hex(proof)].join('\n');
     const { code, content } = await request('/api/login', { method: 'POST', body });
     const text = decoder.decode(content);
     if (code !== 200) throw new Failure(code === 403 ? 'rejected' : 'error', sentence(text));
     const answer = JSON.parse(text);
-    const sessionKey = hmac(key, utf8('session\n'), both);
-    if (hex(hmac(sessionKey, utf8('board'))) !== answer.proof) {
+    if (hex(hmac(key, utf8('board'))) !== answer.proof) {
       throw new Failure('error', 'This is not the board: somebody is answering in its place');
     }
     this.session = {
       number: answer.session,
-      sign: hmacKey(hmac(sessionKey, utf8('signature'))),
-      mask: hmac(sessionKey, utf8('encryption')),
+      sign: hmacKey(hmac(key, utf8('signature'))),
+      mask: hmac(key, utf8('encryption')),
       count: 0,
     };
     this.start = start;

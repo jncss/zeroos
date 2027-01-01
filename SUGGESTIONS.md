@@ -28,6 +28,8 @@ These work in the emulator, or have only been checked in part:
 - A fatal error, and the change of day, with the new format of the messages.
 - Copying large files from the page.
 - Renaming or moving a program that is started with the board.
+- Signing in to the page with the exchange of keys: the code of both ends has been tried on the
+  computer, one against the other.
 - "Full screen" in the console of the page.
 - MQTT: the client and the example have only been tried on the computer, with a Mosquitto server and
   without Home Assistant.

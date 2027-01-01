@@ -105,6 +105,43 @@ async function slowKey(password, salt, rounds) {
   return key;
 }
 
+/* ---------- X25519, for the same reason: both ends get the same key, and nobody else ---------- */
+
+const PRIME = 2n ** 255n - 19n;
+const modulo = (number) => { const rest = number % PRIME; return rest < 0n ? rest + PRIME : rest; };
+// The lowest byte comes first.
+const toNumber = (bytes) => BigInt('0x' + hex(bytes.slice().reverse()));
+const fromNumber = (number) => fromHex(number.toString(16).padStart(64, '0')).reverse();
+
+function multiplyPoint(secret, point) {
+  const bytes = secret.slice();
+  bytes[0] &= 0xF8;
+  bytes[31] = bytes[31] & 0x7F | 0x40;
+  const factor = toNumber(bytes), x1 = toNumber(point) & 2n ** 255n - 1n;
+  let x2 = 1n, z2 = 0n, x3 = x1, z3 = 1n;
+  for (let i = 254n; i >= 0n; i--) {
+    const isOne = factor >> i & 1n;
+    if (isOne) [x2, z2, x3, z3] = [x3, z3, x2, z2];
+    const sum = x2 + z2, difference = x2 - z2;
+    const sum2 = modulo(sum * sum), difference2 = modulo(difference * difference), change = sum2 - difference2;
+    const a = modulo((x3 - z3) * sum), b = modulo((x3 + z3) * difference);
+    x3 = modulo((a + b) ** 2n);
+    z3 = modulo(x1 * modulo((a - b) ** 2n));
+    x2 = modulo(sum2 * difference2);
+    z2 = modulo(change * (sum2 + 121665n * change));
+    if (isOne) [x2, z2, x3, z3] = [x3, z3, x2, z2];
+  }
+  // Dividing is the same as raising to the modulus minus two.
+  let inverse = 1n;
+  for (let i = 254n; i >= 0n; i--) {
+    inverse = modulo(inverse * inverse);
+    if (PRIME - 2n >> i & 1n) inverse = modulo(inverse * z2);
+  }
+  return fromNumber(modulo(x2 * inverse));
+}
+const publicKey = (secret) => multiplyPoint(secret, Uint8Array.of(9, ...new Uint8Array(31)));
+const sharedKey = (secret, other) => multiplyPoint(secret, other);
+
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 const utf8 = (text) => encoder.encode(text);
 const hex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
