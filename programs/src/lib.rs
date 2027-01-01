@@ -1,5 +1,5 @@
 //! Library for ZeroOS programs: `println!`, date and time, files, other programs, network, web
-//! pages, pins, I2C devices and dynamic memory.
+//! pages, MQTT, pins, I2C devices and dynamic memory.
 
 #![no_std]
 
@@ -10,6 +10,7 @@ mod calendar;
 pub mod file;
 pub mod i2c;
 mod memory;
+pub mod mqtt;
 pub mod net;
 pub mod pin;
 pub mod process;

@@ -31,5 +31,5 @@ there.
 `make test` needs the same, and takes less than a minute. First it tests on the computer the parts of
 the kernel that can run there: dates, schedule, settings, encryption, updates, the card (also with
 power cuts and damaged cards) and the network, with two boards joined by a cable that loses data.
-Then it tests the program for the computer, with made-up boards. Last, it starts the whole kernel in the emulator: with programs that fail, with one made outside the project, with wrong settings and
+Then it tests the MQTT client of the programs, with made-up servers, and the program for the computer, with made-up boards. Last, it starts the whole kernel in the emulator: with programs that fail, with one made outside the project, with wrong settings and
 without a card. To run only some of the tests: `make test ONLY=card`.

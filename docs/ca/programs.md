@@ -39,6 +39,7 @@ ha un de breu per a cada cosa que poden fer els programes:
 | `client`    | Connectar-se a un servidor d'internet, `example.com`                  |
 | `server`    | Rebre connexions, al port 8081                                        |
 | `web`       | Una pàgina web amb un botó, al port 8080                              |
+| `mqtt`      | La placa a Home Assistant, amb un interruptor per al LED verd         |
 | `blink`     | El LED verd de la placa: hi fa pampallugues                           |
 | `led`       | Sortides: fa pampallugues amb un LED, al GPIO 17                      |
 | `button`    | Entrades: avisa quan es prem un botó, al GPIO 27                      |
@@ -162,6 +163,34 @@ espera si `timeout_ms` és 0. Per a pàgines web, la biblioteca ja ho fa:
     }
 
 Tingues en compte que qualsevol de la xarxa es pot connectar a un servidor.
+
+Per enviar mesures a Home Assistant i sistemes semblants, i rebre'n ordres, hi ha MQTT. Cal un
+servidor a la xarxa, com Mosquitto:
+
+    use programs::mqtt::{Client, Options};
+
+    let mut client = Client::open(&Options {
+        user: "me",
+        password: "...",
+        ..Options::new("192.168.1.10", "kitchen")   // el servidor, i un nom per al programa
+    })?;
+    client.publish("kitchen/temperature", "21.5")?; // per a qui hi estigui subscrit ara
+    client.retain("kitchen/light", "ON")?;          // el servidor el guarda per als que vinguin després
+    client.subscribe("kitchen/light/set")?;
+    while let Some(message) = client.receive(1000)? { /* message.topic, message.text() */ }
+
+Posa l'adreça del servidor: els noms acabats en `.local` no es busquen. Cada programa necessita un nom
+diferent, o el servidor tanca la connexió de l'altre. Aquí `receive` espera 1000 ms, i també fa saber al
+servidor que el programa encara hi és: fes-lo servir en lloc de `sleep_ms`, perquè no passi més d'un
+minut sense cridar-lo. Amb `farewell`, el servidor publica un missatge si el programa falla o es
+desendolla la placa. Els missatges s'envien sense confirmació (QoS 0): els que són de camí quan es perd la
+connexió poden no arribar. Després d'un error cal obrir una connexió nova: el més fàcil és deixar que el
+programa acabi amb l'error, i el kernel el torna a engegar. **Res no va xifrat, ni la contrasenya**: només és
+per a una xarxa de confiança.
+
+L'exemple `mqtt` ho ensenya tot. El primer cop crea `/data/mqtt/mqtt.txt`: escriu-hi l'adreça del servidor,
+l'usuari i la contrasenya, a "Files" de la pàgina, i torna'l a engegar. Home Assistant, amb la
+integració MQTT, mostra llavors la placa tot sol. Cada placa necessita un `name` diferent.
 
 Els programes també poden fer servir els pins del connector de 40:
 

@@ -30,5 +30,5 @@ L'emulador no té el xip Wi-Fi, i hi surt `the chip does not answer`: allà no h
 `make test` necessita el mateix, i triga menys d'un minut. Primer prova a l'ordinador les parts del
 kernel que hi poden funcionar: dates, tasques programades, configuració, xifratge, actualitzacions, la
 targeta (també amb talls de corrent i targetes malmeses) i la xarxa, amb dues plaques unides per un
-cable que perd dades. Després prova el programa de l'ordinador, amb plaques inventades. Al final engega el kernel sencer a l'emulador: amb programes que fallen, amb un de fet fora del projecte, amb una
+cable que perd dades. Després prova el client MQTT dels programes, amb servidors inventats, i el programa de l'ordinador, amb plaques inventades. Al final engega el kernel sencer a l'emulador: amb programes que fallen, amb un de fet fora del projecte, amb una
 configuració equivocada i sense targeta. Per fer només algunes proves: `make test ONLY=card`.

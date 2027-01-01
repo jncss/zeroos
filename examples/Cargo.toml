@@ -39,6 +39,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "mqtt"
+test = false
+bench = false
+
+[[bin]]
 name = "processes"
 test = false
 bench = false

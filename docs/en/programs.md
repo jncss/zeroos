@@ -40,6 +40,7 @@ There is only one in `programs`: `hello`, the smallest one, which prints "Hello,
 | `client`    | Connecting to an internet server, `example.com`                       |
 | `server`    | Receiving connections, on port 8081                                   |
 | `web`       | A web page with a button, on port 8080                                |
+| `mqtt`      | The board in Home Assistant, with a switch for its green LED          |
 | `blink`     | The green LED of the board: makes it blink                            |
 | `led`       | Outputs: makes a LED blink, on GPIO 17                                |
 | `button`    | Inputs: tells when a button is pressed, on GPIO 27                    |
@@ -162,6 +163,34 @@ several at once, `accept_within(10)` waits for 10 ms at most, and `receive` does
     }
 
 Keep in mind that anyone on the network can connect to a server.
+
+To send measurements to Home Assistant and similar systems, and receive orders from them, there is
+MQTT. It needs a server on the network, such as Mosquitto:
+
+    use programs::mqtt::{Client, Options};
+
+    let mut client = Client::open(&Options {
+        user: "me",
+        password: "...",
+        ..Options::new("192.168.1.10", "kitchen")   // the server, and a name for the program
+    })?;
+    client.publish("kitchen/temperature", "21.5")?; // for whoever is subscribed now
+    client.retain("kitchen/light", "ON")?;          // the server keeps it for those that come later
+    client.subscribe("kitchen/light/set")?;
+    while let Some(message) = client.receive(1000)? { /* message.topic, message.text() */ }
+
+Give the address of the server: names ending in `.local` are not looked up. Each program needs a
+different name, or the server closes the connection of the other one. `receive` waits for 1000 ms here,
+and also tells the server that the program is still there: use it instead of `sleep_ms`, so that
+no more than a minute goes by without it. With `farewell`, the server publishes a message if the program
+fails or the board is unplugged. Messages are sent without confirmation (QoS 0), so those on their
+way when the connection is lost may not arrive. After an error a new connection has to be opened: the easiest
+way is to let the program end with it, and the kernel starts it again. **Nothing is encrypted, not
+even the password**: it is only for a network that you trust.
+
+The example `mqtt` shows all of it. The first time, it creates `/data/mqtt/mqtt.txt`: write there the
+address of the server, the user and the password, in "Files" on the page, and start it again. Home
+Assistant, with its MQTT integration, then shows the board by itself. Each board needs a different `name`.
 
 Programs can use the pins of the 40-pin connector too:
 

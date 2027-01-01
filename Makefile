@@ -95,12 +95,15 @@ qemu: $(IMG) $(SDIMG)
 	qemu-system-aarch64 -M raspi3ap -no-reboot -kernel $< -append zeroos.nowatchdog -drive file=$(SDIMG),if=sd,format=raw -display $(QEMU_DISPLAY) -serial mon:stdio
 
 # Tests on the computer: first the parts of the kernel that can run on it (tests/unit), then the
-# program for the computer, with made-up boards, and then the whole kernel in the emulator. Only some of them: make test ONLY=card
+# library of the programs (tests/library.rs), the program for the computer, with made-up boards, and
+# the whole kernel in the emulator. Only some of them: make test ONLY=card
 test: $(IMG) $(SDIMG) build/zboard
 	rustc --edition 2024 --test -O -C debug-assertions=on -C overflow-checks=on -o build/test-unit tests/unit/main.rs
 	rustc --edition 2024 -O -o build/test-emulator tests/emulator.rs
+	rustc --edition 2024 --test -O -C debug-assertions=on -C overflow-checks=on -o build/test-library tests/library.rs
 	rustc --edition 2024 --test -O -o build/test-board tests/board.rs
 	build/test-unit $(ONLY)
+	build/test-library $(ONLY)
 	build/test-board $(ONLY)
 	build/test-emulator $(ONLY)
 
