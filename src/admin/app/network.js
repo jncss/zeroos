@@ -10,6 +10,7 @@ const NETWORK_TOOLS = {
   connections: ['Connections', 'Who the board is connected to, and which program it is', connectionsTool],
   devices: ['Devices', 'Who there is on the local network', devicesTool],
   arp: ['ARP table', 'The devices that the board has talked to lately', neighborsTool],
+  wake: ['Wake', 'Wake-on-LAN: turning on the computers of the local network', wakeTool],
 };
 
 function networkTools(view, path = '') {

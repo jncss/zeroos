@@ -729,6 +729,62 @@ globalThis.steps = (() => {
       await shown('192.168.77.1', '02:00:00:00:00:01', 'valid');
     },
 
+    async wake() {
+      // On a narrow screen, the state is under the name.
+      const rows = () => all('main tbody tr').map((row) => [...row.cells].slice(0, 2).filter(isVisible).map((cell) => cell.innerText).join(' ').trim().replace(/\s+/g, ' '));
+      const rowOf = (name) => () => all('main tbody tr').find((row) => row.textContent.includes(name));
+      const fill = (values) => {
+        for (const [label, value] of Object.entries(values)) write(all('label', inDialog()).find((field) => field.textContent.startsWith(label)).querySelector('input'), value);
+      };
+      const file = async () => new TextDecoder().decode(await board.ask('read', ['/computers.txt', 0]));
+      await press('Wake', () => document.querySelector('.tabs'));
+      await until('that there are none', () => document.querySelector('main').innerText.includes('There are no computers yet'));
+      // One that is on, chosen from the list.
+      await press('Add');
+      const devices = await until('the devices', () => inDialog()?.querySelector('select'));
+      devices.value = '02:00:00:00:00:01';
+      devices.dispatchEvent(new Event('change', { bubbles: true }));
+      fill({ Name: 'The router' });
+      await press('Add', inDialog);
+      await told('Computer added');
+      await until('that it is on', () => rows().join() === 'The router 192.168.77.1 02:00:00:00:00:01 on');
+      await press('Wake', rowOf('The router'));
+      await told('Signal sent to The router');
+      // One written by hand, after some mistakes.
+      await press('Add');
+      await until('the dialog', inDialog);
+      for (const [values, why] of [[{ Name: 'Office', 'MAC address': '02-AA-BB-CC-DD' }, 'MAC address is not valid'], [{ 'MAC address': '03-AA-BB-CC-DD-EE' }, 'MAC address is not valid'],
+        [{ 'MAC address': '02-00-00-00-00-01' }, 'already one'], [{ 'MAC address': '02-AA-BB-CC-DD-EE', 'IP address': '192.168.77.256' }, 'IP address is not valid']]) {
+        fill(values);
+        await press('Add', inDialog);
+        await until(`"${why}"`, () => inDialog().innerText.includes(why));
+      }
+      fill({ 'IP address': '192.168.77.99' });
+      await press('Add', inDialog);
+      await told('Computer added');
+      await until('that it is off', () => rows()[1] === 'Office 192.168.77.99 02:aa:bb:cc:dd:ee no answer');
+      await press('Wake', rowOf('Office'));
+      await told('Signal sent to Office');
+      await until('that it is starting', () => rows()[1].endsWith(' starting…'));
+      for (const mac of ['', '02:aa', '02:aa:bb:cc:dd:ee:ff', '00:00:00:00:00:00', 'ff:ff:ff:ff:ff:ff', '02:aa:bb:cc:dd:+e']) {
+        if (await board.json('net-wake', mac).then(() => true, () => false)) throw new Error(`${mac} is valid`);
+      }
+      // What is written in the file by hand stays.
+      const before = `# mine\n${await file()}`;
+      await board.ask('write', ['/computers.txt'], utf8(before));
+      await press('Edit', rowOf('Office'));
+      await until('the dialog', inDialog);
+      fill({ Name: 'Living room', 'IP address': '' });
+      await press('Save', inDialog);
+      await told('Computer saved');
+      await until('the new name', () => rows()[1] === 'Living room 02:aa:bb:cc:dd:ee —');
+      await press('Remove', rowOf('The router'));
+      await press('Remove', inDialog);
+      await told('Computer removed');
+      const lines = (await file()).split('\n');
+      if (lines.length !== 4 || lines[0] !== '# mine' || !lines[1].startsWith('# MAC') || lines[2] !== '02:aa:bb:cc:dd:ee  -  Living room') throw new Error(`the file is ${lines.join('|')}`);
+    },
+
     async settings() {
       await open('Settings');
       await until('the form', () => all('main input').length > 10);

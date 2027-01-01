@@ -10,7 +10,7 @@ use crate::{
     mdns,
     net::{self, NEIGHBOR_MS},
     probe::{self, Outcome},
-    programs,
+    programs, sched,
     socket::{self, Socket},
     tcp, timer,
 };
@@ -36,6 +36,7 @@ pub fn run<'a>(action: &str, mut next: impl FnMut() -> &'a str) -> Result<String
             let name = name_of(parse(next())?).unwrap_or_default();
             Ok(Object::new().text("name", &name).end())
         }
+        "net-wake" => wake(next()),
         "net-connections" => Ok(connections()),
         "net-neighbors" => neighbors(),
         "net-devices" => devices(next() == "scan"),
@@ -120,6 +121,38 @@ fn connect(address: &str, port: &str) -> Result<String, String> {
         .text("outcome", outcome)
         .number("time", timer::uptime_ms() - start)
         .end())
+}
+
+/// Turns on a computer. There is no answer, and so it cannot be known whether it has heard it.
+fn wake(mac: &str) -> Result<String, String> {
+    /// In case one gets lost.
+    const COPIES: usize = 3;
+    const PAUSE_MS: u64 = 100;
+    let mac = parse_mac(mac).ok_or("the MAC address is not valid")?;
+    for copy in 0..COPIES {
+        if copy > 0 {
+            sched::sleep_ms(PAUSE_MS);
+        }
+        let result = socket::with_host(|host| host.wake(mac)).ok_or(Error::Unreachable);
+        result
+            .and_then(|sent| sent.map_err(Error::from))
+            .map_err(text)?;
+    }
+    note!("admin", "signal to turn on {}", mac_text(mac));
+    Ok("{}".into())
+}
+
+/// The address of a single device, such as `a8:a1:59:00:00:01`.
+fn parse_mac(text: &str) -> Option<[u8; 6]> {
+    let is_digit = |letter: char| letter.is_ascii_hexdigit() || letter == ':';
+    let mut mac = [0; 6];
+    let mut parts = text.split(':');
+    for byte in &mut mac {
+        let part = parts.next().filter(|part| part.len() == 2)?;
+        *byte = u8::from_str_radix(part, 16).ok()?;
+    }
+    let is_valid = text.chars().all(is_digit) && parts.next().is_none();
+    (is_valid && mac != [0; 6] && mac[0] & 1 == 0).then_some(mac)
 }
 
 /// `server` can be empty, for the usual one. For an address, it always looks for its name.

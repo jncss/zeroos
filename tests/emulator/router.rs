@@ -14,7 +14,7 @@ use std::{
     io::{ErrorKind, Read, Write},
     net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
         mpsc::{self, Receiver, RecvTimeoutError},
     },
@@ -43,6 +43,8 @@ pub struct Router {
     entries: HashMap<u16, u16>,
     /// While it is set, those who connect do not take anything of what the board sends.
     pub are_deaf: Arc<AtomicBool>,
+    /// MAC addresses of the computers that the board has tried to turn on.
+    pub woken: Arc<Mutex<Vec<[u8; 6]>>>,
 }
 
 /// A connection of this computer joined to one of the board.
@@ -78,12 +80,14 @@ impl Router {
         let servers = servers.to_vec();
         let are_deaf = Arc::new(AtomicBool::new(false));
         let deaf = are_deaf.clone();
+        let woken = Arc::new(Mutex::new(Vec::new()));
+        let heard = woken.clone();
         thread::spawn(move || {
             cable.set_nonblocking(true).unwrap();
             loop {
                 match cable.accept() {
                     // Each time that the board starts, the cable is another one.
-                    Ok((cable, _)) => serve(cable, &listeners, &servers, &deaf),
+                    Ok((cable, _)) => serve(cable, &listeners, &servers, &deaf, &heard),
                     // Nobody answers for a board that is off.
                     Err(_) => listeners.iter().for_each(|(_, listener)| {
                         let _ = listener.accept();
@@ -96,6 +100,7 @@ impl Router {
             port,
             entries,
             are_deaf,
+            woken,
         }
     }
 
@@ -111,6 +116,7 @@ fn serve(
     listeners: &[(u16, TcpListener)],
     servers: &[(u16, u16)],
     are_deaf: &AtomicBool,
+    woken: &Mutex<Vec<[u8; 6]>>,
 ) {
     cable.set_nonblocking(false).unwrap();
     cable.set_nodelay(true).unwrap();
@@ -147,6 +153,7 @@ fn serve(
             Err(RecvTimeoutError::Disconnected) => return,
         };
         while let Some(frame) = next {
+            woken.lock().unwrap().extend(woken_by(&frame));
             match answer(&frame) {
                 Some(answer) => {
                     if send(&mut cable, &answer).is_err() {
@@ -274,6 +281,13 @@ fn read_frames(mut cable: TcpStream) -> Receiver<Vec<u8>> {
 fn send(cable: &mut TcpStream, frame: &[u8]) -> std::io::Result<()> {
     let size = (frame.len() as u32).to_be_bytes();
     cable.write_all(&[&size, frame].concat())
+}
+
+/// The computer that a frame for everyone turns on, if it is for that.
+fn woken_by(frame: &[u8]) -> Option<[u8; 6]> {
+    let content = frame.get(42..).filter(|_| frame[..6] == [0xFF; 6])?;
+    let mac = content.strip_prefix(&[0xFF; 6])?.first_chunk::<6>()?;
+    (content[6..] == mac.repeat(16)).then_some(*mac)
 }
 
 /// What the servers of the router say to a frame, if it is for them.

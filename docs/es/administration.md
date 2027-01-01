@@ -111,6 +111,10 @@ se envían.
   dirección MAC y, si se puede saber, el nombre. Pueden faltar móviles dormidos. En una red de más de
   1.024 direcciones solo busca las más cercanas a la placa, y en muchas redes de invitados solo encuentra el router.
 - **ARP table** tiene los aparatos con los que la placa ha hablado hace poco.
+- **Wake** enciende ordenadores de la red local que están apagados o dormidos (Wake-on-LAN). Añádelos con "Add" mientras están encendidos, porque
+  entonces la placa puede encontrar sus direcciones. El ordenador lo tiene que permitir, en la BIOS y en el sistema, y normalmente solo funciona por cable. No
+  responde a la señal: si has puesto su dirección IP, la página enseña cuándo responde a los pings. La
+  lista está en `computers.txt`, en la raíz de la tarjeta: en cada línea, la dirección MAC, la dirección IP o `-`, y el nombre.
 
 Estas herramientas también encuentran los nombres de otros aparatos que acaban en `.local`. Los tiempos son en milisegundos enteros.
 

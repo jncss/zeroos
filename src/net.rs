@@ -18,6 +18,8 @@ use core::{fmt, mem, net::Ipv4Addr};
 /// Ethernet header: destination, source and type.
 pub const ETHERNET_HEADER: usize = 14;
 const EVERYONE: [u8; 6] = [0xFF; 6];
+/// Nobody has to listen to it: what wakes a computer up is the content.
+const WAKE_PORT: u16 = 9;
 const KIND_IPV4: [u8; 2] = [0x08, 0x00];
 const KIND_ARP: [u8; 2] = [0x08, 0x06];
 
@@ -447,6 +449,17 @@ impl Host {
 
     pub fn end_ping(&mut self, id: u64) {
         self.pings.remove(id);
+    }
+
+    /// Asks a computer that is off to turn itself on: its network card waits for this while it sleeps.
+    pub fn wake(&mut self, mac: [u8; 6]) -> Result<(), Refusal> {
+        let config = self.config().ok_or(Refusal::Unreachable)?;
+        let content = [&EVERYONE[..], &mac.repeat(16)].concat();
+        let [source, destination] =
+            [config.address, Ipv4Addr::BROADCAST].map(|end| (end, WAKE_PORT));
+        // It does not have an address now, and so it goes to everyone.
+        self.send(EVERYONE, KIND_IPV4, &udp(source, destination, &content));
+        Ok(())
     }
 
     /// Whether the time that the next frame takes to arrive is being measured.

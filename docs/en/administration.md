@@ -109,6 +109,10 @@ one go: the one on its way arrives, and those after it are not sent.
   address and, if it can be known, their name. Sleeping phones may be missing. In a network larger than
   1,024 addresses, only those closest to the board are searched, and in many guest networks only the router is found.
 - **ARP table** has the devices that the board has talked to lately.
+- **Wake** turns on computers of the local network that are off or asleep (Wake-on-LAN). Add them with "Add" while they are on, as then
+  the board can find their addresses. The computer has to allow it, in its BIOS and in its system, and it usually works only by cable. It
+  does not answer to the signal: if you have given its IP address, the page shows when it answers to pings. The
+  list is in `computers.txt`, in the root of the card: on each line, the MAC address, the IP address or `-`, and the name.
 
 These tools also find the names of other devices that end in `.local`. The times are in whole milliseconds.
 

@@ -730,6 +730,20 @@ fn complaint(frame: &[u8], kind: [u8; 2]) -> Vec<u8> {
 }
 
 #[test]
+fn computers_are_woken_up() {
+    let mut sender = Sender::new();
+    sender.connect(1, true);
+    while sender.board.next_outgoing().is_some() {}
+    let mac = [0xA8, 0xA1, 0x59, 1, 2, 3];
+    sender.board.wake(mac).unwrap();
+    let frame = sender.board.next_outgoing().unwrap();
+    assert_eq!((&frame[..6], &frame[12..14]), (&[0xFF; 6][..], &[8, 0][..]));
+    assert_eq!((frame[23], &frame[30..34]), (17, &[0xFF; 4][..]));
+    assert_eq!(frame[42..], [&[0xFF; 6][..], &mac.repeat(16)].concat());
+    assert!(sender.board.next_outgoing().is_none());
+}
+
+#[test]
 fn routers_on_the_way_are_found() {
     let mut sender = Sender::new();
     // So that it knows where the other device is.

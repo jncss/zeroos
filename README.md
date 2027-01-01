@@ -77,6 +77,7 @@ The card is laid out like this:
     tryboot.txt                                      to try out another kernel
     settings.txt                                     your settings
     crontab.txt                                      what is done at certain times, if there is something
+    computers.txt                                    those that the page can turn on, if there is any
     programs/                                        your programs
     examples/                                        programs that are not started, and their sources in src
     data/                                            what the programs save
