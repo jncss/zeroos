@@ -8,7 +8,9 @@ const explain = (error) => error instanceof Error ? error.message : String(error
 async function request(path, options = {}, limit = 15000) {
   try {
     const answer = await fetch(path, { cache: 'no-store', signal: AbortSignal.timeout(limit), ...options });
-    return { code: answer.status, headers: answer.headers, content: new Uint8Array(await answer.arrayBuffer()) };
+    const start = performance.now();
+    const content = new Uint8Array(await answer.arrayBuffer());
+    return { code: answer.status, headers: answer.headers, content, time: performance.now() - start };
   } catch {
     throw new Failure('offline', 'The board does not answer');
   }
@@ -65,8 +67,10 @@ const board = {
   },
 
   /** Asks for something. The answer is made of bytes. */
-  /** `limit` is how long it can take, in milliseconds. */
-  async ask(action, parameters = [], content = new Uint8Array(0), limit = 60000, isRetry = false) {
+  async ask(action, parameters, content, limit) { return (await this.exchange(action, parameters, content, limit)).content; },
+
+  /** The same, with the time that the answer has taken to arrive. `limit` is for everything. Both are in milliseconds. */
+  async exchange(action, parameters = [], content = new Uint8Array(0), limit = 60000, isRetry = false) {
     const session = this.session;
     if (!session) throw new Failure('signed-out', 'You have to sign in');
     const count = ++session.count;
@@ -78,7 +82,7 @@ const board = {
     if (answer.code === 401 && !isRetry && this.identity) {
       // The board has restarted, or the session has not been used for some time.
       if (this.session === session) await this.signInAgain();
-      return this.ask(action, parameters, content, limit, true);
+      return this.exchange(action, parameters, content, limit, true);
     }
     if (answer.code === 401) throw new Failure('signed-out', 'The session has ended');
     const expected = hex(session.sign(utf8(`answer\n${answer.code}\n${count}\n`), answer.content));
@@ -87,7 +91,7 @@ const board = {
     }
     applyMask(session.mask, 1, count, answer.content);
     if (answer.code !== 200) throw new Failure('refused', sentence(decoder.decode(answer.content)));
-    return answer.content;
+    return answer;
   },
 
   /** Only once, even if several requests need it. */

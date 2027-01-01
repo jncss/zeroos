@@ -98,6 +98,8 @@ petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja 
 
 - **Diagnosis** comprova amb un botó el senyal de la Wi-Fi, l'adreça, el router, internet, els noms i l'hora, i diu
   què falla i què s'hi pot fer. Per fer-ho, mira si responen 1.1.1.1 (Cloudflare) i 8.8.8.8 (Google), i pregunta al servidor de noms per `example.com`.
+- **Speed** mesura a quina velocitat van les dades entre la placa i l'aparell amb el navegador, en els dos sentits. No és la velocitat de
+  la connexió a internet. Si aquest aparell també fa servir la Wi-Fi, se la reparteixen, i el resultat és més baix.
 - **Ping** diu si algú respon i quant triga. Molts aparells no responen als pings encara que estiguin engegats.
 - **Traceroute** ensenya els encaminadors que hi ha fins a un lloc. Els que no responen surten sense nom.
 - **Name lookup** pregunta al servidor de noms, o a un altre, per un nom o una adreça: les seves adreces, els servidors de
@@ -109,6 +111,8 @@ petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja 
 - **Devices** pregunta per totes les adreces de la xarxa local, i així també troba els aparells que no responen als pings, amb la seva
   adreça MAC i, si es pot saber, el nom. Hi poden faltar mòbils adormits. En una xarxa de més de
   1.024 adreces només busca les més properes a la placa, i en moltes xarxes de convidats només troba el router.
+- **Services** pregunta als aparells què ofereixen: impressores, televisors, carpetes compartides, pàgines web... Només hi surten els que
+  ho anuncien amb mDNS, que també es diu Bonjour.
 - **ARP table** té els aparells amb qui la placa ha parlat fa poc.
 - **Wake** engega ordinadors de la xarxa local que estan apagats o adormits (Wake-on-LAN). Afegeix-los amb "Add" mentre estan engegats, perquè
   llavors la placa en pot trobar les adreces. L'ordinador ho ha de permetre, a la BIOS i al sistema, i normalment només funciona per cable. No

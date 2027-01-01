@@ -137,6 +137,8 @@ struct Request {
     /// Without the content.
     head: String,
     content: Vec<u8>,
+    /// How long the content has taken to arrive, in milliseconds.
+    duration: u64,
 }
 
 impl Request {
@@ -348,6 +350,7 @@ impl Server {
         content
             .try_reserve_exact(size.saturating_sub(content.len()))
             .map_err(|_| Reply::text("503 Service Unavailable", "not enough memory"))?;
+        let start = timer::uptime_ms();
         while content.len() < size {
             let Ok(more) = receive() else {
                 return Ok(None);
@@ -355,7 +358,11 @@ impl Server {
             content.extend(more);
         }
         content.truncate(size);
-        Ok(Some(Request { head, content }))
+        Ok(Some(Request {
+            head,
+            content,
+            duration: timer::uptime_ms() - start,
+        }))
     }
 
     fn answer(&self, request: &Request, address: Ipv4Addr) -> Reply {
@@ -588,6 +595,8 @@ impl Service {
                 detail!("admin", "{} signs out from {address}", self.user);
                 Ok(Vec::new())
             }
+            // To measure the network: the content does not matter.
+            "upload-test" => Ok(format!("{}", request.duration).into_bytes()),
             _ => api::run(action, &content),
         };
         let (code, status, mut content) = match result {

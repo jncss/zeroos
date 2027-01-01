@@ -24,6 +24,8 @@ mod ntp;
 #[allow(dead_code)]
 #[path = "../src/probe.rs"]
 mod probe;
+#[path = "../src/services.rs"]
+mod services;
 #[allow(dead_code)]
 #[path = "../src/tcp.rs"]
 mod tcp;

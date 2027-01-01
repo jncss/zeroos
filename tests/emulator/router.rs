@@ -5,7 +5,7 @@
 //! board looks up lead to servers of this computer. The board cannot reach the real network.
 
 use crate::{
-    dhcp,
+    dhcp, mdns,
     net::{Config, Host},
 };
 use std::{
@@ -307,6 +307,7 @@ fn answer(frame: &[u8]) -> Option<Vec<u8>> {
         dhcp::SERVER_PORT => (Ipv4Addr::BROADCAST, lease(content)?),
         DNS_PORT => (BOARD, name(content)?),
         NTP_PORT => (BOARD, time(content)?),
+        mdns::PORT => (mdns::GROUP, services(content)?),
         _ => return None,
     };
     let mut packet = vec![0x45, 0];
@@ -424,6 +425,56 @@ fn name(question: &[u8]) -> Option<Vec<u8>> {
         answer.extend(content);
     }
     Some(answer)
+}
+
+/// What a printer and a web page say about themselves. The printer only answers to what it is asked for, and
+/// its kind is not one of the usual ones.
+fn services(message: &[u8]) -> Option<Vec<u8>> {
+    let name = |labels: &[&str]| {
+        let labels = labels.iter();
+        let parts = labels.map(|label| [&[label.len() as u8], label.as_bytes()].concat());
+        [parts.collect::<Vec<_>>().concat(), vec![0]].concat()
+    };
+    let all = name(&["_services", "_dns-sd", "_udp", "local"]);
+    let (pages, inks) = (name(&["_http", "_tcp", "local"]), name(&["_ink", "_tcp", "local"]));
+    let page = name(&["Settings", "_http", "_tcp", "local"]);
+    let printer = name(&["Office, 2nd. floor", "_ink", "_tcp", "local"]);
+    let hosts = [name(&["web", "local"]), name(&["printer", "local"])];
+    let place = |port: u16, host: &[u8]| [&[0; 4][..], &port.to_be_bytes(), host].concat();
+    let text = |line: &str| [&[line.len() as u8], line.as_bytes()].concat();
+    // What is asked for, and what the answer has: name, kind and content.
+    let (pointer, place_kind, text_kind, address) = (12, 33, 16, 1);
+    let known = [
+        (&all, pointer, vec![(&all, pointer, inks.clone())]),
+        (&inks, pointer, vec![(&inks, pointer, printer.clone())]),
+        (&printer, place_kind, vec![(&printer, place_kind, place(631, &hosts[1]))]),
+        (&printer, text_kind, vec![(&printer, text_kind, text("ty=Inkwell 3000"))]),
+        (&hosts[1], address, vec![(&hosts[1], address, vec![192, 168, 77, 31])]),
+        (
+            &pages,
+            pointer,
+            vec![
+                (&pages, pointer, page.clone()),
+                (&page, place_kind, place(8000, &hosts[0])),
+                (&page, text_kind, text("path=/start page")),
+                (&hosts[0], address, vec![192, 168, 77, 30]),
+            ],
+        ),
+    ];
+    let mut answer = vec![0, 0, 0x84, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (asked, kind, records) in known {
+        let question = [&asked[..], &[0, kind]].concat();
+        if !message.windows(question.len()).any(|part| part == question) {
+            continue;
+        }
+        for (name, kind, content) in records {
+            answer[7] += 1;
+            answer.extend([&name[..], &[0, kind, 0, 1, 0, 0, 0, 120]].concat());
+            answer.extend((content.len() as u16).to_be_bytes());
+            answer.extend(content);
+        }
+    }
+    (answer[7] > 0).then_some(answer)
 }
 
 /// NTP: the time of this computer.

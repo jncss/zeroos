@@ -16,14 +16,14 @@ const ANSWER_WAIT_MS: u64 = 3_000;
 const MAX_LOCAL_ATTEMPTS: u32 = 3;
 const LOCAL_WAIT_MS: u64 = 1_000;
 
-const HEADER: usize = 12;
-const FLAG_RESPONSE: u8 = 1 << 7;
+pub const HEADER: usize = 12;
+pub const FLAG_RESPONSE: u8 = 1 << 7;
 /// Ask the server to find the answer if it does not know it.
 const FLAG_RECURSE: u8 = 1 << 0;
 /// The answer did not fit.
 const FLAG_PARTIAL: u8 = 1 << 1;
 const NAME_NOT_FOUND: u8 = 3;
-const CLASS_INTERNET: u16 = 1;
+pub const CLASS_INTERNET: u16 = 1;
 
 pub const KIND_ADDRESS: u16 = 1;
 const KIND_SERVER: u16 = 2;
@@ -32,9 +32,9 @@ const KIND_AUTHORITY: u16 = 6;
 /// Name of an address: see `reverse_name`.
 pub const KIND_POINTER: u16 = 12;
 const KIND_MAIL: u16 = 15;
-const KIND_TEXT: u16 = 16;
+pub const KIND_TEXT: u16 = 16;
 const KIND_ADDRESS_6: u16 = 28;
-const KIND_SERVICE: u16 = 33;
+pub const KIND_SERVICE: u16 = 33;
 /// What can be asked for, as everybody calls it.
 const KINDS: [(&str, u16); 9] = [
     ("A", KIND_ADDRESS),
@@ -374,24 +374,28 @@ fn describe(kind: u16, message: &[u8], content: &[u8]) -> Option<String> {
 }
 
 /// Reads the name that `data` starts with, which is a part of `message`.
-fn read_name<'a>(message: &'a [u8], mut data: &'a [u8]) -> Option<String> {
+fn read_name(message: &[u8], data: &[u8]) -> Option<String> {
+    let labels = read_labels(message, data)?;
+    let labels = labels.iter().map(|label| String::from_utf8_lossy(label));
+    Some(labels.collect::<Vec<_>>().join("."))
+}
+
+/// The same, with its parts.
+pub fn read_labels<'a>(message: &'a [u8], mut data: &'a [u8]) -> Option<Vec<Vec<u8>>> {
     const MAX_LABELS: usize = 128;
-    let mut name = String::new();
+    let mut labels = Vec::new();
     // Those that lead to themselves would never end.
     for _ in 0..MAX_LABELS {
         let (&size, rest) = data.split_first()?;
         match size {
-            0 => return Some(name),
+            0 => return Some(labels),
             POINTER.. => {
                 let place = u16::from_be_bytes([size & !POINTER, *rest.first()?]);
                 data = message.get(place.into()..)?;
             }
             size => {
                 let (label, next) = rest.split_at_checked(size.into())?;
-                if !name.is_empty() {
-                    name.push('.');
-                }
-                name += &String::from_utf8_lossy(label);
+                labels.push(label.to_vec());
                 data = next;
             }
         }
@@ -403,7 +407,7 @@ fn read_name<'a>(message: &'a [u8], mut data: &'a [u8]) -> Option<String> {
 const POINTER: u8 = 0b1100_0000;
 
 /// Returns what comes after a name.
-fn skip_name(mut data: &[u8]) -> Option<&[u8]> {
+pub fn skip_name(mut data: &[u8]) -> Option<&[u8]> {
     loop {
         let (&size, rest) = data.split_first()?;
         match size {

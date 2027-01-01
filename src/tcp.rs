@@ -41,8 +41,9 @@ const MAX_SCALE: u8 = 14;
 const MAX_EARLY: usize = MAX_WINDOW / MAX_CONTENT + 1;
 /// What has been received is kept in pieces of this size, so that it does not have to be moved.
 const CHUNK: usize = 16 << 10;
-/// Data that a program can leave waiting to be sent.
-const MAX_WAITING: usize = 16 * 1024;
+/// Data that a program can leave waiting to be sent. Programs add more once per tick, every 10 ms: with
+/// less than this, the Wi-Fi network would have to wait for them.
+const MAX_WAITING: usize = 64 << 10;
 /// Those of the programs, whoever opened them.
 const MAX_OWNED: usize = 128;
 /// Those waiting for a program to take them, for each port.

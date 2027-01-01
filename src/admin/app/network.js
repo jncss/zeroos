@@ -3,12 +3,14 @@
 /** Each one has its own address, such as `#network/ping/192.168.1.1`. */
 const NETWORK_TOOLS = {
   check: ['Diagnosis', 'Whether everything works and, if not, what fails', diagnosisTool],
+  speed: ['Speed', 'How fast the data goes between the board and this device', speedTool],
   ping: ['Ping', 'Whether somebody answers, and how long they take', pingTool],
   route: ['Traceroute', 'The routers on the way to somewhere', routeTool],
   names: ['Name lookup', 'What the name servers know about a name or an address', lookupTool],
   port: ['Port', 'Whether a device accepts connections on a port', portTool],
   connections: ['Connections', 'Who the board is connected to, and which program it is', connectionsTool],
   devices: ['Devices', 'Who there is on the local network', devicesTool],
+  services: ['Services', 'What the devices of the local network offer', servicesTool],
   arp: ['ARP table', 'The devices that the board has talked to lately', neighborsTool],
   wake: ['Wake', 'Wake-on-LAN: turning on the computers of the local network', wakeTool],
 };

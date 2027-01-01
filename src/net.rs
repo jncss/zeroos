@@ -10,6 +10,7 @@ use crate::{
     dns::{self, Answer, Lookup, Question},
     mdns, ntp,
     probe::{Device, Echo, Pings, Sweep},
+    services::Browser,
     tcp,
 };
 use alloc::{collections::VecDeque, string::String, vec::Vec};
@@ -226,6 +227,8 @@ pub struct Host {
     pings: Pings,
     /// The last search for the devices of the network.
     sweep: Option<Sweep>,
+    /// The same, for what they offer.
+    browser: Option<Browser>,
     connections: tcp::Connections,
     /// Where the last DHCP message came from: the server, or the router leading to it.
     server_mac: [u8; 6],
@@ -271,6 +274,7 @@ impl Host {
             searches: Vec::new(),
             pings: Pings::new(),
             sweep: None,
+            browser: None,
             connections: tcp::Connections::new(random),
             server_mac: EVERYONE,
             received: 0,
@@ -294,6 +298,7 @@ impl Host {
             .min(self.connections.deadline())
             .min(self.search_deadline())
             .min(self.sweep.as_ref().map_or(u64::MAX, Sweep::deadline))
+            .min(self.browser.as_ref().map_or(u64::MAX, Browser::deadline))
     }
 
     fn responders(&self) -> impl Iterator<Item = &mdns::Responder> {
@@ -484,6 +489,19 @@ impl Host {
         self.sweep.as_ref()
     }
 
+    /// Starts looking for what the devices of the network offer, unless it is already doing it.
+    pub fn start_browsing(&mut self, now: u64) -> Result<(), Refusal> {
+        self.config().ok_or(Refusal::Unreachable)?;
+        if !self.browser.as_ref().is_some_and(Browser::is_running) {
+            self.browser = Some(Browser::new(now));
+        }
+        Ok(())
+    }
+
+    pub fn browser(&self) -> Option<&Browser> {
+        self.browser.as_ref()
+    }
+
     /// The devices whose Ethernet address is known, from the one heard the longest ago.
     pub fn neighbors(&self) -> impl Iterator<Item = &Neighbor> {
         self.neighbors.iter()
@@ -552,6 +570,10 @@ impl Host {
         }
         while let Some(address) = self.sweep.as_mut().and_then(|sweep| sweep.poll(now)) {
             self.send_arp(EVERYONE, ARP_REQUEST, [0; 6], address);
+        }
+        let browser = self.browser.as_mut();
+        for request in browser.map_or(Vec::new(), |browser| browser.poll(now)) {
+            self.send_request(&request, now);
         }
         while let Some((destination, segment)) = self.connections.poll(now) {
             self.send_segment(destination, segment, now);
@@ -777,6 +799,7 @@ impl Host {
         self.searches.clear();
         self.pings.clear();
         self.sweep = None;
+        self.browser = None;
         self.connections.clear();
         let Some(config) = self.config() else {
             return self.notices.push_back(Notice::AddressLost);
@@ -944,6 +967,11 @@ impl Host {
         let is_near = is_host(source) && config.next_hop(source) == Some(source);
         if !is_for_us || !is_near || source == config.address {
             return;
+        }
+        if message.source.1 == mdns::PORT
+            && let Some(browser) = &mut self.browser
+        {
+            browser.receive(message.content);
         }
         let answers = self.responders_mut();
         let answers = answers.filter_map(|name| name.receive(message, now));

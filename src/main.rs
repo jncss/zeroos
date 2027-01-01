@@ -56,6 +56,7 @@ mod screen;
 mod sd;
 mod sdhost;
 mod sdio;
+mod services;
 mod settings;
 mod smp;
 mod socket;

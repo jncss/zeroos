@@ -68,6 +68,7 @@ El kernel arranca directamente sobre el hardware, sin ningún otro sistema debaj
 | `src/mdns.rs`      | Nombre de la placa en la red local, `zeroos.local`           |
 | `src/dns.rs`       | Búsqueda de la dirección de un nombre de internet            |
 | `src/probe.rs`     | Pings a otros, y quién hay en la red local                   |
+| `src/services.rs`  | Lo que ofrecen los aparatos de la red                        |
 | `src/tcp.rs`       | Conexiones TCP                                               |
 | `src/socket.rs`    | Conexiones de red de los programas                           |
 | `src/wake.rs`      | Encender los ordenadores de la red local                     |

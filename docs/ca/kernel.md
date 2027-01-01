@@ -68,6 +68,7 @@ El kernel arrenca directament sobre el maquinari, sense cap altre sistema a sota
 | `src/mdns.rs`      | Nom de la placa a la xarxa local, `zeroos.local`              |
 | `src/dns.rs`       | Cerca de l'adreça d'un nom d'internet                         |
 | `src/probe.rs`     | Pings a altres, i qui hi ha a la xarxa local                  |
+| `src/services.rs`  | El que ofereixen els aparells de la xarxa                     |
 | `src/tcp.rs`       | Connexions TCP                                                |
 | `src/socket.rs`    | Connexions de xarxa dels programes                            |
 | `src/wake.rs`      | Engegar els ordinadors de la xarxa local                      |

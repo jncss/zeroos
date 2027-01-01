@@ -68,6 +68,7 @@ The kernel starts on the bare hardware, with no other system below, and does not
 | `src/mdns.rs`      | Name of the board on the local network, `zeroos.local`       |
 | `src/dns.rs`       | Looking up the address of an internet name                   |
 | `src/probe.rs`     | Pings to others, and who there is on the local network       |
+| `src/services.rs`  | What the devices of the network offer                        |
 | `src/tcp.rs`       | TCP connections                                              |
 | `src/socket.rs`    | Network connections of the programs                          |
 | `src/wake.rs`      | Turning on the computers of the local network                |

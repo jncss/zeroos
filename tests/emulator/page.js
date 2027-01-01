@@ -725,6 +725,19 @@ globalThis.steps = (() => {
       await press('Ping', () => all('main tr').find((row) => row.textContent.includes('gateway')));
       await shown('Answer from 192.168.77.1');
       if (location.hash !== '#network/ping/192.168.77.1') throw new Error(`it is in ${location.hash}`);
+
+      await tab('Services');
+      await shown('Press “Search”');
+      await press('Search');
+      await shown('2 services', 'ago', 'web page', '192.168.77.30:8000', 'web.local', 'Office, 2nd. floor', '_ink._tcp · Inkwell 3000', '192.168.77.31:631', 'printer.local');
+      const links = all('main table a').map((link) => link.href).join();
+      if (links !== 'http://192.168.77.30:8000/start%20page') throw new Error(`the links are ${links}`);
+
+      await tab('Speed');
+      await press('Measure', () => document.querySelector('main form'));
+      await until('that it has finished', () => all('main .figures').length === 2 && buttonIn(document.querySelector('main form'), 'Measure'), 60);
+      const speeds = all('main .figures').map((figures) => figures.innerText.replace(/\s+/g, ' '));
+      if (!speeds.every((text) => /^Speed \d+\.\d Mbit\/s In a second [\d.]+ [KM]iB Sent [\d.]+ MiB/.test(text))) throw new Error(`the speeds are ${speeds.join('; ')}`);
       await tab('ARP table');
       await shown('192.168.77.1', '02:00:00:00:00:01', 'valid');
     },

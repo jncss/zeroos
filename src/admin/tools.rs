@@ -40,6 +40,7 @@ pub fn run<'a>(action: &str, mut next: impl FnMut() -> &'a str) -> Result<String
         "net-connections" => Ok(connections()),
         "net-neighbors" => neighbors(),
         "net-devices" => devices(next() == "scan"),
+        "net-services" => services(next() == "scan"),
         _ => Err("the kernel does not know how to do it".into()),
     }
 }
@@ -289,4 +290,43 @@ fn devices(is_new: bool) -> Result<String, String> {
         })
         .collect();
     Ok(state.raw("devices", &json::list(devices.into_iter())).end())
+}
+
+/// What the devices said that they offer in the last search, or in a new one.
+fn services(is_new: bool) -> Result<String, String> {
+    let now = timer::uptime_ms();
+    let found = socket::with_host(|host| {
+        if is_new {
+            host.start_browsing(now)?;
+        }
+        let browser = host.browser().map(|browser| {
+            let state = Object::new()
+                .number("running", browser.is_running())
+                .number("progress", browser.progress())
+                .option(
+                    "age",
+                    browser.ended_at.map(|end| now.saturating_sub(end) / 1000),
+                );
+            (state, browser.services().collect::<Vec<_>>())
+        });
+        Ok::<_, net::Refusal>(browser)
+    });
+    let found = found.ok_or(Error::Unreachable).map_err(text)?;
+    let Some((state, services)) = found.map_err(|refusal| text(Error::from(refusal)))? else {
+        return Ok("null".into());
+    };
+    let services = json::list(services.iter().map(|service| {
+        Object::new()
+            .text("name", &service.name)
+            .text("kind", &service.kind)
+            .text("host", &service.host)
+            .option("port", service.port)
+            .text("address", &service.address.map(text).unwrap_or_default())
+            .raw(
+                "text",
+                &json::list(service.text.iter().map(|text| json::text(text))),
+            )
+            .end()
+    }));
+    Ok(state.raw("services", &services).end())
 }

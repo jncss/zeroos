@@ -8,6 +8,7 @@ use crate::{
     net::{Config, Host, Notice, Reply, ethernet},
     ntp,
     probe::{MAX_SIZE, Outcome, Sweep},
+    services::{Browser, Service},
 };
 use std::{cell::RefCell, net::Ipv4Addr};
 
@@ -549,7 +550,7 @@ fn a_board_connects_to_itself() {
             assert!(cable.frames.iter().all(|(.., frame)| frame[23] != 6));
             (0..2).all(|index| received[index].len() == sent[index].len())
         });
-        // A program can leave 16 KiB each time, and nothing has to wait for more than that.
+        // A program can leave 64 KiB each time, and nothing has to wait for more than that.
         assert!(is_done && received == sent && turns < 50, "{turns}");
 
         cable.boards[0].release(client);
@@ -812,6 +813,117 @@ fn the_devices_of_the_network_are_found() {
         );
         assert!(found.len() <= 3, "{found:?}");
         assert_eq!(sweep.progress(), 100);
+    }
+}
+
+/// Answer with these records: name, kind, lifetime and content.
+fn tell(records: &[(&str, u8, u8, &[u8])]) -> Vec<u8> {
+    let mut message = vec![0, 0, 0x84, 0, 0, 0, 0, records.len() as u8, 0, 0, 0, 0];
+    for (name, kind, lifetime, content) in records {
+        message.extend(encoded(name));
+        message.extend([0, *kind, 0x80, 1, 0, 0, 0, *lifetime, 0, content.len() as u8]);
+        message.extend(*content);
+    }
+    message
+}
+
+/// The parts of the name are separated by `/`, as they can have dots.
+fn encoded(name: &str) -> Vec<u8> {
+    let labels = name.split('/');
+    let labels = labels.map(|label| [&[label.len() as u8], label.as_bytes()].concat());
+    [labels.collect::<Vec<_>>().concat(), vec![0]].concat()
+}
+
+#[test]
+fn services_are_found_little_by_little() {
+    const POINTER: u8 = 12;
+    const TEXT: u8 = 16;
+    const SERVICE: u8 = 33;
+    const ALL: &str = "_services/_dns-sd/_udp/local";
+    let mut browser = Browser::new(0);
+    let mut now = 0;
+    // What it asks for the next time, all together.
+    let mut ask = |browser: &mut Browser| {
+        now = browser.deadline();
+        let messages = browser.poll(now);
+        assert!(messages.iter().all(|one| one.content.len() <= 1_400));
+        assert!(messages.iter().all(|one| one.destination == (mdns::GROUP, mdns::PORT)));
+        messages.iter().flat_map(|one| one.content.clone()).collect::<Vec<u8>>()
+    };
+    let wants = |asked: &[u8], name: &str, kind: u8| {
+        let question = [encoded(name), vec![0, kind]].concat();
+        asked.windows(question.len()).any(|part| part == question)
+    };
+
+    let asked = ask(&mut browser);
+    assert!(wants(&asked, ALL, POINTER) && wants(&asked, "_ipp/_tcp/local", POINTER));
+    browser.receive(&tell(&[(ALL, POINTER, 9, &encoded("_ink/_tcp/local"))]));
+    let asked = ask(&mut browser);
+    assert!(wants(&asked, "_ink/_tcp/local", POINTER));
+    let name = "Dr. Ink/_ink/_tcp/local";
+    browser.receive(&tell(&[("_INK/_tcp/local", POINTER, 9, &encoded(name))]));
+    let asked = ask(&mut browser);
+    assert!(wants(&asked, name, SERVICE) && wants(&asked, name, TEXT));
+    let place = [&[0, 0, 0, 0, 2, 119][..], &encoded("ink/local")].concat();
+    browser.receive(&tell(&[
+        (name, SERVICE, 9, &place),
+        (name, TEXT, 9, b"\x04a=b=\0\x01c"),
+    ]));
+    let asked = ask(&mut browser);
+    assert!(!wants(&asked, name, SERVICE) && wants(&asked, "ink/local", 1));
+    browser.receive(&tell(&[("ink/local", 1, 9, &[192, 168, 1, 7])]));
+    let service = Service {
+        name: "Dr. Ink".into(),
+        kind: "_ink._tcp".into(),
+        host: "ink.local".into(),
+        port: Some(631),
+        address: Some(address(7)),
+        text: vec!["a=b=".into(), "c".into()],
+    };
+    assert_eq!(browser.services().collect::<Vec<_>>(), [service]);
+    assert!(!wants(&ask(&mut browser), "ink/local", 1));
+
+    // One that says goodbye, others that are not services, and a question.
+    let other = encoded("Other/_ink/_tcp/local");
+    let mut question = tell(&[("_ink/_tcp/local", POINTER, 9, &other)]);
+    question[2] = 0;
+    browser.receive(&question);
+    browser.receive(&tell(&[
+        ("_ink/_tcp/local", POINTER, 9, &encoded("ink/local")),
+        (ALL, POINTER, 9, &encoded("local")),
+        ("_ink/_tcp/local", POINTER, 0, &encoded(name)),
+    ]));
+    assert_eq!(browser.services().count(), 0);
+    assert!(browser.is_running() && ask(&mut browser).is_empty());
+    assert!(!browser.is_running() && browser.progress() == 100);
+    browser.receive(&tell(&[("_ink/_tcp/local", POINTER, 9, &other)]));
+    assert_eq!(browser.services().count(), 0, "it is over");
+}
+
+#[test]
+fn strange_services_do_not_break_the_kernel() {
+    let mut random = Random::new(11);
+    let mut browser = Browser::new(0);
+    let place = [&[0; 6][..], &encoded("a/local")].concat();
+    let good = tell(&[
+        ("_a/_tcp/local", 12, 9, &encoded("b/_a/_tcp/local")),
+        ("b/_a/_tcp/local", 33, 9, &place),
+        ("b/_a/_tcp/local", 16, 9, b"\x01c"),
+        ("a/local", 1, 9, &[1, 2, 3, 4]),
+    ]);
+    for _ in 0..50_000 {
+        let mut message = good.clone();
+        for _ in 0..random.below(6) {
+            let place = random.below(message.len());
+            message[place] = [0, 0xC0, 0xFF, random.next() as u8][random.below(4)];
+        }
+        message.truncate(1 + random.below(2 * message.len()));
+        browser.receive(&message);
+    }
+    assert!(browser.services().count() <= 500);
+    while browser.is_running() {
+        let messages = browser.poll(browser.deadline());
+        assert!(messages.len() <= 16);
     }
 }
 

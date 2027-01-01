@@ -22,6 +22,7 @@ mod kernel {
     pub mod pins;
     pub mod probe;
     pub mod pwm;
+    pub mod services;
     pub mod settings;
     pub mod spi;
     pub mod tcp;

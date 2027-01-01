@@ -99,6 +99,8 @@ se envían.
 
 - **Diagnosis** comprueba con un botón la señal de la Wi-Fi, la dirección, el router, internet, los nombres y la hora, y dice
   qué falla y qué se puede hacer. Para hacerlo, mira si responden 1.1.1.1 (Cloudflare) y 8.8.8.8 (Google), y pregunta al servidor de nombres por `example.com`.
+- **Speed** mide a qué velocidad van los datos entre la placa y el aparato con el navegador, en los dos sentidos. No es la velocidad de
+  la conexión a internet. Si ese aparato también usa la Wi-Fi, se la reparten, y el resultado es más bajo.
 - **Ping** dice si alguien responde y cuánto tarda. Muchos aparatos no responden a los pings aunque estén encendidos.
 - **Traceroute** enseña los encaminadores que hay hasta un sitio. Los que no responden salen sin nombre.
 - **Name lookup** pregunta al servidor de nombres, o a otro, por un nombre o una dirección: sus direcciones, los servidores de
@@ -110,6 +112,8 @@ se envían.
 - **Devices** pregunta por todas las direcciones de la red local, y así también encuentra los aparatos que no responden a los pings, con su
   dirección MAC y, si se puede saber, el nombre. Pueden faltar móviles dormidos. En una red de más de
   1.024 direcciones solo busca las más cercanas a la placa, y en muchas redes de invitados solo encuentra el router.
+- **Services** pregunta a los aparatos qué ofrecen: impresoras, televisores, carpetas compartidas, páginas web... Solo salen los que lo
+  anuncian con mDNS, también llamado Bonjour.
 - **ARP table** tiene los aparatos con los que la placa ha hablado hace poco.
 - **Wake** enciende ordenadores de la red local que están apagados o dormidos (Wake-on-LAN). Añádelos con "Add" mientras están encendidos, porque
   entonces la placa puede encontrar sus direcciones. El ordenador lo tiene que permitir, en la BIOS y en el sistema, y normalmente solo funciona por cable. No

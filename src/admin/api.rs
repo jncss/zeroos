@@ -17,7 +17,7 @@ use crate::{
     screen, settings, smp, socket, timer, trial,
     update::PIECE_SIZE,
 };
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 use core::fmt::Display;
 
 pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
@@ -71,6 +71,11 @@ pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
         "save-cron" => cron::save(content).map(done)?,
         "run-job" => cron::run_now(content).map(done)?,
 
+        "download-test" => {
+            // To measure the network. It is encrypted later: nothing on the way can make it smaller.
+            const MAX_SIZE: usize = 4 << 20;
+            return Ok(vec![0; number::<usize>(next())?.min(MAX_SIZE)]);
+        }
         "networks" => networks(next() == "scan")?,
         _ if action.starts_with("net-") => tools::run(action, next)?,
 

@@ -97,6 +97,8 @@ one go: the one on its way arrives, and those after it are not sent.
 
 - **Diagnosis** checks with one button the Wi-Fi signal, the address, the router, the internet, the names and the time, and
   says what fails and what to do. To do it, it asks 1.1.1.1 (Cloudflare) and 8.8.8.8 (Google) for an answer, and the name server for `example.com`.
+- **Speed** measures how fast the data goes between the board and the device with the browser, both ways. It is not the speed of the
+  internet connection. If that device also uses the Wi-Fi, both share it, and the result is lower.
 - **Ping** says whether somebody answers and how long they take. Many devices do not answer to pings even if they are on.
 - **Traceroute** shows the routers on the way to a place. Those that do not answer are left without a name.
 - **Name lookup** asks the name server, or another one, about a name or an address: its addresses, mail servers,
@@ -108,6 +110,8 @@ one go: the one on its way arrives, and those after it are not sent.
 - **Devices** asks for every address of the local network, which also finds those that do not answer to pings, with their MAC
   address and, if it can be known, their name. Sleeping phones may be missing. In a network larger than
   1,024 addresses, only those closest to the board are searched, and in many guest networks only the router is found.
+- **Services** asks the devices what they offer: printers, televisions, shared folders, web pages... Only those that announce it with
+  mDNS, also called Bonjour, come out.
 - **ARP table** has the devices that the board has talked to lately.
 - **Wake** turns on computers of the local network that are off or asleep (Wake-on-LAN). Add them with "Add" while they are on, as then
   the board can find their addresses. The computer has to allow it, in its BIOS and in its system, and it usually works only by cable. It
