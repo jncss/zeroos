@@ -49,6 +49,7 @@ pub fn page(directory: &str) -> Check {
     browser.run("files()")?;
     browser.run("database()")?;
     browser.run("structure()")?;
+    browser.run("newDatabase()")?;
     browser.run("origins()")?;
     browser.run("closed()")?;
     board.during(|_| {}, || browser.run("settings()"))?;

@@ -90,9 +90,9 @@ removed: their place is used again. A program with a database takes up some 300 
 
 ## In the browser
 
-The [administration page](administration.md) opens any database of the card: in "Files", press its name to see its records, look for
-them and change them, and to change its tables. Programs look for the tables and the fields by their names: if one is renamed or
-removed there, `prepare` makes it again, empty.
+The [administration page](administration.md) opens any database of the card: in "Files", press its name to see its records, look
+for them and change them, and to change its tables. "New database" makes one. Programs look for the tables and the fields by
+their names: if one is renamed or removed there, `prepare` makes it again, empty.
 
 ## On the computer
 

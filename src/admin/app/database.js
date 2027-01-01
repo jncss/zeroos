@@ -76,7 +76,7 @@ function database(view, path) {
     if (!tables.length) {
       [chosen, info] = [null, null];
       drawTables();
-      return void content.replaceChildren(empty('The database has no tables'));
+      return void content.replaceChildren(empty('The database has no tables yet: add one with “New table”'));
     }
     if (!tables.some(({ name }) => name === chosen)) return choose(tables[0].name);
     const found = await askDatabase(path, 'db-table', { table: chosen });

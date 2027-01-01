@@ -55,7 +55,9 @@ Els fitxers de text de fins a 1 MiB s'obren en un editor prement-ne el nom. El c
 Rust, C, JavaScript, Python, shell, HTML, CSS, JSON, TOML i YAML, fins a 100 KiB.
 
 Una [base de dades](databases.md), de qualsevol mida i amb qualsevol nom, s'obre amb les seves taules quan se'n prem el nom. Pot
-ser la d'un programa, a `/data`, o qualsevol altra que hagi fet goisam:
+ser la d'un programa, a `/data`, o qualsevol altra que hagi fet goisam. "New database" en crea una sense taules a la carpeta oberta,
+i l'obre. Si el nom no té extensió, s'hi afegeix `.db`.
+
 
 - Prem el nom d'un camp per ordenar per ell, si té un índex, i "Filter" per veure només alguns registres. Es poden fer servir
   uns quants filtres alhora.

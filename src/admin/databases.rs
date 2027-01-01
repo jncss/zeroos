@@ -41,6 +41,14 @@ const MAX_CELL: usize = 200;
 const MAX_SHOWN: usize = 96 << 10;
 
 pub fn run(action: &str, path: &str, content: &[u8]) -> Result<String, String> {
+    if action == "db-create" {
+        let result = create(path);
+        match &result {
+            Ok(()) => note!("admin", "{path}: database created"),
+            Err(error) => warning!("admin", "{error}"),
+        }
+        return result.map(|()| "{}".into());
+    }
     let request = match content {
         [] => Json::Null,
         _ => str::from_utf8(content)
@@ -76,6 +84,24 @@ pub fn run(action: &str, path: &str, content: &[u8]) -> Result<String, String> {
         _ => {}
     }
     result
+}
+
+/// Makes a database without tables. What there is with that name is never touched, even if it is an empty file.
+fn create(path: &str) -> Result<(), String> {
+    files::check_target(path)?;
+    let failed = |error: fat::Error| format!("{path}: {error}");
+    match fat::info(path) {
+        Ok(_) => return Err(failed(fat::Error::Exists)),
+        Err(fat::Error::NotFound) => {}
+        Err(error) => return Err(failed(error)),
+    }
+    Database::open(path).map(|_| ()).map_err(|error| {
+        // If the card is full, the file may have been left empty.
+        if fat::info(path).is_ok_and(|file| !file.is_directory && file.size == 0) {
+            let _ = fat::remove(path);
+        }
+        format!("{path}: {}", explain(error))
+    })
 }
 
 fn open(path: &str) -> Result<Database, String> {

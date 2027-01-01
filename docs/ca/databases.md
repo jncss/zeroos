@@ -90,9 +90,9 @@ s'esborren registres: el seu lloc es torna a fer servir. Un programa amb una bas
 
 ## Al navegador
 
-La [pàgina d'administració](administration.md) obre qualsevol base de dades de la targeta: a "Files", prem-ne el nom per veure'n els
-registres, buscar-los i canviar-los, i per canviar-ne les taules. Els programes busquen les taules i els camps pel nom: si allà se
-n'esborra un o se li canvia el nom, `prepare` el torna a crear, buit.
+La [pàgina d'administració](administration.md) obre qualsevol base de dades de la targeta: a "Files", prem-ne el nom per veure'n
+els registres, buscar-los i canviar-los, i per canviar-ne les taules. "New database" en crea una. Els programes busquen les
+taules i els camps pel nom: si allà se n'esborra un o se li canvia el nom, `prepare` el torna a crear, buit.
 
 ## A l'ordinador
 

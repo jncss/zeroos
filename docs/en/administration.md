@@ -54,7 +54,9 @@ Text files of up to 1 MiB open in an editor by pressing their name. Code is show
 JavaScript, Python, shell, HTML, CSS, JSON, TOML and YAML, up to 100 KiB.
 
 A [database](databases.md), of any size and with any name, opens with its tables when its name is pressed. It can be one
-of a program, in `/data`, or any other that goisam has made:
+of a program, in `/data`, or any other that goisam has made. "New database" makes one without tables in the folder that is
+open, and opens it. If its name has no extension, it gets `.db`.
+
 
 - Press the name of a field to sort by it, if it has an index, and "Filter" to show only some records. Several filters can
   be used at once.

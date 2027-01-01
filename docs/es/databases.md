@@ -90,9 +90,9 @@ cuando se borran registros: su sitio se vuelve a usar. Un programa con una base 
 
 ## En el navegador
 
-La [página de administración](administration.md) abre cualquier base de datos de la tarjeta: en "Files", pulsa su nombre para ver sus
-registros, buscarlos y cambiarlos, y para cambiar sus tablas. Los programas buscan las tablas y los campos por su nombre: si allí se
-borra uno o se le cambia el nombre, `prepare` lo vuelve a crear, vacío.
+La [página de administración](administration.md) abre cualquier base de datos de la tarjeta: en "Files", pulsa su nombre para
+ver sus registros, buscarlos y cambiarlos, y para cambiar sus tablas. "New database" crea una. Los programas buscan las tablas y
+los campos por su nombre: si allí se borra uno o se le cambia el nombre, `prepare` lo vuelve a crear, vacío.
 
 ## En el ordenador
 

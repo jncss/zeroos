@@ -57,7 +57,7 @@ pub fn check(path: &str) -> Result<(), String> {
 }
 
 /// The same, for something new.
-fn check_target(path: &str) -> Result<(), String> {
+pub fn check_target(path: &str) -> Result<(), String> {
     match fat::names(path).next() {
         Some(name) if name == programs::DIRECTORY => Err(format!(
             "{path}: only programs can be there, and not as files"

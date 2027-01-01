@@ -545,6 +545,39 @@ globalThis.steps = (() => {
       await until('its key', () => row('id')?.innerText.includes('numbered by itself'));
     },
 
+    async newDatabase() {
+      const name = () => until('the name', () => inDialog()?.querySelector('input'));
+      await open('Files');
+      await press('shared', () => row('shared'));
+      await until('the folder', () => location.hash === '#files/shared' && buttonIn(document, 'Up one level'));
+      await press('New database');
+      write(await name(), 'my stock');
+      await press('Create', inDialog);
+      await until('the database', () => location.hash === '#database/shared/my%20stock.db' && document.querySelector('main').innerText.includes('The database has no tables'));
+      await press('New table');
+      write(await name(), 'parts');
+      await press('Create', inDialog);
+      await told('Table created');
+      await until('its key', () => row('id')?.innerText.includes('numbered by itself'));
+
+      // What is already there stays as it is, and a database cannot be anywhere.
+      await press('shared');
+      await press('New database', () => row('my stock.db') && document);
+      write(await name(), 'MY STOCK.db');
+      await press('Create', inDialog);
+      await until('that it is there', () => inDialog()?.textContent.includes('already something with that name'));
+      await press('Cancel', inDialog);
+      const kept = await askDatabase('/shared/my stock.db', 'db-tables');
+      if (kept.length !== 1 || kept[0].name !== 'parts') throw new Error(`it has ${JSON.stringify(kept)}`);
+      await writeFile('/shared/empty.db', new Uint8Array(0));
+      for (const [path, why] of [['/shared/empty.db', 'already something'], ['/shared', ''], ['/programs/new.db', 'only programs'], ['/system/new.db', 'protected'], ['/settings.txt', 'protected'], ['/nowhere/new.db', 'not found'], ['', '']]) {
+        const error = await board.json('db-create', path).then(() => null, (error) => error);
+        if (error?.kind !== 'refused' || !error.message.includes(why)) throw new Error(`${path}: ${error?.message ?? 'it is made'}`);
+      }
+      if ((await board.json('files', '/shared')).find(({ name }) => name === 'empty.db').size) throw new Error('an empty file has been changed');
+      for (const file of ['my stock.db', 'empty.db']) await board.json('remove', `/shared/${file}`);
+    },
+
     async settings() {
       await open('Settings');
       await until('the form', () => all('main input').length > 10);

@@ -55,7 +55,9 @@ Los archivos de texto de hasta 1 MiB se abren en un editor pulsando su nombre. E
 Rust, C, JavaScript, Python, shell, HTML, CSS, JSON, TOML y YAML, hasta 100 KiB.
 
 Una [base de datos](databases.md), de cualquier tamaño y con cualquier nombre, se abre con sus tablas cuando se pulsa su nombre. Puede
-ser la de un programa, en `/data`, o cualquier otra que haya hecho goisam:
+ser la de un programa, en `/data`, o cualquier otra que haya hecho goisam. "New database" crea una sin tablas en la carpeta abierta,
+y la abre. Si el nombre no tiene extensión, se le añade `.db`.
+
 
 - Pulsa el nombre de un campo para ordenar por él, si tiene un índice, y "Filter" para ver solo algunos registros. Se pueden usar
   varios filtros a la vez.

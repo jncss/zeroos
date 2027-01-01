@@ -153,6 +153,11 @@ function files(view, start) {
   view.subtitle('What is on the microSD card');
   const actions = [
     button('New folder', 'plus', async () => { if (await askText('New folder', 'Name', '', 'Create', (name) => board.json('mkdir', `${path}/${name}`))) refresh(); }),
+    button('New database', 'plus', async () => {
+      let file;
+      const create = (name) => board.json('db-create', file = `${path}/${name.includes('.') ? name : `${name}.db`}`);
+      if (await askText('New database', 'Name', '', 'Create', create)) location.hash = addressOf('database', file);
+    }),
     button('Upload', 'update', () => chooseFiles('', true, send), 'primary')];
   view.actions.append(...actions);
   const hint = h('p', { class: 'muted hint-line hidden' }, 'Programs are added, renamed and removed in ', h('a', { href: '#programs' }, 'Programs'), '.');
