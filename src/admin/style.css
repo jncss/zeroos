@@ -63,6 +63,7 @@ main > * { min-width: 0; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; }
 .card > header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .card > .body { padding: 18px; }
+.card > .hint-line { margin: 0; padding: 14px 18px 0; }
 .grid { display: grid; gap: 16px; grid-template-columns: repeat(12, minmax(0, 1fr)); }
 .grid > * { grid-column: span 6; }
 .grid > .third { grid-column: span 3; }

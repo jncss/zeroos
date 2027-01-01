@@ -12,7 +12,7 @@ mod expression;
 
 use crate::{abi, clock, fat, lock::Mutex, programs, sched, timer, trial};
 use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
-use core::fmt;
+use core::{fmt, range::Range};
 pub use expression::Expression;
 
 pub const FILE: &str = "crontab.txt";
@@ -217,6 +217,41 @@ pub fn run_now(line: &[u8]) -> Result<(), String> {
     let job = jobs.into_iter().find(|job| job.line == line);
     let (_, command) = job.ok_or("this job has changed")?.content?;
     attend(line, &command)
+}
+
+/// To be called when a program has another name: the jobs start and stop it with the new one. Returns
+/// `false` if there are none.
+pub fn rename_program(name: &str, new_name: &str) -> Result<bool, String> {
+    let (text, jobs) = table();
+    let is_own = |number| {
+        let job = jobs.iter().find(|job| job.number == number);
+        let content = job.and_then(|job| job.content.as_ref().ok());
+        content.is_some_and(|(_, command)| programs::is_same(command.parts().1, name))
+    };
+    let mut new_text = String::new();
+    for (number, line) in (1..).zip(text.split_inclusive('\n')) {
+        let place = is_own(number).then(|| place_of_program(line)).flatten();
+        match place {
+            Some(place) => {
+                new_text += &line[..place.start];
+                new_text += new_name;
+                new_text += &line[place.end..];
+            }
+            None => new_text += line,
+        }
+    }
+    let has_changed = new_text != text;
+    if has_changed {
+        save(new_text.as_bytes())?;
+    }
+    Ok(has_changed)
+}
+
+/// Where the name of the program is in the line of a job.
+fn place_of_program(line: &str) -> Option<Range<usize>> {
+    let mut words = line.split_whitespace();
+    words.find(|word| ["start", "stop", "restart"].contains(word))?;
+    line.substr_range(words.next()?)
 }
 
 fn load() {

@@ -59,7 +59,22 @@ const download = (path, total) => attempt(async () => {
   const message = progress(`Downloading ${name}`, true);
   try { save(name, await readFile(path, total, message.set)); } finally { message.end(); }
 });
-/** Sends some files to a directory. Returns how many have arrived. */
+/** Puts a program with the others. The board checks that it can run it. */
+async function addProgram(name, content, onprogress = () => {}) {
+  if (content.length <= WHOLE) return void await board.ask('add-program', [name], content);
+  // It cannot go at once: it is left somewhere else until it is complete.
+  const part = `/${name}.elf.new`;
+  await writeFile(part, content, onprogress);
+  try {
+    await board.json('move-to-programs', part, name, 'replace');
+  } catch (error) {
+    await board.ask('remove', [part]).catch(() => {});
+    throw error;
+  }
+}
+/** The name of a program, from that of its file, or nothing if it cannot be one. */
+const programName = (file) => file.match(/^([\w-]{1,32})\.elf$/i)?.[1];
+/** Sends some files to a directory or, without it, some programs. Returns how many have arrived. */
 async function upload(directory, files) {
   const arrived = [];
   const message = progress('', true);
@@ -68,7 +83,8 @@ async function upload(directory, files) {
       message.set(0); // those that come after a cancelled one are not sent
       message.label(`Sending ${file.name}`);
       const content = new Uint8Array(await file.arrayBuffer());
-      await writeFile(`${directory}/${file.name}`, content, message.set);
+      if (directory === null) await addProgram(programName(file.name), content, message.set);
+      else await writeFile(`${directory}/${file.name}`, content, message.set);
     });
     if (isDone) arrived.push(file.name);
     else if (message.isCancelled) break;

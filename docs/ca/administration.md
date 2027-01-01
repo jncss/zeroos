@@ -34,9 +34,18 @@ Els programes que arrenquen sols i el que poden fer servir es desen sense reinic
 El que la placa necessita per arrencar es pot llegir però no canviar a "Files": la carpeta `system`,
 els fitxers del firmware, `settings.txt`, que es canvia a "Settings", i `crontab.txt`, a "Schedule".
 
-Per moure una cosa a una altra carpeta, prem "Move" al costat, o marca'n unes quantes en una pantalla
-ampla i prem "Move" a dalt. Així, un programa de `examples`, o de qualsevol altra carpeta, es
-passa a `programs` quan cal.
+Per moure una cosa a una altra carpeta, prem "Move" al costat, o marca'n unes quantes en una
+pantalla ampla i prem "Move" a dalt.
+
+Els programes només funcionen des de `programs`, i a "Files" aquesta carpeta només es pot mirar i copiar-ne
+fitxers. Hi entren amb "Add program", a "Programs"; amb "Move to programs", al costat de qualsevol fitxer
+`.elf` d'una altra carpeta; amb "Update"; amb una còpia de seguretat, o des de l'ordinador. La placa els
+comprova abans: el que no és un programa, o és per a una altra versió de ZeroOS, no hi entra, i el que
+ja hi havia es queda.
+
+La placa recorda on era abans un programa: "Move back to /examples", a la carpeta `programs` o a
+"Programs", l'hi torna, i abans el para si està en marxa. Si no ho sap, com amb `hello`, el botó és
+"Move to another folder", i pregunta a quina.
 
 "Copy" va igual, només amb fitxers, i deixa l'original on era. Si és un de sol, se li pot posar un altre
 nom: a la mateixa carpeta, proposa `hello-copy.elf`. La placa fa la còpia sola, sense passar per la
@@ -45,9 +54,10 @@ xarxa. Els fitxers que la placa necessita per arrencar també es poden copiar.
 Els fitxers de text de fins a 1 MiB s'obren en un editor prement-ne el nom. El codi hi surt en colors:
 Rust, C, JavaScript, Python, shell, HTML, CSS, JSON, TOML i YAML, fins a 100 KiB.
 
-Si un programa s'esborra o es mou fora de `programs`, també es treu de la configuració, perquè la placa no
-provi d'engegar-lo; si canvia de nom, també hi canvia. Les tasques de "Schedule" s'hi queden, marcades
-amb "not on the card".
+"Rename" i "Remove" són a "Programs", per als que no estan en marxa. Un programa amb un altre nom conserva
+el que ha desat, i la configuració i les tasques de "Schedule" canvien amb ell. Si s'esborra o es mou a una
+altra carpeta, es treu de la configuració, perquè la placa no provi d'engegar-lo, però les seves tasques
+s'hi queden, marcades amb "not on the card".
 
 Si se'n va el corrent just mentre es canvia un nom o es mou una cosa, pot quedar amb tots dos noms.
 No es perd res, però revisa la targeta en un ordinador (`fsck.fat` o `chkdsk`) abans d'esborrar-ne
@@ -62,7 +72,7 @@ petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja 
 "Backup" baixa en un sol fitxer ZIP, que qualsevol ordinador pot obrir, el que triïs: la configuració, les
 tasques programades, els programes, el que han desat i, si vols, els altres fitxers de la targeta. Per
 recuperar-ho, deixa anar el fitxer a la mateixa secció: pots tornar a triar, i el fitxer es comprova
-sencer abans de canviar res. El que la targeta té amb els mateixos noms se substitueix, i la resta es
+sencer abans de canviar res. Un programa que aquest kernel no pot executar no es recupera, i la pàgina ho diu. El que la targeta té amb els mateixos noms se substitueix, i la resta es
 queda. La configuració va al final, a prova si cal. El fitxer porta a dins les contrasenyes i la clau,
 sense xifrar: guarda'l en un lloc segur.
 

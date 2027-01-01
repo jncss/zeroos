@@ -1,12 +1,13 @@
 //! The programs that the kernel runs: those of the start, and those asked for over the network.
 
 use crate::{
-    clock, fat,
+    clock, cron, data, fat,
     lock::Mutex,
-    process::{Exit, Group, Process},
+    origins,
+    process::{self, Exit, Group, Process},
     sched,
     settings::{self, Needs, Permissions},
-    socket, timer, trial,
+    socket, timer, trial, update,
 };
 use alloc::{format, string::String, sync::Arc, vec::Vec};
 use core::fmt;
@@ -175,35 +176,121 @@ pub fn stop(name: &str) -> Result<(), String> {
     })
 }
 
-/// Removes a program that is not running from the card and from the settings. What it has saved
-/// stays.
-pub fn remove(name: &str) -> Result<(), String> {
+/// Path of a program.
+fn path_of(name: &str) -> String {
+    format!("{DIRECTORY}/{name}.elf")
+}
+
+/// Checks that a program can be changed now, and returns its name as it is on the card.
+fn find_idle(name: &str) -> Result<String, String> {
     if !trial::is_idle() {
         return Err(format!("{}", trial::Error::Busy));
     }
     let names = on_card().map_err(|error| format!("{DIRECTORY}: {error}"))?;
-    let name = names.iter().find(|other| is_same(other, name));
+    let name = names.into_iter().find(|other| is_same(other, name));
     let name = name.ok_or("there is no such program on the card")?;
-    if is_active(name) {
-        return Err("it is running: stop it first".into());
+    match is_active(&name) {
+        true => Err("it is running: stop it first".into()),
+        false => Ok(name),
     }
-    let path = format!("{DIRECTORY}/{name}.elf");
-    fat::remove(&path).map_err(|error| format!("{path}: {error}"))?;
-    note!(name, "removed from the card");
-    forget(name, None);
+}
+
+/// Checks that something can be a program with this name, before it is put with the others.
+fn check_new(name: &str, image: &[u8]) -> Result<(), String> {
+    if !trial::is_idle() {
+        return Err(format!("{}", trial::Error::Busy));
+    }
+    if !update::is_program_name(name) {
+        return Err(format!(
+            "{name}: a name can only have letters, digits, - and _, and 32 of them at most"
+        ));
+    }
+    let result = process::check_image(image);
+    result
+        .map(|_| ())
+        .map_err(|error| format!("{name}: {error}"))
+}
+
+/// Saves a program, in the place of the one with the same name if there is one. Returns `false` if it
+/// was already there.
+pub fn add(name: &str, image: &[u8]) -> Result<bool, String> {
+    check_new(name, image)?;
+    let is_new = fat::create_directory(DIRECTORY)
+        .and_then(|_| fat::write(&path_of(name), image, clock::local_time()))
+        .map_err(|error| format!("{name}: {error}"))?;
+    if is_new {
+        note!(name, "written, {} KiB", crate::kibibytes(image.len()));
+    }
+    Ok(is_new)
+}
+
+/// Puts a file of the card with the programs.
+pub fn move_in(from: &str, name: &str, can_replace: bool) -> Result<(), String> {
+    let failed = |error| format!("{from}: {error}");
+    check_new(name, &fat::read(from).map_err(failed)?)?;
+    fat::create_directory(DIRECTORY)
+        .and_then(|_| fat::rename(from, &path_of(name), can_replace))
+        .map_err(failed)?;
+    note!("admin", "{from} is now the program {name}");
+    origins::note(name, from);
     Ok(())
 }
 
-/// To be called when something of the card has been moved or, without `to`, removed: if it was a
-/// program, the settings must not name it any more.
-pub fn follow(from: &str, to: Option<&str>) {
-    let Some(name) = name_of(from) else {
-        return;
-    };
-    let new_name = to.and_then(name_of);
-    if new_name != Some(name) {
-        forget(name, new_name);
+/// Takes a program that is not running out of the programs and the settings, and leaves it in a
+/// directory.
+pub fn move_out(name: &str, directory: &str, can_replace: bool) -> Result<(), String> {
+    let name = find_idle(name)?;
+    let to = format!("{}/{name}.elf", directory.trim_end_matches('/'));
+    fat::rename(&path_of(&name), &to, can_replace).map_err(|error| format!("{to}: {error}"))?;
+    note!(&name, "moved to {to}");
+    forget(&name, None);
+    Ok(())
+}
+
+/// Gives another name to a program that is not running, also in the settings, in the schedule and to
+/// what it has saved.
+pub fn rename(name: &str, new_name: &str) -> Result<(), String> {
+    let name = find_idle(name)?;
+    let (from, to) = (path_of(&name), path_of(new_name));
+    check_new(
+        new_name,
+        &fat::read(&from).map_err(|error| format!("{from}: {error}"))?,
+    )?;
+    let is_other = !is_same(&name, new_name);
+    if is_other && data::exists(new_name) {
+        return Err(format!(
+            "there are already files of a program called {new_name}"
+        ));
     }
+    fat::rename(&from, &to, false).map_err(|error| format!("{to}: {error}"))?;
+    note!(&name, "it is {new_name} now");
+    if is_other && let Err(error) = data::rename(&name, new_name) {
+        warning!(
+            new_name,
+            "what it had saved is still with its old name: {error}"
+        );
+    }
+    origins::rename(&name, new_name);
+    if is_other {
+        forget(&name, Some(new_name));
+        match cron::rename_program(&name, new_name) {
+            Ok(true) => note!(&name, "it is {new_name} in the schedule too"),
+            Ok(false) => {}
+            Err(error) => warning!(&name, "it is still in the schedule: {error}"),
+        }
+    }
+    Ok(())
+}
+
+/// Removes a program that is not running from the card and from the settings. What it has saved
+/// stays.
+pub fn remove(name: &str) -> Result<(), String> {
+    let name = find_idle(name)?;
+    let path = path_of(&name);
+    fat::remove(&path).map_err(|error| format!("{path}: {error}"))?;
+    note!(&name, "removed from the card");
+    forget(&name, None);
+    Ok(())
 }
 
 /// Name of a program from the path of its file, if it is one.
@@ -218,6 +305,7 @@ pub fn name_of(path: &str) -> Option<&str> {
 /// Takes a program that is not on the card out of the list and the settings, where it may have
 /// another name now.
 fn forget(name: &str, new_name: Option<&str>) {
+    origins::forget(name);
     let is_other = |program: &Program| !is_same(&program.name, name);
     STARTED.with(|programs| programs.retain(|program| is_other(program) || program.is_active()));
     let file = trial::settings().unwrap_or_default();
@@ -323,7 +411,7 @@ pub fn list() -> Result<String, String> {
 }
 
 /// The names of the files of the card are not case-sensitive.
-fn is_same(name: &str, other: &str) -> bool {
+pub fn is_same(name: &str, other: &str) -> bool {
     name.eq_ignore_ascii_case(other)
 }
 

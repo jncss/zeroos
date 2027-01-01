@@ -22,6 +22,7 @@ const ICONS = {
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
   rename: 'M4 7V5h12v2M10 5v14M7.500 19h5M19 4v16',
+  back: 'M9 14l-5-5 5-5M4 9h11a5 5 0 0 1 0 10h-4',
   move: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 13h8M13 10l3 3-3 3',
   copy: 'M9 9h11v11H9zM15 9V4H4v11h5',
   download: 'M12 4v12M7 11l5 5 5-5M4 20h16',

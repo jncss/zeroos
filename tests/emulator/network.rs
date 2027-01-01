@@ -175,6 +175,17 @@ pub fn computer(directory: &str) -> Check {
     let zboard = |arguments: &[&str]| computer.zboard(arguments);
     zboard(&["install", "build/examples/mqtt.elf"])?;
     board.wait(20, "mqtt |", "Write the server and the name")?;
+    // What the board could not run does not take its place.
+    let mut newer = fs::read("build/examples/mqtt.elf").unwrap();
+    let owner = newer.windows(8).position(|part| part == b"ZeroOS\0\0");
+    newer[owner.ok_or("the program does not have its version")? + 8] = 200;
+    fs::create_dir_all(format!("{directory}/newer")).unwrap();
+    let newer_file = format!("{directory}/newer/mqtt.elf");
+    fs::write(&newer_file, newer).unwrap();
+    match zboard(&["install", &newer_file]) {
+        Ok(_) => return Err("the board takes a program that it cannot run".into()),
+        Err(error) => expect_in(&error, "newer ZeroOS")?,
+    }
     let files = format!("{directory}/files");
     fs::create_dir_all(format!("{files}/mqtt")).unwrap();
     let file = format!("{files}/mqtt/mqtt.txt");

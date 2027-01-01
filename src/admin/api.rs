@@ -9,7 +9,9 @@ use super::{
 };
 use crate::{
     calendar::Date,
-    clock, console, cron, fat, heap, link, log, mailbox, net, programs, restart,
+    clock, console, cron, fat, heap, link, log, mailbox, net,
+    origins::Origins,
+    programs, restart,
     sched::{self, TaskState},
     screen, settings, smp, socket, timer, trial,
     update::PIECE_SIZE,
@@ -51,6 +53,14 @@ pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
         "rename" => files::rename(next(), next(), next() == "replace").map(done)?,
         "mkdir" => files::create_directory(next()).map(done)?,
         "remove" => files::remove(next()).map(done)?,
+        "add-program" => programs::add(next(), content).map(|_| done(()))?,
+        "move-to-programs" => {
+            files::move_to_programs(next(), next(), next() == "replace").map(done)?
+        }
+        "move-from-programs" => {
+            files::move_from_programs(next(), next(), next() == "replace").map(done)?
+        }
+        "rename-program" => programs::rename(next(), next()).map(done)?,
         "remove-program" => programs::remove(next()).map(done)?,
 
         "cron" => list_jobs(),
@@ -210,6 +220,7 @@ fn list_programs() -> Result<String, String> {
     let now = timer::uptime_ms();
     let tasks = sched::tasks();
     let programs = programs::all()?;
+    let origins = Origins::read();
     let list = json::list(programs.iter().map(|program| {
         let own = tasks.iter();
         let own = own.filter(|task| task.program != 0 && task.program == program.mark);
@@ -229,6 +240,7 @@ fn list_programs() -> Result<String, String> {
             .number("failures", program.failures)
             .number("children", program.children)
             .text("end", &program.end)
+            .text("origin", &origins.find(&program.name).unwrap_or_default())
             .number("memory", program.memory)
             .number("busy", microseconds(own.map(|task| task.busy).sum()))
             .end()

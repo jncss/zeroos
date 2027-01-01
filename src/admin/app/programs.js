@@ -14,9 +14,9 @@ async function stopProgram(name) {
 function programs(view) {
   view.subtitle('What runs on the board');
   const send = (chosen) => attempt(async () => {
-    const wrong = chosen.find(({ name }) => !/^[\w-]{1,32}\.elf$/i.test(name));
+    const wrong = chosen.find(({ name }) => !programName(name));
     if (wrong) throw new Error(`${wrong.name}: programs end in .elf, and only have letters, digits, - and _`);
-    await upload('/programs', chosen);
+    await upload(null, chosen);
     await refresh();
   });
   view.actions.append(button('Add program', 'plus', () => chooseFiles('.elf', true, send), 'primary'));
@@ -137,6 +137,8 @@ function programs(view) {
           iconButton('Stop', 'stop', () => attempt(async () => { await stopProgram(name); await refresh(); }, `${name} has stopped`)),
         ] : [
           iconButton('Start', 'play', () => act('start', name, `${name} has started`)),
+          iconButton(backTitle(program.origin), 'back', () => attempt(async () => { await moveOut(name, program.origin); await refresh(); })),
+          iconButton('Rename', 'rename', async () => { if (await renameProgram(name)) await attempt(refresh); }),
           iconButton('Remove', 'trash', async () => {
             if (await ask(`Remove ${name}?`, `The program is removed from the card${isStartup(program) ? ', and will not start with the board' : ''}. What it has saved stays.`, 'Remove', 'danger')) {
               attempt(async () => { await board.json('remove-program', name); await refresh(); }, `${name} has been removed`);

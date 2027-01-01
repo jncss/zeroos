@@ -32,6 +32,7 @@ El kernel arrenca directament sobre el maquinari, sense cap altre sistema a sota
 | ------------------ | ------------------------------------------------------------- |
 | `src/process.rs`   | Execució de programes i crides al kernel                      |
 | `src/programs.rs`  | Engegar i aturar els programes                                |
+| `src/origins.rs`   | On eren abans els programes, per tornar-los-hi                |
 | `src/space.rs`     | Memòria que veu cada programa                                 |
 | `src/elf.rs`       | Lectura d'executables ELF                                     |
 | `src/data.rs`      | El que poden fer els programes amb la targeta                 |

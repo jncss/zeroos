@@ -13,8 +13,8 @@ function folderChooser(from, entries, onchange = () => {}) {
   chooser.go = (path) => attempt(async () => {
     const all = await board.json('files', path || '/');
     const folders = all.filter((entry) => entry.directory
-      // The kernel does not let anything be put in this one, and a folder does not fit in itself.
-      && `${path}/${entry.name}` !== '/system' && !(path === from && entries.some(({ name }) => name === entry.name)));
+      // The kernel does not let anything be put in these, and a folder does not fit in itself.
+      && !['/system', '/programs'].includes(`${path}/${entry.name}`.toLowerCase()) && !(path === from && entries.some(({ name }) => name === entry.name)));
     chooser.path = path;
     crumbs.replaceChildren(...pathButtons(path, chooser.go));
     list.replaceChildren(...(path ? [upRow(path, chooser.go)] : []), ...folders.sort(byName).map(({ name }) =>
@@ -29,6 +29,37 @@ const namesOf = (entries) => new Set(entries.map(({ name }) => name.toLowerCase(
 /** Asks whether the files of a directory with these names can be replaced. */
 const askToReplace = async (names) => !names.length || await ask(`Replace ${names.length === 1 ? names[0] : `${names.length} files`}?`,
   `The folder already has ${names.length === 1 ? 'something with this name' : `these names: ${names.join(', ')}`}. What is there now is lost.`, 'Replace', 'danger');
+const isPrograms = (path) => /^\/programs(\/|$)/i.test(path);
+/** Programs only run from their directory, which is not like the others: see `check_target` in src/admin/files.rs. */
+const canBeProgram = (path, { name, directory }) => !directory && !isPrograms(path) && programName(name);
+async function moveToPrograms(path, { name }) {
+  const repeated = namesOf(await board.json('files', '/programs')).has(name.toLowerCase());
+  if (!await askToReplace(repeated ? [name] : [])) return;
+  await board.json('move-to-programs', `${path}/${name}`, programName(name), repeated ? 'replace' : '');
+  toast(`${name} is now in programs`);
+}
+const backTitle = (origin) => origin ? `Move back to ${origin}` : 'Move to another folder';
+/** Takes a program to the folder where it was before or, if it is not known, to the one that is chosen. */
+async function moveOut(name, origin) {
+  const file = `${name}.elf`;
+  const program = (await board.json('programs')).programs.find((other) => other.name.toLowerCase() === name.toLowerCase());
+  const isRunning = program && isActive(program);
+  if (isRunning && !await ask(`Move ${name} to ${origin || 'another folder'}?`, 'It is running, and has to stop first.', 'Stop and move')) return;
+  const go = async (target) => {
+    const repeated = namesOf(await board.json('files', target || '/')).has(file.toLowerCase());
+    if (!await askToReplace(repeated ? [file] : [])) return false;
+    if (isRunning) await stopProgram(program.name);
+    await board.json('move-from-programs', name, target, repeated ? 'replace' : '');
+    toast(`${file} is now in ${target || 'microSD'}`);
+  };
+  if (origin) return void await go(origin === '/' ? '' : origin);
+  const chooser = folderChooser('/programs', []);
+  if (await chooser.go('')) await dialog({ title: `Move ${name}`, accept: 'Move here', content: chooser.content, onsubmit: () => go(chooser.path) });
+}
+const renameProgram = (name) => askText('Rename', 'New name', name, 'Rename', async (newName) => {
+  await board.json('rename-program', name, newName);
+  toast(`${name} is ${newName} now`);
+});
 const inWhole = (entries) => entries.length === 1 ? entries[0].name : `${entries.length} items`;
 
 /** Asks for a directory, and moves there some entries of another one. */
@@ -114,12 +145,18 @@ function files(view, start) {
     copyChosen.classList.toggle('unseen', !entries.length || entries.some(({ directory }) => directory));
     copyChosen.lastChild.textContent = `Copy ${entries.length}`;
   };
-  const send = async (sent) => { await upload(path, sent); refresh(); };
+  const send = async (sent) => {
+    if (isPrograms(path)) return toast('Programs are added in “Programs”', 'bad');
+    await upload(path, sent);
+    refresh();
+  };
   view.subtitle('What is on the microSD card');
-  view.actions.append(
+  const actions = [
     button('New folder', 'plus', async () => { if (await askText('New folder', 'Name', '', 'Create', (name) => board.json('mkdir', `${path}/${name}`))) refresh(); }),
-    button('Upload', 'update', () => chooseFiles('', true, send), 'primary'));
-  view.main.append(droppable(h('section', { class: 'card' }, h('header', {}, crumbs, copyChosen, moveChosen, room), list), send));
+    button('Upload', 'update', () => chooseFiles('', true, send), 'primary')];
+  view.actions.append(...actions);
+  const hint = h('p', { class: 'muted hint-line hidden' }, 'Programs are added, renamed and removed in ', h('a', { href: '#programs' }, 'Programs'), '.');
+  view.main.append(droppable(h('section', { class: 'card' }, h('header', {}, crumbs, copyChosen, moveChosen, room), hint, list), send));
 
   const go = (to) => { path = to; window.history.replaceState(null, '', `#files${path}`); refresh(); };
   const edit = (entry) => attempt(async () => {
@@ -144,6 +181,8 @@ function files(view, start) {
     const entries = await board.json('files', path || '/');
     if (own !== turn) return;
     crumbs.replaceChildren(...pathButtons(path, go));
+    for (const action of actions) action.classList.toggle('hidden', isPrograms(path));
+    hint.classList.toggle('hidden', !isPrograms(path));
     entries.sort((a, b) => b.directory - a.directory || byName(a, b));
     choose([]);
     const rows = entries.map((entry) => {
@@ -154,13 +193,15 @@ function files(view, start) {
         h('td', {}, h('div', { class: 'row' }, h('span', { class: 'muted row' }, icon(entry.directory ? 'files' : 'file')),
           h('div', {}, h('button', { class: 'link', type: 'button', onclick: () => entry.directory ? go(full) : edit(entry) }, entry.name),
             !entry.directory && h('div', { class: 'muted small narrow-only' }, size(entry.size))),
-          entry.protected && h('span', { class: 'muted row', title: 'The board needs it: it cannot be changed from here' }, icon('lock')))),
+          entry.protected && h('span', { class: 'muted row', title: isPrograms(path) ? 'It is changed in “Programs”' : 'The board needs it: it cannot be changed from here' }, icon('lock')))),
         h('td', { class: 'right wide-only' }, entry.directory ? '—' : size(entry.size)),
         h('td', { class: 'muted wide-only' }, entry.date.slice(0, 16) || '—'),
         h('td', {}, h('div', { class: 'row end' },
+          !entry.protected && canBeProgram(path, entry) && iconButton('Move to programs', 'programs', () => attempt(async () => { await moveToPrograms(path, entry); refresh(); })),
+          isPrograms(path) && entry.protected && iconButton(backTitle(entry.origin), 'back', () => attempt(async () => { await moveOut(entry.name.replace(/\.elf$/i, ''), entry.origin); refresh(); })),
           !entry.directory && iconButton('Download', 'download', () => download(full, entry.size)),
           !entry.directory && iconButton('Copy', 'copy', () => copy([entry])),
-          !entry.protected && iconButton('Rename', 'rename', async () => { if (await askText('Rename', 'New name', entry.name, 'Rename', (name) => board.json('rename', full, `${path}/${name}`))) refresh(); }),
+          !entry.protected && !isPrograms(path) && iconButton('Rename', 'rename', async () => { if (await askText('Rename', 'New name', entry.name, 'Rename', (name) => board.json('rename', full, `${path}/${name}`))) refresh(); }),
           !entry.protected && iconButton('Move', 'move', () => move([entry])),
           !entry.protected && iconButton('Remove', 'trash', async () => {
             const text = entry.directory ? 'The folder is removed with everything it has.' : 'It cannot be undone.';
@@ -168,7 +209,7 @@ function files(view, start) {
           }, 'danger'))));
     });
     if (path) rows.unshift(h('tr', {}, h('td', { class: 'check wide-only' }), h('td', { colspan: 4 }, upRow(path, go))));
-    list.replaceChildren(table([['', 'check wide-only'], 'Name', ['Size', 'right wide-only'], ['Modified', 'wide-only'], ''], rows), ...(entries.length ? [] : [empty('This folder is empty. Drop files here to send them.')]));
+    list.replaceChildren(table([['', 'check wide-only'], 'Name', ['Size', 'right wide-only'], ['Modified', 'wide-only'], ''], rows), ...(entries.length ? [] : [empty(isPrograms(path) ? 'There are no programs' : 'This folder is empty. Drop files here to send them.')]));
     storage = await board.json('storage');
     room.textContent = `${size(storage.free)} free of ${size(storage.size)}`;
   });

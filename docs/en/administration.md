@@ -35,8 +35,16 @@ What the board needs to start can be read but not changed in "Files": the `syste
 files of the firmware, `settings.txt`, which is changed in "Settings", and `crontab.txt`, in "Schedule".
 
 To move something to another folder, press "Move" next to it, or mark several things on a wide
-screen and press "Move" above. This way, a program of `examples`, or of any other folder, is
-moved to `programs` when it is needed.
+screen and press "Move" above.
+
+Programs only run from `programs`, and that folder can only be looked at and copied from in "Files".
+They get in with "Add program" in "Programs", with "Move to programs", next to any `.elf` file of another
+folder, with "Update", with a backup, or from the computer. The board checks them first: what is not a
+program, or is for another version of ZeroOS, does not get in, and the one that was there stays.
+
+The board remembers where a program was before: "Move back to /examples", in the folder `programs` or in
+"Programs", takes it there again, stopping it first if it is running. If the board does not know, as with
+`hello`, the button is "Move to another folder", and asks which one.
 
 "Copy" works the same way, only with files, and leaves the original where it was. A single file can be
 given another name: in the same folder, `hello-copy.elf` is suggested. The board copies it by itself, so
@@ -45,9 +53,10 @@ it does not go through the network. The files that the board needs to start can 
 Text files of up to 1 MiB open in an editor by pressing their name. Code is shown in colours: Rust, C,
 JavaScript, Python, shell, HTML, CSS, JSON, TOML and YAML, up to 100 KiB.
 
-If a program is removed or moved out of `programs`, it is also taken out of the settings, so that the
-board does not try to start it; if its name changes, it changes there too. The jobs of "Schedule" stay,
-marked as "not on the card".
+"Rename" and "Remove" are in "Programs", for those that are not running. A program with another name keeps what
+it has saved, and the settings and the jobs of "Schedule" change with it. If it is removed or moved to
+another folder, it is taken out of the settings, so that the board does not try to start it, but its
+jobs stay, marked as "not on the card".
 
 If the power goes out just while something is being renamed or moved, it may be left with both names.
 Nothing is lost, but check the card on a computer (`fsck.fat` or `chkdsk`) before removing either
@@ -62,7 +71,7 @@ one go: the one on its way arrives, and those after it are not sent.
 "Backup" downloads in a single ZIP file, which any computer can open, what you choose: the settings, the
 schedule, the programs, what they have saved and, if you want, the other files of the card. To put it
 back, drop the file in the same section: you can choose again, and the whole file is checked before
-anything changes. What the card has with the same names is replaced, and the rest stays. The settings
+anything changes. A program that this kernel cannot run is not restored, and the page says so. What the card has with the same names is replaced, and the rest stays. The settings
 come last, on trial if needed. The file has the passwords and the key inside, without encryption: keep it
 somewhere safe.
 

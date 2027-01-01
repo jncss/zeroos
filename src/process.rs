@@ -318,6 +318,17 @@ enum Handle {
 
 const RUNNING: usize = usize::MAX;
 
+/// Reads a program, or tells why this kernel could not run it.
+pub fn check_image(image: &[u8]) -> Result<elf::Program<'_>, Error> {
+    let program = elf::parse(image).ok_or(Error::NotExecutable)?;
+    let version = program.version(&abi::NOTE_OWNER, abi::NOTE_TYPE);
+    let version = version.unwrap_or(abi::UNMARKED_VERSION);
+    match (abi::OLDEST_VERSION..=abi::VERSION).contains(&version) {
+        true => Ok(program),
+        false => Err(Error::OtherVersion(version)),
+    }
+}
+
 impl Process {
     /// Loads a program from the microSD card. `parent` is the directory of the program that
     /// starts it, if there is one, and what it can use: it cannot give any more to others.
@@ -332,12 +343,7 @@ impl Process {
         let parent = parent.map(|(folder, _)| folder);
         let mut space = AddressSpace::new()?;
         let image = fat::read(path)?;
-        let program = elf::parse(&image).ok_or(Error::NotExecutable)?;
-        let version = program.version(&abi::NOTE_OWNER, abi::NOTE_TYPE);
-        let version = version.unwrap_or(abi::UNMARKED_VERSION);
-        if !(abi::OLDEST_VERSION..=abi::VERSION).contains(&version) {
-            return Err(Error::OtherVersion(version));
-        }
+        let program = check_image(&image)?;
         for segment in program.segments() {
             let segment = segment.ok_or(Error::NotExecutable)?;
             space.load(segment.start, segment.size, segment.data, segment.access)?;

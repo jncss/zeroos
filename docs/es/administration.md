@@ -35,8 +35,17 @@ Lo que la placa necesita para arrancar se puede leer pero no cambiar en "Files":
 los archivos del firmware, `settings.txt`, que se cambia en "Settings", y `crontab.txt`, en "Schedule".
 
 Para mover algo a otra carpeta, pulsa "Move" a su lado, o marca varias cosas en una pantalla ancha y
-pulsa "Move" arriba. Así, un programa de `examples`, o de cualquier otra carpeta, se pasa a
-`programs` cuando hace falta.
+pulsa "Move" arriba.
+
+Los programas solo funcionan desde `programs`, y en "Files" esa carpeta solo se puede mirar y copiar
+archivos de ella. Entran con "Add program", en "Programs"; con "Move to programs", junto a cualquier
+archivo `.elf` de otra carpeta; con "Update"; con una copia de seguridad, o desde el ordenador. La placa los
+comprueba antes: lo que no es un programa, o es para otra versión de ZeroOS, no entra, y el que ya había
+se queda.
+
+La placa recuerda dónde estaba antes un programa: "Move back to /examples", en la carpeta `programs` o en
+"Programs", lo devuelve allí, y antes lo para si está en marcha. Si no lo sabe, como con `hello`, el botón
+es "Move to another folder", y pregunta a cuál.
 
 "Copy" funciona igual, solo con archivos, y deja el original donde estaba. Si es uno solo, se le puede poner
 otro nombre: en la misma carpeta, propone `hello-copy.elf`. La placa hace la copia sola, sin pasar por la
@@ -45,9 +54,10 @@ red. Los archivos que la placa necesita para arrancar también se pueden copiar.
 Los archivos de texto de hasta 1 MiB se abren en un editor pulsando su nombre. El código sale en colores:
 Rust, C, JavaScript, Python, shell, HTML, CSS, JSON, TOML y YAML, hasta 100 KiB.
 
-Si un programa se borra o se mueve fuera de `programs`, también se quita de la configuración, para que la
-placa no intente arrancarlo; si cambia de nombre, también cambia allí. Las tareas de "Schedule" se quedan,
-marcadas con "not on the card".
+"Rename" y "Remove" están en "Programs", para los que no están en marcha. Un programa con otro nombre conserva
+lo que ha guardado, y la configuración y las tareas de "Schedule" cambian con él. Si se borra o se mueve a
+otra carpeta, se quita de la configuración, para que la placa no intente arrancarlo, pero sus tareas se
+quedan, marcadas con "not on the card".
 
 Si se va la corriente justo mientras se cambia un nombre o se mueve algo, puede quedar con los dos
 nombres. No se pierde nada, pero revisa la tarjeta en un ordenador (`fsck.fat` o `chkdsk`) antes de
@@ -63,7 +73,7 @@ se envían.
 "Backup" descarga en un solo archivo ZIP, que cualquier ordenador puede abrir, lo que elijas: la
 configuración, las tareas programadas, los programas, lo que han guardado y, si quieres, los demás
 archivos de la tarjeta. Para recuperarlo, suelta el archivo en la misma sección: puedes volver a elegir, y
-el archivo se comprueba entero antes de cambiar nada. Lo que la tarjeta tiene con los mismos nombres se
+el archivo se comprueba entero antes de cambiar nada. Un programa que este kernel no puede ejecutar no se recupera, y la página lo dice. Lo que la tarjeta tiene con los mismos nombres se
 sustituye, y el resto se queda. La configuración va al final, a prueba si hace falta. El archivo lleva
 dentro las contraseñas y la clave, sin cifrar: guárdalo en un lugar seguro.
 

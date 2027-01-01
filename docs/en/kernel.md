@@ -32,6 +32,7 @@ The kernel starts on the bare hardware, with no other system below, and does not
 | ------------------ | ------------------------------------------------------------ |
 | `src/process.rs`   | Running programs and system calls                            |
 | `src/programs.rs`  | Starting and stopping the programs                           |
+| `src/origins.rs`   | Where the programs were before, to move them back            |
 | `src/space.rs`     | Memory seen by each program                                  |
 | `src/elf.rs`       | Reading ELF executables                                      |
 | `src/data.rs`      | What programs can do with the card                           |

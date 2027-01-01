@@ -32,6 +32,7 @@ El kernel arranca directamente sobre el hardware, sin ningún otro sistema debaj
 | ------------------ | ------------------------------------------------------------ |
 | `src/process.rs`   | Ejecución de programas y llamadas al kernel                  |
 | `src/programs.rs`  | Arrancar y detener los programas                             |
+| `src/origins.rs`   | Dónde estaban antes los programas, para devolverlos          |
 | `src/space.rs`     | Memoria que ve cada programa                                 |
 | `src/elf.rs`       | Lectura de ejecutables ELF                                   |
 | `src/data.rs`      | Lo que pueden hacer los programas con la tarjeta             |

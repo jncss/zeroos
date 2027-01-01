@@ -163,6 +163,20 @@ impl Folder {
     }
 }
 
+/// Whether a program with this name has saved something.
+pub fn exists(program: &str) -> bool {
+    fat::list(&format!("{DIRECTORY}/{program}")).is_ok()
+}
+
+/// Gives what a program has saved, if there is anything, to another name.
+pub fn rename(program: &str, new_name: &str) -> Result<(), fat::Error> {
+    let [from, to] = [program, new_name].map(|name| format!("{DIRECTORY}/{name}"));
+    match fat::rename(&from, &to, false) {
+        Err(fat::Error::NotFound) => Ok(()),
+        result => result,
+    }
+}
+
 /// Files of all the programs, for the computer. There is one line for each one, with these fields
 /// separated by tabs: program, name, size and date, which is empty if it is not known.
 pub fn list() -> Result<String, fat::Error> {

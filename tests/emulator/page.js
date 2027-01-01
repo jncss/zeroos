@@ -112,6 +112,152 @@ globalThis.steps = (() => {
       await told('notes.txt has been removed');
     },
 
+    /** Programs that are kept in another folder until they are needed. */
+    async origins() {
+      await open('Files');
+      await press('examples', () => row('examples'));
+      await press('Move to programs', () => row('chat.elf'));
+      await told('chat.elf is now in programs');
+      await until('the examples without "chat"', () => !row('chat.elf') && row('chat.rs'));
+      await open('Programs');
+      await press('Start', () => row('chat'));
+      await rowWith('chat', 'running');
+      await open('Files');
+      await press('programs', () => row('programs'));
+      await press('Move back to /examples', () => row('chat.elf'));
+      await press('Stop and move', inDialog);
+      await told('chat.elf is now in /examples');
+      await until('the programs without "chat"', () => !row('chat.elf') && row('hello.elf'));
+
+      await press('microSD');
+      await press('New folder');
+      write(await until('the name', () => inDialog()?.querySelector('input')), 'services');
+      await press('Create', inDialog);
+      await press('services', () => row('services'));
+      await until('an empty folder', () => document.querySelector('main').innerText.includes('This folder is empty'));
+      drop('main .card', 'mine.elf', await readFile('/programs/hello.elf'));
+      await press('Move to programs', () => row('mine.elf'));
+      await told('mine.elf is now in programs');
+      // With another name, it still knows where it comes from.
+      await open('Programs');
+      await board.ask('save-cron', [], utf8('# start mine\n#0 8 * * *  start mine in the morning\n0 9 * * * stop hello\n'));
+      await press('Start', () => row('mine'));
+      await rowWith('mine', 'code 0');
+      await press('Rename', () => row('mine'));
+      write(await until('the name', () => inDialog()?.querySelector('input')), 'two words');
+      await press('Rename', inDialog);
+      await until('that it cannot be', () => inDialog()?.textContent.includes('a name can only have letters'));
+      write(inDialog().querySelector('input'), 'hello');
+      await press('Rename', inDialog);
+      await until('that there is another one', () => inDialog()?.textContent.includes('already'));
+      write(inDialog().querySelector('input'), 'ours');
+      await press('Rename', inDialog);
+      await told('mine is ours now');
+      await until('the new name', () => row('ours') && !row('mine'));
+      const jobs = decoder.decode(await readFile('/crontab.txt'));
+      if (jobs !== '# start mine\n#0 8 * * *  start ours in the morning\n0 9 * * * stop hello\n') throw new Error(`the schedule is now ${jobs}`);
+      await board.ask('save-cron', [], utf8(''));
+      // And it is not the only one.
+      await board.ask('add-program', ['time'], await readFile('/examples/time.elf'));
+      await open('Files');
+      await open('Programs');
+      await press('Move back to /services', () => row('ours'));
+      await told('ours.elf is now in /services');
+      await until('the list without "ours"', () => !row('ours') && row('time'));
+      // It is still in the other place too.
+      await press('Move back to /examples', () => row('time'));
+      await press('Replace', inDialog);
+      await told('time.elf is now in /examples');
+      const names = (await board.json('files', '/services')).map(({ name }) => name);
+      if (names.join() !== 'ours.elf') throw new Error(`in "services" there is ${names}`);
+      const left = decoder.decode(await readFile('/system/origins.txt'));
+      if (left) throw new Error(`these are still noted: ${left}`);
+    },
+
+    /** The programs cannot be changed as files, and only those that can run get in. */
+    async closed() {
+      const refused = async (why, action, parameters, content) => {
+        const error = await board.ask(action, parameters, content).then(() => null, (error) => error);
+        if (!error?.message.includes(why)) throw new Error(`${action} ${parameters}: ${error?.message ?? 'it has been done'}`);
+      };
+      const image = await readFile('/programs/hello.elf'), closed = 'only programs can be there', locked = 'protected';
+      await refused(closed, 'write', ['/programs/x.elf'], image);
+      await refused(closed, 'write', ['//Programs/hello.elf'], image);
+      await refused(closed, 'append', ['/programs/x.elf', 0], image);
+      await refused(closed, 'mkdir', ['/programs/folder']);
+      await refused(closed, 'copy', ['/examples/time.elf', '/programs/time.elf', 0, '']);
+      await refused(closed, 'rename', ['/examples/time.elf', '/programs/time.elf', '']);
+      await refused(locked, 'rename', ['/programs/hello.elf', '/hello.elf', '']);
+      await refused(locked, 'rename', ['/programs', '/others', '']);
+      await refused(locked, 'remove', ['/programs/hello.elf']);
+      await refused(closed, 'move-from-programs', ['hello', '/programs', 'replace']);
+      await refused(locked, 'move-from-programs', ['hello', '/system', '']);
+      await refused('running', 'move-from-programs', ['web', '/examples', 'replace']);
+      await refused('running', 'rename-program', ['web', 'other']);
+      await refused('letters', 'add-program', ['../x'], image);
+      await refused('not', 'add-program', ['hello'], utf8('something else'));
+      // The same program, for a kernel that does not exist yet.
+      const owner = [...image.keys()].find((i) => decoder.decode(image.subarray(i, i + 8)) === 'ZeroOS\0\0');
+      const newer = image.slice();
+      newer[owner + 8] = 200;
+      await refused('newer', 'add-program', ['hello'], newer);
+      await writeFile('/newer.elf', newer);
+      await refused('newer', 'move-to-programs', ['/newer.elf', 'newer', '']);
+      await board.ask('remove', ['/newer.elf']);
+      const same = await readFile('/programs/hello.elf');
+      if (same.length !== image.length || same.some((byte, i) => byte !== image[i])) throw new Error('"hello" has changed');
+
+      // One that does not fit in a single request.
+      const large = new Uint8Array(1_200_000);
+      large.set(image);
+      await open('Programs');
+      drop('main .card', 'large.elf', large);
+      await told('large.elf is on the card', 60);
+      await press('Start', () => row('large'));
+      await rowWith('large', 'code 0');
+      await press('Remove', () => row('large'));
+      await press('Remove', inDialog);
+      await told('large has been removed');
+      const root = (await board.json('files', '/')).map(({ name }) => name);
+      if (root.some((name) => name.startsWith('large'))) throw new Error(`something is left in ${root}`);
+
+      // A backup where not everything can go back.
+      const zip = zipWriter();
+      zip.add('programs/', '', new Uint8Array(0));
+      for (const [path, content] of [['programs/bad.elf', utf8('something else')], ['programs/back.elf', image], ['programs/notes.txt', utf8('notes')], ['data/back/state.txt', utf8('state')]]) zip.add(path, '', content);
+      await open('Backup');
+      drop('.drop', 'backup.zip', zip.end());
+      await press('Restore', inDialog);
+      await told('2 files restored', 60);
+      await told('Not restored: Bad: it is not a valid ELF');
+      const there = (await board.json('files', '/programs')).map(({ name }) => name).sort().join();
+      if (there !== 'back.elf,hello.elf,web.elf') throw new Error(`the programs are ${there}`);
+      await board.json('rename-program', 'back', 'again');
+      if (decoder.decode(await readFile('/data/again/state.txt')) !== 'state') throw new Error('what it had saved has changed');
+      await board.json('remove-program', 'again');
+
+      // It is not known where this one comes from, so that it has to be told.
+      await open('Files');
+      await press('programs', () => row('programs'));
+      await until('the programs', () => row('hello.elf'));
+      for (const name of ['Upload', 'New folder']) if (buttonIn(document, name)) throw new Error(`there is "${name}" in the programs`);
+      for (const name of ['Rename', 'Move', 'Remove']) if (buttonIn(row('hello.elf'), name)) throw new Error(`a program can be changed with "${name}"`);
+      drop('main .card', 'dropped.elf', image);
+      await told('Programs are added in');
+      await press('Move to another folder', () => row('hello.elf'));
+      await until('the folders', () => buttonIn(inDialog() ?? document.createElement('p'), 'services'));
+      if (buttonIn(inDialog(), 'programs')) throw new Error('the programs can be chosen');
+      await press('services', inDialog);
+      await until('the folder', () => buttonIn(inDialog(), 'Up one level'));
+      await press('Move here', inDialog);
+      await told('hello.elf is now in /services');
+      await until('the programs without "hello"', () => !row('hello.elf') && row('web.elf'));
+      await press('microSD');
+      await press('services', () => row('services'));
+      await press('Move to programs', () => row('hello.elf'));
+      await told('hello.elf is now in programs');
+    },
+
     async settings() {
       await open('Settings');
       await until('the form', () => all('main input').length > 10);

@@ -2,10 +2,12 @@
 const PARTS = [
   { name: 'settings', title: 'Settings', hint: 'With the passwords and the key: keep the file somewhere safe.', has: (path) => path === 'settings.txt' },
   { name: 'schedule', title: 'Schedule', hint: 'What is done at certain times.', has: (path) => path === 'crontab.txt' },
-  { name: 'programs', title: 'Programs', hint: 'The programs folder.', has: (path) => path.startsWith('programs/') },
+  { name: 'programs', title: 'Programs', hint: 'The .elf files of the programs folder.', has: (path) => path.startsWith('programs/') },
   { name: 'data', title: 'What the programs have saved', hint: 'The data folder.', has: (path) => path.startsWith('data/') },
   { name: 'others', title: 'Other files', hint: 'The examples and your own folders. The kernel and the firmware are never included.', isExtra: true, has: () => true },
 ];
+/** What is with the programs and is not one of them could not be put back. */
+const isStray = (path) => /^programs\/./i.test(path) && !programName(path.slice('programs/'.length));
 /** The card does not tell capital letters apart. */
 const partOf = (path) => PARTS.find(({ has }) => has(path.toLowerCase())).name;
 
@@ -31,6 +33,7 @@ async function listCard() {
     const own = entries.filter(({ name }) => !/^(\.|System Volume Information$)/i.test(name));
     for (const { name, size, date, directory: isDirectory } of own.sort(byName)) {
       const path = `${directory}${name}${isDirectory ? '/' : ''}`;
+      if (isStray(path)) continue;
       found.push({ path, size, date });
       if (isDirectory) await walk(path, await board.json('files', `/${path}`));
     }
@@ -66,7 +69,7 @@ async function saveBackup(files) {
 /** Puts back what somebody chooses of a backup. */
 async function restoreBackup(file) {
   const needed = (await board.json('files', '/')).filter((entry) => entry.protected).map(({ name }) => name.toLowerCase());
-  const entries = (await readZip(file)).filter(({ path }) => partOf(path) !== 'others' || !needed.includes(path.split('/')[0].toLowerCase()));
+  const entries = (await readZip(file)).filter(({ path }) => !isStray(path) && (partOf(path) !== 'others' || !needed.includes(path.split('/')[0].toLowerCase())));
   const isWrong = ({ path }) => path.replace(/\/$/, '').split('/').some((name) => ['', '.', '..'].includes(name) || name.includes('\\'));
   if (entries.some(isWrong) || !entries.some(({ path }) => partOf(path) !== 'others')) throw new Error(`${file.name}: it is not a backup of a board`);
   const chooser = partChooser(entries, true);
@@ -84,6 +87,7 @@ async function restoreBackup(file) {
   const message = progress('Checking the backup', true);
   const total = chosen.reduce((sum, { size }) => sum + size, 0) || 1;
   const stopped = [], known = new Set(['']);
+  const refused = [];
   let count = 0, settings = null;
   /** Creates a directory of the card, and those it is in, if they are not there. */
   const prepare = async (path) => {
@@ -119,8 +123,20 @@ async function restoreBackup(file) {
       else if (part === 'settings') settings = decoder.decode(await read());
       else if (part === 'schedule') await board.ask('save-cron', [], await read());
       else {
-        await prepare(parentOf(full));
-        await writeFile(full, await read(), (share) => message.set((done + share * size) / total));
+        const onprogress = (share) => message.set((done + share * size) / total);
+        if (part === 'programs') {
+          try {
+            await addProgram(programName(full.split('/').pop()), await read(), onprogress);
+          } catch (error) {
+            // One that this kernel cannot run does not stop the rest.
+            if (error.kind !== 'refused') throw error;
+            refused.push(error.message);
+            count--;
+          }
+        } else {
+          await prepare(parentOf(full));
+          await writeFile(full, await read(), onprogress);
+        }
       }
       if (!path.endsWith('/') && part !== 'settings') count++;
       done += size;
@@ -133,6 +149,7 @@ async function restoreBackup(file) {
     for (const name of stopped) await attempt(() => board.json('start', name));
   }
   if (count) toast(`${plural(count, 'file')} restored`);
+  for (const text of refused) toast(`Not restored: ${text}`, 'bad');
   // The last thing, as the board may restart to try them out.
   if (settings !== null) await saveSettings(decoder.decode(await board.ask('settings')), settings);
 }

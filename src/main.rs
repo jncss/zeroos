@@ -37,6 +37,7 @@ mod mmio;
 mod mmu;
 mod net;
 mod ntp;
+mod origins;
 mod pins;
 mod process;
 mod programs;

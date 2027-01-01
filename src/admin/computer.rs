@@ -123,8 +123,11 @@ impl Computer {
                 Some(changes) => Reply::text("202 Accepted", &changes),
                 None => done(""),
             },
-            Action::Program(name) => written(write_program(programs::DIRECTORY, name, content)?),
-            Action::Example(name) => written(write_program(programs::EXAMPLES, name, content)?),
+            Action::Program(name) => {
+                let name = name.strip_suffix(".elf").unwrap_or(name);
+                written(programs::add(name, content)?)
+            }
+            Action::Example(name) => written(write_example(name, content)?),
             Action::Programs => done(&programs::list()?),
             Action::Start(name) => {
                 programs::start(name, "")?;
@@ -237,13 +240,13 @@ fn split(path: &str) -> Result<(&str, &str), String> {
         .ok_or_else(|| format!("{path}: not a valid name"))
 }
 
-/// Writes a program, or the source of an example. Returns `false` if it was already there.
-fn write_program(directory: &str, name: &str, content: &[u8]) -> Result<bool, String> {
+/// Writes an example or its source. Returns `false` if it was already there.
+fn write_example(name: &str, content: &[u8]) -> Result<bool, String> {
     if !trial::is_idle() {
         return Err(text(trial::Error::Busy));
     }
-    let path = format!("{directory}/{name}");
-    let result = fat::create_directory(directory)
+    let path = format!("{}/{name}", programs::EXAMPLES);
+    let result = fat::create_directory(programs::EXAMPLES)
         .and_then(|_| fat::write(&path, content, clock::local_time()));
     match &result {
         Ok(true) => note!("update", "{path} written, {} KiB", kibibytes(content.len())),

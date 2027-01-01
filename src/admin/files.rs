@@ -3,11 +3,15 @@
 //! Everything can be read. What the board needs to start cannot be changed from here: a mistake
 //! would leave it unable to start, and it could only be solved by taking out the card. The kernel
 //! also writes in `system` without using the file system (see `fatal`).
+//!
+//! Nothing can be put in `programs` as a file: programs come in and go out in other ways, which
+//! check them and keep the settings up to date (see `programs`).
 
 use super::json::{self, Object};
 use crate::{
     clock,
     fat::{self, Error},
+    origins::Origins,
     programs,
 };
 use alloc::{format, string::String, vec::Vec};
@@ -35,6 +39,11 @@ fn is_protected(path: &str) -> bool {
     match (names.next(), names.next()) {
         (None, _) => true,
         (Some(name), _) if name == SYSTEM => true,
+        // What is not a program should not be there, and can be taken out. Neither are those files
+        // that some computers leave, which start with a dot.
+        (Some(name), Some(file)) if name == programs::DIRECTORY => {
+            programs::name_of(path).is_some() && !file.starts_with('.')
+        }
         (Some(name), None) => {
             NEEDED.contains(&name.as_str()) || NEEDED_DIRECTORIES.contains(&name.as_str())
         }
@@ -46,6 +55,16 @@ fn check(path: &str) -> Result<(), String> {
     match is_protected(path) {
         true => Err(format!("{path}: protected, as the board needs it")),
         false => Ok(()),
+    }
+}
+
+/// The same, for something new.
+fn check_target(path: &str) -> Result<(), String> {
+    match fat::names(path).next() {
+        Some(name) if name == programs::DIRECTORY => Err(format!(
+            "{path}: only programs can be there, and not as files"
+        )),
+        _ => check(path),
     }
 }
 
@@ -66,8 +85,10 @@ fn tell<R>(path: &str, what: &str, f: impl FnOnce() -> Result<R, Error>) -> Resu
 
 pub fn list(path: &str) -> Result<String, String> {
     let entries = fat::list(path).map_err(|error| format!("{path}: {error}"))?;
+    let origins = Origins::read();
     Ok(json::list(entries.iter().map(|entry| {
         let full = format!("{path}/{}", entry.name);
+        let origin = programs::name_of(&full).and_then(|name| origins.find(name));
         Object::new()
             .text("name", &entry.name)
             .number("directory", entry.is_directory)
@@ -77,6 +98,7 @@ pub fn list(path: &str) -> Result<String, String> {
                 &entry.date.map(|date| format!("{date}")).unwrap_or_default(),
             )
             .number("protected", is_protected(&full))
+            .text("origin", &origin.unwrap_or_default())
             .end()
     })))
 }
@@ -88,6 +110,7 @@ pub fn read(path: &str, position: usize, size: usize) -> Result<Vec<u8>, String>
 }
 
 pub fn write(path: &str, content: &[u8]) -> Result<(), String> {
+    check_target(path)?;
     change(path, "written", || {
         fat::write(path, content, clock::local_time()).map(|_| ())
     })
@@ -96,7 +119,7 @@ pub fn write(path: &str, content: &[u8]) -> Result<(), String> {
 /// Adds the next piece of a file, which must have `size` bytes by now: this way, repeating a
 /// request does no harm.
 pub fn append(path: &str, size: usize, content: &[u8]) -> Result<(), String> {
-    check(path)?;
+    check_target(path)?;
     let failed = |error| format!("{path}: {error}");
     if fat::open(path).map_err(failed)?.size != size {
         return Err(format!("{path}: somebody else is changing it"));
@@ -112,7 +135,7 @@ pub fn copy(
     position: usize,
     can_replace: bool,
 ) -> Result<(usize, bool), String> {
-    check(to)?;
+    check_target(to)?;
     if fat::names(from).eq(fat::names(to)) {
         return Err(format!("{to}: it is the same file"));
     }
@@ -133,12 +156,22 @@ pub fn copy(
 }
 
 pub fn rename(from: &str, to: &str, can_replace: bool) -> Result<(), String> {
-    check(to)?;
+    check_target(to)?;
     change(from, &format!("is now {to}"), || {
         fat::rename(from, to, can_replace)
-    })?;
-    programs::follow(from, Some(to));
-    Ok(())
+    })
+}
+
+/// Puts a file with the programs.
+pub fn move_to_programs(from: &str, name: &str, can_replace: bool) -> Result<(), String> {
+    check(from)?;
+    programs::move_in(from, name, can_replace)
+}
+
+/// Takes a program to a directory.
+pub fn move_from_programs(name: &str, directory: &str, can_replace: bool) -> Result<(), String> {
+    check_target(&format!("{directory}/{name}.elf"))?;
+    programs::move_out(name, directory, can_replace)
 }
 
 pub fn create_directory(path: &str) -> Result<(), String> {
@@ -147,7 +180,7 @@ pub fn create_directory(path: &str) -> Result<(), String> {
         .iter()
         .any(|&name| fat::names(path).eq([name]))
     {
-        check(path)?;
+        check_target(path)?;
     }
     let is_new = tell(path, "created", || fat::create_directory(path))?;
     let exists = || format!("{path}: {}", Error::Exists);
@@ -160,9 +193,7 @@ pub fn remove(path: &str) -> Result<(), String> {
         Err(Error::NotADirectory) => fat::remove(path),
         Err(error) => Err(error),
         Ok(entries) => remove_directory(path, &entries, MAX_DEPTH),
-    })?;
-    programs::follow(path, None);
-    Ok(())
+    })
 }
 
 fn remove_directory(path: &str, entries: &[fat::Entry], depth: usize) -> Result<(), Error> {

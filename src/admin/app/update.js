@@ -4,7 +4,7 @@ function update(view) {
   const list = h('div', {});
   const send = async (chosen) => {
     const kernel = chosen.find(({ name }) => /\.img$/i.test(name));
-    const own = chosen.filter(({ name }) => /^[\w-]{1,32}\.elf$/i.test(name));
+    const own = chosen.filter(({ name }) => programName(name));
     if (!kernel && !own.length) return toast('Choose kernel8.img, programs that end in .elf, or both', 'bad');
     const what = [kernel && `the kernel (${size(kernel.size)})`, own.length && `${own.length} ${own.length === 1 ? 'program' : 'programs'}`].filter(Boolean).join(' and ');
     if (!await ask('Update the board?', `This installs ${what}. ${kernel ? 'The board restarts to try out the new kernel and, if this page cannot connect again, goes back to the previous one after 3 minutes.' : 'Those that are running start again.'}`, 'Update')) return;
@@ -18,7 +18,7 @@ function update(view) {
         if (answer.new) await waitForTrial('kernel');
         toast(answer.new ? 'The new kernel works, and is now the usual one' : 'The board already had this kernel');
       }
-      if (own.length && await upload('/programs', own)) {
+      if (own.length && await upload(null, own)) {
         const { programs: all } = await board.json('programs');
         for (const { name, state: how } of all) {
           if (how !== 'running' || !own.some((file) => file.name.toLowerCase() === `${name}.elf`.toLowerCase())) continue;
