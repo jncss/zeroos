@@ -6,10 +6,21 @@
 use crate::{
     lock::Mutex,
     scan::{Network, Security},
-    timer,
+    timer, wifi,
 };
 use alloc::{string::String, vec::Vec};
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+/// What takes the frames to the network: the Wi-Fi chip or, in the emulator, a cable.
+pub trait Adapter {
+    fn mac_address(&self) -> [u8; 6];
+    fn send_frame(&mut self, frame: &[u8]) -> Result<(), wifi::Error>;
+    /// Waits for a frame until time `deadline`.
+    fn receive_frame(&mut self, deadline: u64) -> Result<Option<Vec<u8>>, wifi::Error>;
+    fn leave(&mut self);
+    /// Does what has been asked for here, and leaves what it finds out.
+    fn attend(&mut self, is_scan_wanted: bool, is_signal_wanted: bool);
+}
 
 #[derive(Clone)]
 pub struct Link {

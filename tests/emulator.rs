@@ -1,8 +1,38 @@
 //! Starts the kernel in the emulator in several situations, and checks what it says and what it
 //! leaves on the card: "make test".
 //!
-//! QEMU does not have the Wi-Fi chip: here there is no network.
+//! QEMU does not have the Wi-Fi chip. In some of the tests, the kernel uses a cable instead (see
+//! `src/cable.rs`), with a made-up router at the other end.
 
+extern crate alloc;
+
+#[allow(dead_code)]
+#[path = "../src/dhcp.rs"]
+mod dhcp;
+#[allow(dead_code)]
+#[path = "../src/dns.rs"]
+mod dns;
+#[allow(dead_code)]
+#[path = "../src/mdns.rs"]
+mod mdns;
+#[allow(dead_code)]
+#[path = "../src/net.rs"]
+mod net;
+#[allow(dead_code)]
+#[path = "../src/ntp.rs"]
+mod ntp;
+#[allow(dead_code)]
+#[path = "../src/tcp.rs"]
+mod tcp;
+
+#[path = "emulator/browser.rs"]
+mod browser;
+#[path = "emulator/network.rs"]
+mod network;
+#[path = "emulator/router.rs"]
+mod router;
+
+use router::Router;
 use std::{
     env, fs,
     io::Read,
@@ -24,7 +54,7 @@ type Check = Result<(), String>;
 /// A test: its name and what it does with a directory for its files.
 type Test = (&'static str, fn(&str) -> Check);
 
-const TESTS: [Test; 8] = [
+const TESTS: [Test; 13] = [
     ("programs run, fail alone and keep their files", programs),
     (
         "programs made outside the project run, unless they are for another version",
@@ -42,6 +72,23 @@ const TESTS: [Test; 8] = [
     ),
     ("the serial port has colours if they are asked for", colors),
     ("without a card, the kernel starts", no_card),
+    (
+        "programs use the network, and are reached through it",
+        network::programs,
+    ),
+    (
+        "the computer manages the programs and their files",
+        network::computer,
+    ),
+    (
+        "the computer updates the kernel, and a wrong one does not stay",
+        network::kernel,
+    ),
+    (
+        "the computer changes the settings, if they work",
+        network::settings,
+    ),
+    ("the administration page works in a browser", browser::page),
 ];
 
 fn main() {
@@ -65,6 +112,9 @@ fn main() {
             .unwrap_or(Err("the test itself has failed".into()))
         {
             Ok(()) => println!("emulator: {name} ... ok"),
+            Err(error) if error == browser::MISSING => {
+                println!("emulator: {name} ... skipped: {error}");
+            }
             Err(error) => {
                 failures += 1;
                 println!("emulator: {name} ... FAILED\n{error}\n");
@@ -408,6 +458,16 @@ struct Board {
     output: Arc<Mutex<Vec<u8>>>,
     /// Where what it says is saved.
     file: String,
+    network: Option<Network>,
+}
+
+/// What a board with network needs to start again by itself.
+struct Network {
+    directory: String,
+    card: String,
+    /// Port of the router.
+    port: u16,
+    starts: usize,
 }
 
 impl Board {
@@ -420,6 +480,106 @@ impl Board {
         if let Some(card) = card {
             command.args(["-drive", &format!("file={card},if=sd,format=raw")]);
         }
+        Self::run(command, format!("{directory}/{name}.txt"), None)
+    }
+
+    /// Starts a board with a cable to `router`. When it restarts, it has to be started again with
+    /// `revive`.
+    fn start_with_network(directory: &str, card: &str, router: &Router) -> Self {
+        Self::boot(Network {
+            directory: directory.into(),
+            card: card.into(),
+            port: router.port,
+            starts: 0,
+        })
+    }
+
+    /// Does what the firmware of the Raspberry Pi would: starts the kernel chosen in `config.txt` or,
+    /// if the one before asked for it, in `tryboot.txt`.
+    fn boot(mut network: Network) -> Self {
+        /// How QEMU calls the request for it, which it does not know.
+        const TRIAL: &str = "0x00038064";
+        network.starts += 1;
+        let Network {
+            directory, card, ..
+        } = &network;
+        let (requests, kernel) = (
+            format!("{directory}/requests.txt"),
+            format!("{directory}/kernel.img"),
+        );
+        let is_trial = fs::read_to_string(&requests).is_ok_and(|text| text.contains(TRIAL));
+        let config = if is_trial {
+            "tryboot.txt"
+        } else {
+            "config.txt"
+        };
+        let config = read(card, config).unwrap();
+        let find = |name| {
+            let mut values = config.lines().filter_map(|line| line.split_once('='));
+            values
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.trim())
+        };
+        copy_out(card, find("kernel").unwrap(), &kernel);
+        let words = find("cmdline").map(|file| read(card, file).unwrap());
+        let words = format!(
+            "zeroos.nowatchdog zeroos.cable {}",
+            words.unwrap_or_default().trim()
+        );
+
+        let mut command = Command::new("qemu-system-aarch64");
+        command.args(["-M", "raspi3ap", "-no-reboot", "-display", "none"]);
+        command.args(["-serial", "stdio", "-monitor", "none", "-kernel", &kernel]);
+        command.args(["-serial", &format!("tcp:127.0.0.1:{}", network.port)]);
+        command.args(["-append", &words, "-d", "unimp", "-D", &requests]);
+        command.args(["-drive", &format!("file={card},if=sd,format=raw")]);
+        let file = format!("{directory}/start-{}.txt", network.starts);
+        Self::run(command, file, Some(network))
+    }
+
+    /// Starts the board again if it has restarted.
+    fn revive(&mut self) {
+        let has_ended = self.qemu.try_wait().is_ok_and(|state| state.is_some());
+        if has_ended && let Some(network) = self.network.take() {
+            // The old one saves what it has said.
+            *self = Self::boot(network);
+        }
+    }
+
+    /// How many times it has started.
+    fn starts(&self) -> usize {
+        self.network.as_ref().map_or(1, |network| network.starts)
+    }
+
+    /// Unplugs the board, and plugs it in again.
+    fn cut_power(&mut self) {
+        let _ = self.qemu.kill();
+        let _ = self.qemu.wait();
+        // The firmware does not remember anything either.
+        if let Some(Network { directory, .. }) = &self.network {
+            let _ = fs::remove_file(format!("{directory}/requests.txt"));
+        }
+        self.revive();
+    }
+
+    /// Does something that may make the board restart. Meanwhile, `watch` can see what it says.
+    fn during<T: Send>(
+        &mut self,
+        mut watch: impl FnMut(&mut Self),
+        action: impl FnOnce() -> T + Send,
+    ) -> T {
+        thread::scope(|scope| {
+            let action = scope.spawn(action);
+            while !action.is_finished() {
+                watch(self);
+                self.revive();
+                thread::sleep(Duration::from_millis(50));
+            }
+            action.join().unwrap()
+        })
+    }
+
+    fn run(mut command: Command, file: String, network: Option<Network>) -> Self {
         let command = command.stdin(Stdio::null()).stdout(Stdio::piped());
         let mut qemu = command.spawn().expect("qemu-system-aarch64");
         let output = Arc::new(Mutex::new(vec![]));
@@ -433,7 +593,8 @@ impl Board {
         Self {
             qemu,
             output,
-            file: format!("{directory}/{name}.txt"),
+            file,
+            network,
         }
     }
 
@@ -471,6 +632,7 @@ impl Board {
     fn wait(&mut self, seconds: u64, origin: &str, text: &str) -> Check {
         let end = Instant::now() + Duration::from_secs(seconds);
         while !self.has("", origin, text) {
+            self.revive();
             if Instant::now() > end || self.qemu.try_wait().is_ok_and(|state| state.is_some()) {
                 return self.fail(&format!("{origin}: {text}"));
             }
@@ -529,6 +691,13 @@ fn copy(card: &str, from: &str, to: &str) {
         &format!("::/{to}"),
     ]);
     assert!(command.status().expect("mcopy").success(), "{to}");
+}
+
+fn copy_out(card: &str, from: &str, to: &str) {
+    let mut command = Command::new("mcopy");
+    command.args(["-n", "-o", "-i", &format!("{card}{PARTITION}")]);
+    command.args([&format!("::/{from}"), to]);
+    assert!(command.status().expect("mcopy").success(), "{from}");
 }
 
 fn read(card: &str, path: &str) -> Result<String, String> {

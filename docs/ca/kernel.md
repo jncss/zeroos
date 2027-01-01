@@ -59,6 +59,7 @@ El kernel arrenca directament sobre el maquinari, sense cap altre sistema a sota
 | `src/scan.rs`      | Lectura de les xarxes Wi-Fi trobades                          |
 | `src/wpa.rs`       | Negociació de claus amb la xarxa Wi-Fi (WPA2)                 |
 | `src/link.rs`      | Estat de la connexió Wi-Fi i cerques de xarxes                |
+| `src/cable.rs`     | Cable de xarxa de l'emulador, per a les proves                |
 | `src/net.rs`       | Xarxa: ARP, IPv4 i resposta als pings                         |
 | `src/dhcp.rs`      | Petició i renovació de l'adreça IP                            |
 | `src/mdns.rs`      | Nom de la placa a la xarxa local, `zeroos.local`              |

@@ -59,6 +59,7 @@ El kernel arranca directamente sobre el hardware, sin ningún otro sistema debaj
 | `src/scan.rs`      | Lectura de las redes Wi-Fi encontradas                       |
 | `src/wpa.rs`       | Negociación de claves con la red Wi-Fi (WPA2)                |
 | `src/link.rs`      | Estado de la conexión Wi-Fi y búsquedas de redes             |
+| `src/cable.rs`     | Cable de red del emulador, para las pruebas                  |
 | `src/net.rs`       | Red: ARP, IPv4 y respuesta a los pings                       |
 | `src/dhcp.rs`      | Petición y renovación de la dirección IP                     |
 | `src/mdns.rs`      | Nombre de la placa en la red local, `zeroos.local`           |

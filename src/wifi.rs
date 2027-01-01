@@ -6,7 +6,9 @@
 pub use crate::chip::Pins;
 use crate::{
     chip::Chip,
-    emmc, fat, mdns,
+    emmc, fat,
+    link::{self, Adapter},
+    mdns,
     net::{self, ETHERNET_HEADER},
     random,
     scan::{self, Event, Network},
@@ -15,7 +17,7 @@ use crate::{
     timer,
     wpa::{self, Cipher, Handshake, Key},
 };
-use alloc::{collections::VecDeque, string::String, vec, vec::Vec};
+use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::{cmp::Reverse, fmt};
 
 /// The chips of the Zero 2 W. Both say that they are a 43430.
@@ -266,6 +268,43 @@ struct Connection {
     handshake: Handshake,
 }
 
+impl Adapter for Wifi {
+    fn mac_address(&self) -> [u8; 6] {
+        self.own_address
+    }
+
+    /// Sends a whole Ethernet frame. Fails if the connection has been lost.
+    fn send_frame(&mut self, frame: &[u8]) -> Result<(), Error> {
+        let result = self.transmit(frame);
+        self.close_on_error(result)
+    }
+
+    /// Waits for a frame from the network until time `deadline`, keeping the connection
+    /// alive meanwhile. Fails if it is lost.
+    fn receive_frame(&mut self, deadline: u64) -> Result<Option<Vec<u8>>, Error> {
+        let result = self.poll_frame(deadline);
+        self.close_on_error(result)
+    }
+
+    /// Says goodbye to the network. Otherwise, the access point would take the board as
+    /// connected for some time, and might not answer when it wants to join again.
+    fn leave(&mut self) {
+        self.disconnect();
+    }
+
+    fn attend(&mut self, is_scan_wanted: bool, is_signal_wanted: bool) {
+        if is_scan_wanted {
+            self.begin_scan();
+        }
+        if let Some(result) = self.take_networks() {
+            link::scanned(result.map_err(|error| format!("{error}")));
+        }
+        if is_signal_wanted && let Some(signal) = self.signal() {
+            link::set_signal(signal);
+        }
+    }
+}
+
 impl Wifi {
     /// Loads the firmware from the microSD card and starts it. Without `country` it is only
     /// possible to scan for networks.
@@ -366,7 +405,7 @@ impl Wifi {
 
     /// Starts a scan that does not hold up the connection: it goes on while `receive_frame` is
     /// called, and `take_networks` gives the result.
-    pub fn begin_scan(&mut self) {
+    fn begin_scan(&mut self) {
         let end = self.start_scan().err().map(Err);
         self.search = Some(Search {
             networks: Vec::new(),
@@ -376,7 +415,7 @@ impl Wifi {
     }
 
     /// The networks found by `begin_scan`, from strongest to weakest, once it is over.
-    pub fn take_networks(&mut self) -> Option<Result<Vec<Network>, Error>> {
+    fn take_networks(&mut self) -> Option<Result<Vec<Network>, Error>> {
         let is_over = self
             .search
             .as_ref()
@@ -389,7 +428,7 @@ impl Wifi {
     }
 
     /// Strength of the signal of the network it is connected to, in dBm.
-    pub fn signal(&mut self) -> Option<i16> {
+    fn signal(&mut self) -> Option<i16> {
         const GET_SIGNAL: u32 = 127;
         // The answer goes in the place of the first number.
         let value = self.command(GET_SIGNAL, false, &[0; 12]).ok()?;
@@ -624,30 +663,11 @@ impl Wifi {
         self.set_variable("join", &request)
     }
 
-    /// Waits for a frame from the network until time `deadline`, keeping the connection
-    /// alive meanwhile. Fails if it is lost.
-    pub fn receive_frame(&mut self, deadline: u64) -> Result<Option<Vec<u8>>, Error> {
-        let result = self.poll_frame(deadline);
-        self.close_on_error(result)
-    }
-
-    /// Sends a whole Ethernet frame. Fails if the connection has been lost.
-    pub fn send_frame(&mut self, frame: &[u8]) -> Result<(), Error> {
-        let result = self.transmit(frame);
-        self.close_on_error(result)
-    }
-
     fn close_on_error<T>(&mut self, result: Result<T, Cause>) -> Result<T, Error> {
         if result.is_err() {
             self.disconnect();
         }
         result.step("connection")
-    }
-
-    /// Says goodbye to the network. Otherwise, the access point would take the board as
-    /// connected for some time, and might not answer when it wants to join again.
-    pub fn leave(&mut self) {
-        self.disconnect();
     }
 
     fn disconnect(&mut self) {
@@ -822,10 +842,6 @@ impl Wifi {
             DATA_CHANNEL => scan::frame(packet).map(|frame| Incoming::Frame(frame.to_vec())),
             _ => None,
         });
-    }
-
-    pub fn mac_address(&self) -> [u8; 6] {
-        self.own_address
     }
 
     /// Firmware version, exactly as given: a long line of text.

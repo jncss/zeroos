@@ -9,6 +9,7 @@ mod abi;
 #[macro_use]
 mod console;
 mod admin;
+mod cable;
 #[path = "../programs/src/calendar.rs"]
 mod calendar;
 mod chip;
@@ -65,6 +66,7 @@ mod x25519;
 mod zone;
 
 use alloc::{format, string::String, vec::Vec};
+use cable::Cable;
 use clock::Moment;
 use console::Level;
 use core::{
@@ -74,6 +76,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
+use link::Adapter;
 use net::Notice;
 use settings::Settings;
 use wifi::Wifi;
@@ -90,6 +93,7 @@ extern "C" fn kernel_main() -> ! {
     let command_line = command_line.split(|&byte| byte == 0).next().unwrap_or(&[]);
     let command_line = str::from_utf8(command_line).unwrap_or_default().trim();
     let is_trial = trial::is_mark(command_line);
+    let has_cable = cable::is_plugged_in(command_line);
     restart::init(command_line);
     match is_trial {
         true => restart::start_watchdog(),
@@ -163,7 +167,11 @@ extern "C" fn kernel_main() -> ! {
             assert!(sched::spawn("cron", cron::run));
         }
         // In a separate task: programs must not wait for it.
-        assert!(sched::spawn("wifi", move || start_wifi(wifi_clock)));
+        let network = move || match has_cable {
+            true => start_cable(),
+            false => start_wifi(wifi_clock),
+        };
+        assert!(sched::spawn("wifi", network));
         assert!(sched::spawn("ready", wait_for_network));
         if let Err(error) = card.and_then(|()| programs::start_all()) {
             error!("card", "{error}");
@@ -194,6 +202,20 @@ fn start_wifi(clock: Option<u32>) {
         }
         warning!("wifi", "{error}; restarting the chip");
     }
+}
+
+/// Task, instead of `start_wifi`: uses the cable of the emulator.
+fn start_cable() {
+    let Some(settings) = read_settings() else {
+        return;
+    };
+    let mut cable = Cable::new();
+    note!("net", "connected to the cable of the emulator");
+    link::connected(&Cable::network(), false, cable.mac_address());
+    if let Err(error) = serve_network(&mut cable, &settings, false) {
+        error!("net", "{error}");
+    }
+    link::disconnected();
 }
 
 /// Turns on the chip, identifies it, and starts its firmware. Without settings, it only shows
@@ -343,26 +365,30 @@ fn stay_connected(mut wifi: Wifi, settings: &Settings) {
 }
 
 /// Makes the network available until the connection is lost or the board is about to restart.
-fn serve_network(wifi: &mut Wifi, settings: &Settings, is_second: bool) -> Result<(), wifi::Error> {
+fn serve_network(
+    adapter: &mut dyn Adapter,
+    settings: &Settings,
+    is_second: bool,
+) -> Result<(), wifi::Error> {
     socket::start(net::Host::new(
-        wifi.mac_address(),
+        adapter.mac_address(),
         settings.hostname.clone(),
         // It may not be good for the second network, and then nobody could reach the board.
         settings.address.filter(|_| !is_second),
         settings.time_server.clone(),
         random_number,
     ));
-    let result = attend_network(wifi, settings.zone);
+    let result = attend_network(adapter, settings.zone);
     socket::stop();
     if result.is_ok() {
-        wifi.leave();
+        adapter.leave();
     }
     result
 }
 
 /// Takes an IP address, or asks for one, and a name, answers pings, sets the clock and handles the
 /// connections of the programs and of whoever manages the board.
-fn attend_network(wifi: &mut Wifi, zone: Zone) -> Result<(), wifi::Error> {
+fn attend_network(adapter: &mut dyn Adapter, zone: Zone) -> Result<(), wifi::Error> {
     /// How often it checks whether the programs want something, or the board is about to
     /// restart.
     const CHECK_MS: u64 = 10;
@@ -379,7 +405,7 @@ fn attend_network(wifi: &mut Wifi, zone: Zone) -> Result<(), wifi::Error> {
             return Ok(());
         };
         for frame in &frames {
-            wifi.send_frame(frame)?;
+            adapter.send_frame(frame)?;
         }
         for notice in notices {
             match notice {
@@ -404,8 +430,9 @@ fn attend_network(wifi: &mut Wifi, zone: Zone) -> Result<(), wifi::Error> {
                 notice => warning!("net", "{notice}"),
             }
         }
-        attend_link(wifi);
-        if let Some(frame) = wifi.receive_frame(deadline.min(now + CHECK_MS))? {
+        let (is_scan_wanted, is_signal_wanted) = link::take_requests();
+        adapter.attend(is_scan_wanted, is_signal_wanted);
+        if let Some(frame) = adapter.receive_frame(deadline.min(now + CHECK_MS))? {
             socket::with_host(|host| host.receive(&frame, timer::uptime_ms()));
         }
     }
@@ -451,20 +478,6 @@ fn wait_for_network() {
     const MAX_WAIT_MS: u64 = 30_000;
     sched::sleep_ms(MAX_WAIT_MS);
     show_ready(None);
-}
-
-/// Does what is asked for in `link`.
-fn attend_link(wifi: &mut Wifi) {
-    let (is_scan_wanted, is_signal_wanted) = link::take_requests();
-    if is_scan_wanted {
-        wifi.begin_scan();
-    }
-    if let Some(result) = wifi.take_networks() {
-        link::scanned(result.map_err(|error| format!("{error}")));
-    }
-    if is_signal_wanted && let Some(signal) = wifi.signal() {
-        link::set_signal(signal);
-    }
 }
 
 /// Sets the clock and shows the time.

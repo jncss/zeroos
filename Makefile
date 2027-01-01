@@ -96,7 +96,8 @@ qemu: $(IMG) $(SDIMG)
 
 # Tests on the computer: first the parts of the kernel that can run on it (tests/unit), then the
 # library of the programs (tests/library.rs), the program for the computer, with made-up boards, and
-# the whole kernel in the emulator. Only some of them: make test ONLY=card
+# the whole kernel in the emulator, in some of them with a made-up network. Only some of them:
+# make test ONLY=card
 test: $(IMG) $(SDIMG) build/zboard
 	rustc --edition 2024 --test -O -C debug-assertions=on -C overflow-checks=on -o build/test-unit tests/unit/main.rs
 	rustc --edition 2024 -O -o build/test-emulator tests/emulator.rs

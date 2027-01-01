@@ -28,9 +28,20 @@ un kernel que no hi cap ni s'envia ni es posa en cap targeta.
 (paquet dosfstools) i `mcopy` (paquet mtools). Sense escriptori, afegeix-hi `QEMU_DISPLAY=none`.
 L'emulador no té el xip Wi-Fi, i hi surt `the chip does not answer`: allà no hi ha xarxa.
 
-`make test` necessita el mateix, i triga menys d'un minut. Primer prova a l'ordinador les parts del
-kernel que hi poden funcionar: dates, tasques programades, configuració, xifratge, actualitzacions, la
-targeta (també amb talls de corrent i targetes malmeses) i la xarxa, amb dues plaques unides per un
-cable que perd dades. Després prova el que fan servir els programes per connectar-se a altres
-(MQTT, web i connexions xifrades), amb servidors inventats i connexions gravades amb OpenSSL, i el programa de l'ordinador, amb plaques inventades. Al final engega el kernel sencer a l'emulador: amb programes que fallen, amb un de fet fora del projecte, amb una
-configuració equivocada i sense targeta. Per fer només algunes proves: `make test ONLY=card`.
+`make test` necessita el mateix, i triga cosa d'un minut. Primer prova a l'ordinador les parts
+del kernel que hi poden funcionar: dates, tasques programades, configuració, xifratge,
+actualitzacions, la targeta (també amb talls de corrent i targetes malmeses) i la xarxa, amb dues
+plaques unides per un cable que perd dades. Després prova el que fan servir els programes per
+connectar-se a altres (MQTT, web i connexions xifrades), amb servidors inventats i connexions
+gravades amb OpenSSL, i el programa de l'ordinador, amb plaques inventades.
+
+Al final engega el kernel sencer a l'emulador: amb programes que fallen, amb un de fet fora del
+projecte, amb una configuració equivocada i sense targeta. En algunes d'aquestes proves el kernel té
+xarxa, amb un cable i un encaminador inventats en lloc del Wi-Fi: programes que es connecten a
+altres o que esperen visites, `zboard` canviant programes, fitxers, configuració i kernel, i la
+pàgina d'administració en un navegador. També desendollen la placa mentre prova alguna cosa. El
+navegador ha de ser Chrome o Chromium; si no n'hi ha, aquella prova se salta. Res d'això no
+necessita la xarxa de debò, ni toca cap placa real.
+
+Per fer només algunes proves: `make test ONLY=card`. El Wi-Fi mateix només es pot provar en una
+placa.

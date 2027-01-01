@@ -1,0 +1,377 @@
+//! What needs a network: programs that use it, and the computer managing the board with
+//! `build/zboard`.
+
+use crate::{Board, Check, KERNEL, copy, new_card, read, router::Router};
+use std::{
+    fs,
+    io::{Read, Write},
+    net::{Shutdown, TcpListener, TcpStream},
+    process::Command,
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
+
+/// Name of the boards here. It is not that of any real one: `zboard` looks for it in the network of
+/// this computer after changing the settings.
+pub const NAME: &str = "net.hostname=zeroos-emulator\n";
+/// Key of these boards.
+const KEY: &str = "00112233445566778899aabbccddeeff";
+pub const ADMIN: u16 = 88;
+
+pub fn programs(directory: &str) -> Check {
+    let site = serve(|mut visitor| {
+        let request = read_head(&mut visitor);
+        let is_right = request.starts_with("GET / HTTP/1.0\r\nHost: example.com\r\n");
+        let code = if is_right { "200 OK" } else { "400 Wrong" };
+        let _ = write!(visitor, "HTTP/1.0 {code}\r\n\r\n{}", "x".repeat(100_000));
+    });
+    let router = Router::start(&[8080, 8081, 8082, ADMIN], &[(80, site)]);
+    let settings = "programs.startup=client,web,server,offline\nprograms.no-network=offline\n";
+    let card = new_card(directory, &format!("{NAME}{settings}"));
+    for (name, file) in [
+        ("client", "client"),
+        ("web", "web"),
+        ("server", "server"),
+        ("offline", "client"),
+    ] {
+        let file = format!("build/examples/{file}.elf");
+        copy(&card, &file, &format!("programs/{name}.elf"));
+    }
+    let mut board = Board::start_with_network(directory, &card, &router);
+    board.wait(
+        20,
+        "net",
+        "IP address 192.168.77.50/24, gateway 192.168.77.1",
+    )?;
+    board.wait(20, "net", "name zeroos-emulator.local")?;
+    board.wait(20, "time", "20")?;
+    board.wait(20, "client |", "example.com says HTTP/1.0 200 OK, 1000")?;
+    board.wait(20, "offline |", "the program is not allowed to use it")?;
+    board.wait(20, "web |", "Waiting for visits")?;
+    board.wait(20, "server |", "Waiting for connections")?;
+
+    let web = router.address(8080);
+    expect_in(&get(&web, "GET", "/")?, "The count is 0")?;
+    expect_in(&get(&web, "POST", "/add")?, "303")?;
+    expect_in(&get(&web, "GET", "/")?, "The count is 1")?;
+    expect_in(&get(&web, "GET", "/other")?, "404")?;
+    repeat(&router.address(8081))?;
+    // Nobody is there, and without a password there is no administration page.
+    for port in [8082, ADMIN] {
+        if get(&router.address(port), "GET", "/").is_ok_and(|answer| !answer.is_empty()) {
+            return Err(format!("somebody answers at port {port}"));
+        }
+    }
+    board.expect_not("FATAL ")
+}
+
+/// Sends a lot to the example "server", while it sends it back.
+fn repeat(address: &str) -> Check {
+    let text = |error: std::io::Error| format!("server: {error}");
+    let sent: Vec<u8> = (0..300_000_u32)
+        .map(|number| (number * 7 >> 3) as u8)
+        .collect();
+    let mut connection = connect(address).map_err(text)?;
+    let greeting = b"Hello! I repeat everything.\n";
+    let mut received = vec![0; greeting.len() + sent.len()];
+    let mut writer = connection.try_clone().map_err(text)?;
+    let content = sent.clone();
+    let writer = thread::spawn(move || writer.write_all(&content));
+    connection.read_exact(&mut received).map_err(text)?;
+    writer.join().unwrap().map_err(text)?;
+    match received.strip_prefix(greeting) == Some(&sent) {
+        true => Ok(()),
+        false => Err("server: it does not repeat what it receives".into()),
+    }
+}
+
+pub fn computer(directory: &str) -> Check {
+    let orders = Arc::new(Mutex::new(Vec::new()));
+    let broker = {
+        let orders = orders.clone();
+        serve(move |visitor| {
+            let _ = attend_mqtt(visitor, &orders);
+        })
+    };
+    let router = Router::start(&[ADMIN], &[(1883, broker)]);
+    let settings = format!("{NAME}update.key={KEY}\nprograms.startup=hello\n");
+    let card = new_card(directory, &settings);
+    let mut board = Board::start_with_network(directory, &card, &router);
+    let computer = Computer::new(directory, &router);
+    board.wait(20, "net", "name zeroos-emulator.local")?;
+
+    // A new program, which needs a file.
+    let zboard = |arguments: &[&str]| computer.zboard(arguments);
+    zboard(&["install", "build/examples/mqtt.elf"])?;
+    board.wait(20, "mqtt |", "Write the server and the name")?;
+    let files = format!("{directory}/files");
+    fs::create_dir_all(format!("{files}/mqtt")).unwrap();
+    let file = format!("{files}/mqtt/mqtt.txt");
+    fs::write(&file, "server=broker.example\nname=lamp\n").unwrap();
+    expect_in(&zboard(&["files", &files])?, "mqtt/mqtt.txt")?;
+    zboard(&["files", &files, "send", "mqtt/mqtt.txt"])?;
+    zboard(&["programs", "start", "mqtt"])?;
+    board.wait(20, "mqtt |", "Connected to broker.example")?;
+    // The broker has sent an order as soon as it could.
+    wait_for("the answer to the order", || {
+        let orders = orders.lock().unwrap();
+        let has = |order: &str| orders.iter().any(|other| other == order);
+        has("lamp/status online") && has("lamp/led ON")
+    })?;
+    expect_in(&zboard(&["programs"])?, "running for")?;
+    zboard(&["programs", "stop", "mqtt"])?;
+    expect_in(&zboard(&["programs"])?, "stopped")?;
+
+    // What it has now is what was sent.
+    fs::remove_file(&file).unwrap();
+    zboard(&["files", &files, "get", "mqtt"])?;
+    let content = fs::read_to_string(&file).map_err(|error| error.to_string())?;
+    expect_in(&content, "name=lamp")?;
+    zboard(&["programs", "remove", "mqtt"])?;
+    if zboard(&["programs"])?.contains("mqtt") {
+        return Err("mqtt is still there".into());
+    }
+
+    let logs = format!("{directory}/logs");
+    fs::create_dir_all(&logs).unwrap();
+    zboard(&["logs", &logs])?;
+    let logs = fs::read_dir(&logs).unwrap().map(|file| {
+        let content = fs::read(file.unwrap().path()).unwrap();
+        String::from_utf8_lossy(&content).into_owned()
+    });
+    expect_in(&logs.collect::<String>(), "Connected to broker.example")?;
+
+    // Somebody with another key.
+    let other = format!("{directory}/other.key");
+    fs::write(&other, KEY.replace("00", "01")).unwrap();
+    let stranger = Computer {
+        key: other,
+        ..computer
+    };
+    match stranger.zboard(&["programs", "stop", "hello"]) {
+        Ok(_) => return Err("the board obeys whoever has another key".into()),
+        Err(error) => expect_in(&error, "the key is not the one")?,
+    }
+    board.expect_not("FATAL ")
+}
+
+pub fn kernel(directory: &str) -> Check {
+    let router = Router::start(&[ADMIN], &[]);
+    let card = new_card(directory, &format!("{NAME}update.key={KEY}\n"));
+    let mut board = Board::start_with_network(directory, &card, &router);
+    let computer = Computer::new(directory, &router);
+    board.wait(20, "net", "name zeroos-emulator.local")?;
+
+    // The same kernel, with something else to say.
+    let said = "connected to the cable of the emulator";
+    let better = format!("{directory}/better.img");
+    fs::write(
+        &better,
+        changed(said, "CONNECTED to the cable of the emulator"),
+    )
+    .unwrap();
+    let answer = board.during(|_| {}, || computer.zboard(&["update", &better]))?;
+    expect_in(&answer, "kernel: updated")?;
+    board.expect("      ", "trial", "new kernel; unless confirmed")?;
+    board.expect("      ", "net", "CONNECTED")?;
+    board.wait(10, "trial", "new kernel confirmed")?;
+    expect_in(&read(&card, "config.txt")?, "kernel=system/kernel-b.img")?;
+    let answer = computer.zboard(&["update", &better])?;
+    expect_in(&answer, "the board was already up to date")?;
+
+    // Now one that cannot be reached. Nobody waits here for the 3 minutes that it has: the board is
+    // unplugged, which has to be the same.
+    let worse = format!("{directory}/worse.img");
+    fs::write(&worse, changed("zeroos.cable", "zeroos.cord!")).unwrap();
+    let cut = cut_during_the_next_trial(&board);
+    match board.during(cut, || computer.zboard(&["update", &worse])) {
+        Ok(_) => return Err("a kernel that cannot be reached has been confirmed".into()),
+        Err(error) => expect_in(&error, "the board has gone back to the usual one")?,
+    }
+    board.expect("      ", "net", "CONNECTED")?;
+    expect_in(&read(&card, "config.txt")?, "kernel=system/kernel-b.img")?;
+    board.expect_not("FATAL ")
+}
+
+pub fn settings(directory: &str) -> Check {
+    let router = Router::start(&[ADMIN], &[]);
+    let usual = format!("{NAME}update.key={KEY}\n");
+    let card = new_card(directory, &usual);
+    let mut board = Board::start_with_network(directory, &card, &router);
+    let computer = Computer::new(directory, &router);
+    board.wait(20, "net", "name zeroos-emulator.local")?;
+
+    let file = format!("{directory}/new.txt");
+    let network = "wifi.country=ES\nwifi.ssid=my-network\nwifi.password=12345678\n";
+    let send = |settings: &str| {
+        fs::write(&file, format!("{network}{usual}{settings}")).unwrap();
+        computer.zboard(&["settings", &file])
+    };
+    let answer = board.during(|_| {}, || send("time.zone=Europe/Madrid\n"))?;
+    expect_in(&answer, "settings updated")?;
+    board.wait(10, "trial", "new settings confirmed")?;
+    expect_in(&read(&card, "settings.txt")?, "time.zone=Europe/Madrid")?;
+
+    // The board does not even try these.
+    match send("time.zone=Nowhere\n") {
+        Ok(_) => return Err("the board has accepted wrong settings".into()),
+        Err(error) => expect_in(&error, "the board refuses")?,
+    }
+    // And these are lost with the power.
+    let cut = cut_during_the_next_trial(&board);
+    let result = board.during(cut, || send("time.zone=Europe/Lisbon\n"));
+    if result.is_ok() || read(&card, "settings.txt")?.contains("Lisbon") {
+        return Err("the settings have stayed without being confirmed".into());
+    }
+    board.expect_not("FATAL ")
+}
+
+/// For `Board::during`: unplugs the board when it starts to try something out.
+fn cut_during_the_next_trial(board: &Board) -> impl FnMut(&mut Board) + use<> {
+    let usual = board.starts();
+    move |board| {
+        if board.starts() == usual + 1 && board.has("", "trial", "unless confirmed") {
+            board.cut_power();
+        }
+    }
+}
+
+/// A computer with the key of a board.
+struct Computer {
+    board: String,
+    key: String,
+}
+
+impl Computer {
+    fn new(directory: &str, router: &Router) -> Self {
+        let key = format!("{directory}/board.key");
+        fs::write(&key, KEY).unwrap();
+        Self {
+            board: router.address(ADMIN),
+            key,
+        }
+    }
+
+    /// What it says, also if it fails.
+    fn zboard(&self, arguments: &[&str]) -> Result<String, String> {
+        let mut command = Command::new("build/zboard");
+        command.args(["--board", &self.board, "--key", &self.key]);
+        let output = command.args(arguments).output().expect("build/zboard");
+        let text = [output.stdout, output.stderr].concat();
+        let text = String::from_utf8_lossy(&text).into_owned();
+        match output.status.success() {
+            true => Ok(text),
+            false => Err(format!("zboard {}: {text}", arguments.join(" "))),
+        }
+    }
+}
+
+/// The kernel with another text of the same size.
+pub fn changed(old: &str, new: &str) -> Vec<u8> {
+    assert_eq!(old.len(), new.len());
+    let mut image = fs::read(KERNEL).expect(KERNEL);
+    let mut places = image.windows(old.len());
+    let place = places.position(|part| part == old.as_bytes()).expect(old);
+    image[place..place + new.len()].copy_from_slice(new.as_bytes());
+    image
+}
+
+/// Starts a server of this computer, and returns its port.
+fn serve(attend: impl Fn(TcpStream) + Send + 'static) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for visitor in listener.incoming() {
+            attend(visitor.unwrap());
+        }
+    });
+    port
+}
+
+/// An MQTT server for a single client, which is asked to turn on its LED. What it publishes is left
+/// in `orders`.
+fn attend_mqtt(mut client: TcpStream, orders: &Mutex<Vec<String>>) -> std::io::Result<()> {
+    loop {
+        let mut head = [0; 2];
+        client.read_exact(&mut head)?;
+        // The size goes in groups of 7 bits.
+        let (mut size, mut byte, mut shift) = (usize::from(head[1] & 127), head[1], 0);
+        while byte & 128 != 0 {
+            let mut next = [0];
+            client.read_exact(&mut next)?;
+            byte = next[0];
+            shift += 7;
+            size |= usize::from(byte & 127) << shift;
+        }
+        let mut packet = vec![0; size];
+        client.read_exact(&mut packet)?;
+        match head[0] >> 4 {
+            1 => client.write_all(&[0x20, 2, 0, 0])?,
+            3 => {
+                let end = 2 + usize::from(u16::from_be_bytes([packet[0], packet[1]]));
+                let parts = [&packet[2..end], &packet[end..]].map(String::from_utf8_lossy);
+                orders.lock().unwrap().push(parts.join(" "));
+            }
+            8 => {
+                client.write_all(&[0x90, 3, packet[0], packet[1], 0])?;
+                let topic = &packet[4..packet.len() - 1];
+                let size = topic.len() as u8;
+                client.write_all(&[0x30, size + 4, 0, size])?;
+                client.write_all(&[topic, b"ON"].concat())?;
+            }
+            12 => client.write_all(&[0xD0, 0])?,
+            _ => return Ok(()),
+        }
+    }
+}
+
+fn connect(address: &str) -> std::io::Result<TcpStream> {
+    let connection = TcpStream::connect(address)?;
+    connection.set_read_timeout(Some(Duration::from_secs(20)))?;
+    connection.set_write_timeout(Some(Duration::from_secs(20)))?;
+    Ok(connection)
+}
+
+/// The whole answer to an HTTP request.
+pub fn get(address: &str, method: &str, path: &str) -> Result<String, String> {
+    let exchange = || {
+        let mut connection = connect(address)?;
+        write!(
+            connection,
+            "{method} {path} HTTP/1.1\r\nHost: {address}\r\nContent-Length: 0\r\n\
+             Connection: close\r\n\r\n"
+        )?;
+        let mut answer = Vec::new();
+        connection.read_to_end(&mut answer)?;
+        let _ = connection.shutdown(Shutdown::Both);
+        Ok(String::from_utf8_lossy(&answer).into_owned())
+    };
+    exchange().map_err(|error: std::io::Error| format!("{method} {path}: {error}"))
+}
+
+fn read_head(visitor: &mut TcpStream) -> String {
+    let mut head = Vec::new();
+    let mut byte = [0];
+    while !head.ends_with(b"\r\n\r\n") && visitor.read_exact(&mut byte).is_ok() {
+        head.push(byte[0]);
+    }
+    String::from_utf8_lossy(&head).into()
+}
+
+fn expect_in(text: &str, part: &str) -> Check {
+    match text.contains(part) {
+        true => Ok(()),
+        false => Err(format!("there is no {part:?} in:\n{text}")),
+    }
+}
+
+fn wait_for(what: &str, is_done: impl Fn() -> bool) -> Check {
+    for _ in 0..200 {
+        if is_done() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Err(format!("{what} has not arrived"))
+}

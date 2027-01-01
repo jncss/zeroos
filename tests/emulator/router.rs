@@ -1,0 +1,345 @@
+//! The other end of the cable of `src/cable.rs`: a router with its servers, made up here. What the
+//! board says goes through the network code of the kernel, which is also the one used at this end.
+//!
+//! The ports of the board can be reached through ports of this computer, and the names that the
+//! board looks up lead to servers of this computer. The board cannot reach the real network.
+
+use crate::{
+    dhcp,
+    net::{Config, Host},
+};
+use std::{
+    collections::HashMap,
+    hash::{BuildHasher, RandomState},
+    io::{ErrorKind, Read, Write},
+    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
+    sync::mpsc::{self, Receiver, RecvTimeoutError},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 77, 1);
+/// The one given to the board.
+pub const BOARD: Ipv4Addr = Ipv4Addr::new(192, 168, 77, 50);
+const ROUTER_MAC: [u8; 6] = [2, 0, 0, 0, 0, 1];
+
+const DNS_PORT: u16 = 53;
+const NTP_PORT: u16 = 123;
+/// From 1900 to 1970, in seconds.
+const FROM_1900: u64 = 2_208_988_800;
+
+/// How often the connections are looked at.
+const TICK: Duration = Duration::from_millis(1);
+const MAX_FRAME: usize = 2048;
+
+pub struct Router {
+    /// Where QEMU has to connect the cable.
+    pub port: u16,
+    /// Ports of this computer that lead to those of the board.
+    entries: HashMap<u16, u16>,
+}
+
+/// A connection of this computer joined to one of the board.
+struct Bridge {
+    /// How the host calls the one of the board.
+    id: u64,
+    stream: TcpStream,
+    has_opened: bool,
+    /// Whether this computer has been told that the board will not send anything else.
+    is_told: bool,
+}
+
+impl Router {
+    /// `ports`: those of the board that can be reached. `servers`: ports that the board can reach,
+    /// with the port of this computer that answers, whatever the name is.
+    pub fn start(ports: &[u16], servers: &[(u16, u16)]) -> Self {
+        let cable = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = cable.local_addr().unwrap().port();
+        let listeners: Vec<(u16, TcpListener)> = ports
+            .iter()
+            .map(|&port| {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                listener.set_nonblocking(true).unwrap();
+                (port, listener)
+            })
+            .collect();
+        let entries = listeners
+            .iter()
+            .map(|(port, listener)| (*port, listener.local_addr().unwrap().port()))
+            .collect();
+        let servers = servers.to_vec();
+        thread::spawn(move || {
+            cable.set_nonblocking(true).unwrap();
+            loop {
+                match cable.accept() {
+                    // Each time that the board starts, the cable is another one.
+                    Ok((cable, _)) => serve(cable, &listeners, &servers),
+                    // Nobody answers for a board that is off.
+                    Err(_) => listeners.iter().for_each(|(_, listener)| {
+                        let _ = listener.accept();
+                    }),
+                }
+                thread::sleep(TICK);
+            }
+        });
+        Self { port, entries }
+    }
+
+    /// Address in this computer of a port of the board.
+    pub fn address(&self, port: u16) -> String {
+        format!("127.0.0.1:{}", self.entries[&port])
+    }
+}
+
+/// Until the board is turned off.
+fn serve(cable: TcpStream, listeners: &[(u16, TcpListener)], servers: &[(u16, u16)]) {
+    cable.set_nonblocking(false).unwrap();
+    cable.set_nodelay(true).unwrap();
+    let frames = read_frames(cable.try_clone().unwrap());
+    let mut cable = cable;
+    let config = Config {
+        address: ROUTER,
+        prefix: 24,
+        gateway: None,
+        name_server: None,
+    };
+    let name = "router".into();
+    let mut host = Host::new(ROUTER_MAC, name, Some(config), "0.0.0.0".into(), random);
+    // It was there long before the board: it does not have to check its address now.
+    let mut before = 0;
+    while host.address().is_none() {
+        before += 1_000;
+        host.poll(before);
+    }
+    while host.next_outgoing().is_some() {}
+    let start = Instant::now();
+    for &(port, _) in servers {
+        host.listen(port.into(), port);
+    }
+    // After the listeners, which are called as their ports.
+    let mut next_id = 1 << 16;
+    let mut bridges: Vec<Bridge> = Vec::new();
+    loop {
+        let wait = frames.recv_timeout(TICK);
+        let now = before + start.elapsed().as_millis() as u64;
+        let mut next = match wait {
+            Ok(frame) => Some(frame),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        while let Some(frame) = next {
+            match answer(&frame) {
+                Some(answer) => {
+                    if send(&mut cable, &answer).is_err() {
+                        return;
+                    }
+                }
+                None => host.receive(&frame, now),
+            }
+            next = frames.try_recv().ok();
+        }
+
+        for (port, listener) in listeners {
+            while let Ok((stream, _)) = listener.accept() {
+                next_id += 1;
+                if host.open(next_id, (BOARD, *port)).is_ok() {
+                    bridges.push(Bridge::new(next_id, stream));
+                }
+            }
+        }
+        for &(port, local) in servers {
+            while host.take(port.into(), next_id + 1) {
+                next_id += 1;
+                match TcpStream::connect(("127.0.0.1", local)) {
+                    Ok(stream) => bridges.push(Bridge::new(next_id, stream)),
+                    Err(_) => host.release(next_id),
+                }
+            }
+        }
+        bridges.retain_mut(|bridge| {
+            let is_alive = bridge.carry(&mut host);
+            if !is_alive {
+                host.release(bridge.id);
+            }
+            is_alive
+        });
+
+        host.poll(now);
+        while host.next_notice().is_some() {}
+        while let Some(frame) = host.next_outgoing() {
+            if send(&mut cable, &frame).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+impl Bridge {
+    fn new(id: u64, stream: TcpStream) -> Self {
+        stream.set_nonblocking(true).unwrap();
+        stream.set_nodelay(true).unwrap();
+        Self {
+            id,
+            stream,
+            has_opened: false,
+            is_told: false,
+        }
+    }
+
+    /// Takes to each end what the other one has sent. Returns `false` once it is over.
+    fn carry(&mut self, host: &mut Host) -> bool {
+        let Some(connection) = host.owned(self.id) else {
+            return false;
+        };
+        if connection.is_requesting() {
+            return true;
+        }
+        self.has_opened |= connection.is_open();
+        while !connection.received().is_empty() {
+            match self.stream.write(connection.received()) {
+                Ok(count) => drop(connection.read(count)),
+                Err(error) if error.kind() == ErrorKind::WouldBlock => return true,
+                Err(_) => return false,
+            }
+        }
+        if connection.is_over() {
+            return false;
+        }
+        if connection.is_finished() && !self.is_told {
+            self.is_told = true;
+            let _ = self.stream.shutdown(Shutdown::Write);
+        }
+        let mut buffer = [0; 16 << 10];
+        while connection.is_open() && connection.room() > 0 {
+            let room = connection.room().min(buffer.len());
+            match self.stream.read(&mut buffer[..room]) {
+                Ok(0) => connection.close(),
+                Ok(count) => connection.write(&buffer[..count]),
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => return false,
+            }
+        }
+        true
+    }
+}
+
+fn random() -> u64 {
+    RandomState::new().hash_one(0)
+}
+
+/// Before each frame, its size goes in 4 bytes.
+fn read_frames(mut cable: TcpStream) -> Receiver<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        loop {
+            let mut size = [0; 4];
+            if cable.read_exact(&mut size).is_err() {
+                return;
+            }
+            let size = u32::from_be_bytes(size) as usize;
+            assert!(size <= MAX_FRAME, "the board has sent {size} bytes at once");
+            let mut frame = vec![0; size];
+            if cable.read_exact(&mut frame).is_err() || sender.send(frame).is_err() {
+                return;
+            }
+        }
+    });
+    receiver
+}
+
+fn send(cable: &mut TcpStream, frame: &[u8]) -> std::io::Result<()> {
+    let size = (frame.len() as u32).to_be_bytes();
+    cable.write_all(&[&size, frame].concat())
+}
+
+/// What the servers of the router say to a frame, if it is for them.
+fn answer(frame: &[u8]) -> Option<Vec<u8>> {
+    const UDP: u8 = 17;
+    let (header, packet) = frame.split_at_checked(14)?;
+    if header[12..] != [8, 0] || packet.len() < 28 || packet[0] != 0x45 || packet[9] != UDP {
+        return None;
+    }
+    let number = |place| u16::from_be_bytes([packet[place], packet[place + 1]]);
+    let (from, to) = (number(20), number(22));
+    let content = packet.get(28..usize::from(number(2)))?;
+    let (destination, answer) = match to {
+        dhcp::SERVER_PORT => (Ipv4Addr::BROADCAST, lease(content)?),
+        DNS_PORT => (BOARD, name(content)?),
+        NTP_PORT => (BOARD, time(content)?),
+        _ => return None,
+    };
+    let mut packet = vec![0x45, 0];
+    packet.extend((28 + answer.len() as u16).to_be_bytes());
+    packet.extend([0, 0, 0, 0, 64, UDP, 0, 0]);
+    packet.extend(ROUTER.octets());
+    packet.extend(destination.octets());
+    let sum: u32 = packet
+        .chunks(2)
+        .map(|pair| u32::from(u16::from_be_bytes([pair[0], pair[1]])))
+        .sum();
+    let sum = !((sum & 0xFFFF) + (sum >> 16)) as u16;
+    packet[10..12].copy_from_slice(&sum.to_be_bytes());
+    packet.extend(to.to_be_bytes());
+    packet.extend(from.to_be_bytes());
+    packet.extend((8 + answer.len() as u16).to_be_bytes());
+    // Without a checksum, which is optional.
+    packet.extend([0, 0]);
+    packet.extend(answer);
+    Some([&frame[6..12], &ROUTER_MAC, &[8, 0], &packet].concat())
+}
+
+/// DHCP: always the same address, for an hour.
+fn lease(request: &[u8]) -> Option<Vec<u8>> {
+    const KIND: u8 = 53;
+    let mut options = request.get(240..)?;
+    let kind = loop {
+        match options {
+            [KIND, 1, kind, ..] => break *kind,
+            [_, size, rest @ ..] => options = rest.get(usize::from(*size)..)?,
+            _ => return None,
+        }
+    };
+    let (router, board) = (ROUTER.octets(), BOARD.octets());
+    let mut answer = vec![0; 240];
+    answer[..4].copy_from_slice(&[2, 1, 6, 0]);
+    answer[4..8].copy_from_slice(&request[4..8]);
+    answer[16..20].copy_from_slice(&board);
+    answer[28..34].copy_from_slice(&request[28..34]);
+    answer[236..].copy_from_slice(&[99, 130, 83, 99]);
+    // Offered, or accepted.
+    answer.extend([KIND, 1, if kind == 1 { 2 } else { 5 }]);
+    answer.extend([51, 4, 0, 0, 0x0E, 0x10, 1, 4, 255, 255, 255, 0]);
+    for option in [54, 3, 6] {
+        answer.extend([option, 4]);
+        answer.extend(router);
+    }
+    answer.push(255);
+    Some(answer)
+}
+
+/// DNS: every name is the router.
+fn name(question: &[u8]) -> Option<Vec<u8>> {
+    let mut answer = question.to_vec();
+    answer
+        .get_mut(2..8)?
+        .copy_from_slice(&[0x81, 0x80, 0, 1, 0, 1]);
+    answer.extend([0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+    answer.extend(ROUTER.octets());
+    Some(answer)
+}
+
+/// NTP: the time of this computer.
+fn time(request: &[u8]) -> Option<Vec<u8>> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let seconds = (now.as_secs() + FROM_1900) as u32;
+    let fraction = ((u64::from(now.subsec_nanos()) << 32) / 1_000_000_000) as u32;
+    let mut answer = vec![0; 48];
+    answer[..4].copy_from_slice(&[0x24, 2, 6, 0xEC]);
+    answer[12..16].copy_from_slice(&[127, 0, 0, 1]);
+    answer[24..32].copy_from_slice(request.get(40..48)?);
+    for place in [16, 32, 40] {
+        answer[place..place + 4].copy_from_slice(&seconds.to_be_bytes());
+        answer[place + 4..place + 8].copy_from_slice(&fraction.to_be_bytes());
+    }
+    Some(answer)
+}

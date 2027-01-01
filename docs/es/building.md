@@ -28,10 +28,20 @@ avisa, y un kernel que no cabe ni se envía ni se pone en ninguna tarjeta.
 (paquete dosfstools) y `mcopy` (paquete mtools). Sin escritorio, añade `QEMU_DISPLAY=none`. El emulador
 no tiene el chip Wi-Fi, y sale `the chip does not answer`: allí no hay red.
 
-`make test` necesita lo mismo, y tarda menos de un minuto. Primero prueba en el ordenador las partes
-del kernel que pueden funcionar en él: fechas, tareas programadas, configuración, cifrado,
-actualizaciones, la tarjeta (también con cortes de corriente y tarjetas dañadas) y la red, con dos
-placas unidas por un cable que pierde datos. Después prueba lo que usan los programas para conectarse
-a otros (MQTT, web y conexiones cifradas), con servidores inventados y conexiones grabadas con OpenSSL, y el programa del ordenador, con placas inventadas. Al final arranca el kernel entero en el emulador: con
-programas que fallan, con uno hecho fuera del proyecto, con una configuración equivocada y sin tarjeta. Para hacer solo algunas de las
-pruebas: `make test ONLY=card`.
+`make test` necesita lo mismo, y tarda cerca de un minuto. Primero prueba en el ordenador
+las partes del kernel que pueden funcionar en él: fechas, tareas programadas, configuración,
+cifrado, actualizaciones, la tarjeta (también con cortes de corriente y tarjetas dañadas) y la red,
+con dos placas unidas por un cable que pierde datos. Después prueba lo que usan los programas para
+conectarse a otros (MQTT, web y conexiones cifradas), con servidores inventados y conexiones
+grabadas con OpenSSL, y el programa del ordenador, con placas inventadas.
+
+Al final arranca el kernel entero en el emulador: con programas que fallan, con uno hecho fuera del
+proyecto, con una configuración equivocada y sin tarjeta. En algunas de estas pruebas el kernel
+tiene red, con un cable y un router inventados en lugar del Wi-Fi: programas que se conectan a otros
+o que esperan visitas, `zboard` cambiando programas, archivos, configuración y kernel, y la página
+de administración en un navegador. También desenchufan la placa mientras prueba algo. El navegador
+tiene que ser Chrome o Chromium; si no lo hay, esa prueba se salta. Nada de esto necesita la red
+real, ni toca ninguna placa real.
+
+Para hacer solo algunas de las pruebas: `make test ONLY=card`. El Wi-Fi en sí solo se puede probar
+en una placa.

@@ -29,9 +29,20 @@ warns, and a kernel that does not fit is neither sent nor put on a card.
 emulator does not have the Wi-Fi chip, and shows `the chip does not answer`: there is no network
 there.
 
-`make test` needs the same, and takes less than a minute. First it tests on the computer the parts of
-the kernel that can run there: dates, schedule, settings, encryption, updates, the card (also with
-power cuts and damaged cards) and the network, with two boards joined by a cable that loses data.
-Then it tests what the programs use to connect to others (MQTT, web and encrypted connections), with
-made-up servers and connections recorded with OpenSSL, and the program for the computer, with made-up boards. Last, it starts the whole kernel in the emulator: with programs that fail, with one made outside the project, with wrong settings and
-without a card. To run only some of the tests: `make test ONLY=card`.
+`make test` needs the same, and takes about a minute. First it tests on the computer the
+parts of the kernel that can run there: dates, schedule, settings, encryption, updates, the card
+(also with power cuts and damaged cards) and the network, with two boards joined by a cable that
+loses data. Then it tests what the programs use to connect to others (MQTT, web and encrypted
+connections), with made-up servers and connections recorded with OpenSSL, and the program for the
+computer, with made-up boards.
+
+Last, it starts the whole kernel in the emulator: with programs that fail, with one made outside the
+project, with wrong settings and without a card. In some of these tests the kernel has a network,
+through a made-up cable and router instead of the Wi-Fi: programs that connect to others or wait for
+visits, `zboard` changing programs, files, settings and the kernel, and the administration page in a
+browser. They also unplug the board while it tries something out. The browser has to be Chrome or
+Chromium; without it, that test is skipped. None of this needs the real network, nor touches any
+real board.
+
+To run only some of the tests: `make test ONLY=card`. The Wi-Fi itself can only be tested on a
+board.

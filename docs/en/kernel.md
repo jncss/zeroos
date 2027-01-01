@@ -59,6 +59,7 @@ The kernel starts on the bare hardware, with no other system below, and does not
 | `src/scan.rs`      | Parsing the Wi-Fi networks found                             |
 | `src/wpa.rs`       | Key negotiation with the Wi-Fi network (WPA2)                |
 | `src/link.rs`      | State of the Wi-Fi connection and scans                      |
+| `src/cable.rs`     | Network cable of the emulator, for the tests                 |
 | `src/net.rs`       | Network: ARP, IPv4 and ping replies                          |
 | `src/dhcp.rs`      | Requesting and renewing the IP address                       |
 | `src/mdns.rs`      | Name of the board on the local network, `zeroos.local`       |
