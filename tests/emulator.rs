@@ -900,7 +900,7 @@ impl Drop for Board {
     }
 }
 
-/// A copy of the card of "make qemu", with settings.
+/// A copy of the card of "make qemu", with settings and a program.
 fn new_card(directory: &str, settings: &str) -> String {
     let (card, file) = (
         format!("{directory}/sd.img"),
@@ -910,6 +910,7 @@ fn new_card(directory: &str, settings: &str) -> String {
     let network = "wifi.country=ES\nwifi.ssid=my-network\nwifi.password=12345678\n";
     fs::write(&file, format!("{network}{settings}")).unwrap();
     copy(&card, &file, "settings.txt");
+    copy(&card, "build/examples/hello.elf", "programs/hello.elf");
     card
 }
 

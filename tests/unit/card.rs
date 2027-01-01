@@ -72,7 +72,7 @@ fn check_from_outside(card: &Card) {
 fn files_are_written_and_read() {
     let (card, _turn) = insert();
     let mut expected = all_files();
-    assert!(expected.contains_key("/programs/hello.elf"));
+    assert!(expected.contains_key("/examples/hello.elf"));
     let (_, free) = fat::usage().unwrap();
 
     fat::create_directory("/a directory").unwrap();
@@ -313,7 +313,7 @@ fn a_damaged_card_does_not_break_the_kernel() {
             for path in ["", "/programs", "/examples"] {
                 let _ = fat::list(path).map(|entries| entries.len());
             }
-            let _ = fat::read("/programs/hello.elf");
+            let _ = fat::read("/examples/hello.elf");
             let _ = fat::write("/new.txt", &[1; 5_000], None);
         }
     }

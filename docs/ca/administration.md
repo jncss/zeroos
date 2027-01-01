@@ -44,8 +44,8 @@ comprova abans: el que no és un programa, o és per a una altra versió de Zero
 ja hi havia es queda.
 
 La placa recorda on era abans un programa: "Move back to /examples", a la carpeta `programs` o a
-"Programs", l'hi torna, i abans el para si està en marxa. Si no ho sap, com amb `hello`, el botó és
-"Move to another folder", i pregunta a quina.
+"Programs", l'hi torna, i abans el para si està en marxa. Si no ho sap, com amb un que
+s'hagi afegit des de l'ordinador, el botó és "Move to another folder", i pregunta a quina.
 
 "Copy" va igual, només amb fitxers, i deixa l'original on era. Si és un de sol, se li pot posar un altre
 nom: a la mateixa carpeta, proposa `hello-copy.elf`. La placa fa la còpia sola, sense passar per la

@@ -36,7 +36,7 @@ El kernel arranca directamente sobre el hardware, sin ningún otro sistema debaj
 | `src/space.rs`     | Memoria que ve cada programa                                 |
 | `src/elf.rs`       | Lectura de ejecutables ELF                                   |
 | `src/data.rs`      | Lo que pueden hacer los programas con la tarjeta             |
-| `programs/`        | Los programas y su biblioteca                                |
+| `programs/`        | La biblioteca de los programas                                |
 | `examples/`        | Programas de ejemplo                                         |
 | `tests/`           | Pruebas del kernel: "make test"                              |
 

@@ -50,11 +50,12 @@ The settings, `system` and what other programs have saved cannot be read by any 
 
 ## Writing them
 
-There is only one in `programs`: `hello`, the smallest one, which prints "Hello, world!". In
-`examples` there is a short one for each thing that programs can do:
+A new card has no program in `programs`. In `examples` there is a short one for each thing that programs
+can do:
 
 | Example     | What it shows                                                         |
 |-------------|-----------------------------------------------------------------------|
+| `hello`     | The smallest program: prints "Hello, world!"                          |
 | `time`      | The date and time, and measuring how long something takes             |
 | `memory`    | Dynamic memory: lists and texts                                       |
 | `storage`   | Saving files, and counting how many times it has been started         |
@@ -81,7 +82,8 @@ there. `make` also leaves them in `build/examples`, and can put them with the pr
     make update EXAMPLES=web
 
 The easiest way to make a new one is in a directory of its own, with VSCode: see
-[Programs of your own](projects.md). It can also be made inside this project: copy `hello.rs`, or an example, to `programs/src/bin` with a name of its own:
+[Programs of your own](projects.md). It can also be made inside this project: copy `hello.rs`, or another
+example, from `examples/src/bin` to `programs/src/bin`, with a name of its own:
 
     #![no_std]
     #![no_main]
@@ -95,7 +97,7 @@ The easiest way to make a new one is in a directory of its own, with VSCode: see
     }
 
 `make sdcard` builds it and leaves it in `build/sdcard/programs`. To keep the editor from
-showing false errors, also add it to `programs/Cargo.toml`, like `hello`.
+showing false errors, also add it to `programs/Cargo.toml`, as the examples are in theirs.
 
 `main` can also return an error. It is then printed, and the program ends with code 1:
 

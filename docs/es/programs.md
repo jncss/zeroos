@@ -49,11 +49,12 @@ La configuración, `system` y lo que han guardado los demás programas no lo pue
 
 ## Escribirlos
 
-En `programs` solo hay uno: `hello`, el más pequeño, que escribe "Hello, world!". En `examples` hay
-uno breve para cada cosa que pueden hacer los programas:
+Una tarjeta nueva no tiene ningún programa en `programs`. En `examples` hay uno breve para cada cosa que
+pueden hacer los programas:
 
 | Ejemplo     | Qué enseña                                                            |
 |-------------|-----------------------------------------------------------------------|
+| `hello`     | El programa más pequeño: escribe "Hello, world!"                      |
 | `time`      | La fecha y la hora, y medir cuánto tarda algo                         |
 | `memory`    | La memoria dinámica: listas y textos                                  |
 | `storage`   | Guardar archivos, y contar cuántas veces se ha arrancado              |
@@ -81,7 +82,8 @@ placa:
     make update EXAMPLES=web
 
 La manera más fácil de hacer uno nuevo es en una carpeta propia, con VSCode: véase
-[Programas propios](projects.md). También se puede hacer dentro de este proyecto: copia `hello.rs`, o un ejemplo, a `programs/src/bin` con un nombre propio:
+[Programas propios](projects.md). También se puede hacer dentro de este proyecto: copia `hello.rs`, u otro
+ejemplo, de `examples/src/bin` a `programs/src/bin`, con un nombre propio:
 
     #![no_std]
     #![no_main]
@@ -95,7 +97,7 @@ La manera más fácil de hacer uno nuevo es en una carpeta propia, con VSCode: v
     }
 
 `make sdcard` lo compila y lo deja en `build/sdcard/programs`. Para que el editor no marque
-errores falsos, añádelo también a `programs/Cargo.toml`, como `hello`.
+errores falsos, añádelo también a `programs/Cargo.toml`, como están los ejemplos en el suyo.
 
 `main` también puede devolver un error. Entonces se escribe, y el programa acaba con el código 1:
 

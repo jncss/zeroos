@@ -50,11 +50,12 @@ La configuració, `system` i el que han desat els altres programes no ho pot lle
 
 ## Escriure'n
 
-A `programs` només n'hi ha un: `hello`, el més petit, que escriu "Hello, world!". A `examples` n'hi
-ha un de breu per a cada cosa que poden fer els programes:
+Una targeta nova no té cap programa a `programs`. A `examples` n'hi ha un de breu per a cada cosa que poden
+fer els programes:
 
 | Exemple     | Què ensenya                                                           |
 |-------------|-----------------------------------------------------------------------|
+| `hello`     | El programa més petit: escriu "Hello, world!"                         |
 | `time`      | La data i l'hora, i mesurar quant triga una cosa                      |
 | `memory`    | La memòria dinàmica: llistes i textos                                 |
 | `storage`   | Desar fitxers, i comptar quantes vegades s'ha engegat                 |
@@ -81,7 +82,8 @@ fitxer `.elf` a `programs`. `make` també els deixa a `build/examples`, i els po
     make update EXAMPLES=web
 
 La manera més fàcil de fer-ne un de nou és en una carpeta pròpia, amb VSCode: vegeu
-[Programes propis](projects.md). També es pot fer dins d'aquest projecte: copia `hello.rs`, o un exemple, a `programs/src/bin` amb un nom propi:
+[Programes propis](projects.md). També es pot fer dins d'aquest projecte: copia `hello.rs`, o un altre
+exemple, de `examples/src/bin` a `programs/src/bin`, amb un nom propi:
 
     #![no_std]
     #![no_main]
@@ -95,7 +97,7 @@ La manera més fàcil de fer-ne un de nou és en una carpeta pròpia, amb VSCode
     }
 
 `make sdcard` el compila i el deixa a `build/sdcard/programs`. Perquè l'editor no hi
-marqui errors falsos, afegeix-lo també a `programs/Cargo.toml`, com el `hello`.
+marqui errors falsos, afegeix-lo també a `programs/Cargo.toml`, com hi ha els exemples al seu.
 
 `main` també pot retornar un error. Llavors s'escriu, i el programa acaba amb el codi 1:
 

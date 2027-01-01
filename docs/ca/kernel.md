@@ -36,7 +36,7 @@ El kernel arrenca directament sobre el maquinari, sense cap altre sistema a sota
 | `src/space.rs`     | Memòria que veu cada programa                                 |
 | `src/elf.rs`       | Lectura d'executables ELF                                     |
 | `src/data.rs`      | El que poden fer els programes amb la targeta                 |
-| `programs/`        | Els programes i la seva biblioteca                            |
+| `programs/`        | La biblioteca dels programes                                  |
 | `examples/`        | Programes d'exemple                                           |
 | `tests/`           | Proves del kernel: "make test"                                |
 

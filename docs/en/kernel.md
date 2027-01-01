@@ -36,7 +36,7 @@ The kernel starts on the bare hardware, with no other system below, and does not
 | `src/space.rs`     | Memory seen by each program                                  |
 | `src/elf.rs`       | Reading ELF executables                                      |
 | `src/data.rs`      | What programs can do with the card                           |
-| `programs/`        | The programs and their library                               |
+| `programs/`        | The library of the programs                                  |
 | `examples/`        | Example programs                                             |
 | `tests/`           | Tests of the kernel: "make test"                             |
 

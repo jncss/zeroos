@@ -8,6 +8,7 @@ SLOT    := build/kernel-slot.img
 # which it is time to think about it.
 KERNEL_MAX  := 1048576
 KERNEL_WARN := 921600
+# Those of programs/src/bin, if somebody adds them: the project does not have any.
 NAMES   := $(basename $(notdir $(wildcard programs/src/bin/*.rs)))
 PROGRAMS := $(NAMES:%=build/programs/%.elf)
 # On the card, they are in a directory of their own, where they are not started. Those chosen with
@@ -123,7 +124,7 @@ $(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS) $(ALL_EXAMPLES) $(SOURCES)
 	mcopy -i $@@@1M $(SLOT) ::/system/kernel-a.img
 	mcopy -i $@@@1M $(SLOT) ::/system/kernel-b.img
 	mcopy -i $@@@1M sd/trial.txt ::/system/
-	mcopy -i $@@@1M $(PROGRAMS) $(CHOSEN) ::/programs/
+	$(if $(PROGRAMS)$(CHOSEN),mcopy -i $@@@1M $(PROGRAMS) $(CHOSEN) ::/programs/)
 	mcopy -i $@@@1M $(ALL_EXAMPLES) ::/examples/
 	mcopy -i $@@@1M $(SOURCES) ::/examples/src/
 
@@ -131,7 +132,7 @@ $(SDIMG): $(SLOT) $(CONFIGS) sd/trial.txt $(PROGRAMS) $(ALL_EXAMPLES) $(SOURCES)
 sdcard: $(SLOT) $(CONFIGS) $(PROGRAMS) $(ALL_EXAMPLES) $(CHOSEN) $(FW) $(WIFI)
 	@mkdir -p $(SDCARD)/programs $(SDCARD)/examples/src $(SDCARD)/system/wifi
 	cp $(FW) $(CONFIGS) $(SDCARD)/
-	cp $(PROGRAMS) $(CHOSEN) $(SDCARD)/programs/
+	$(if $(PROGRAMS)$(CHOSEN),cp $(PROGRAMS) $(CHOSEN) $(SDCARD)/programs/)
 	cp $(ALL_EXAMPLES) $(SDCARD)/examples/
 	cp $(SOURCES) $(SDCARD)/examples/src/
 	cp $(SLOT) $(SDCARD)/system/kernel-a.img

@@ -8,10 +8,3 @@ license = "MIT"
 test = false
 doctest = false
 bench = false
-
-# Cargo finds the programs in src/bin by itself. These entries are only here so that
-# the editor does not look for tests, which do not build without the standard library.
-[[bin]]
-name = "hello"
-test = false
-bench = false

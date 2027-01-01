@@ -4,8 +4,12 @@ fn main() {
     // name of the file must not be that of the kernel, linker.ld: the linker looks first in the
     // directory where it runs.
     println!("cargo:rustc-link-search={dir}");
-    println!("cargo:rustc-link-arg-bins=-Tprogram.ld");
-    // Without this, segments are aligned to 64 KiB and the file fills up with zeros.
-    println!("cargo:rustc-link-arg-bins=-zmax-page-size=4096");
+    // There are none here until somebody adds them, and then Cargo does not accept these two.
+    if std::path::Path::new("src/bin").exists() {
+        println!("cargo:rustc-link-arg-bins=-Tprogram.ld");
+        // Without this, segments are aligned to 64 KiB and the file fills up with zeros.
+        println!("cargo:rustc-link-arg-bins=-zmax-page-size=4096");
+    }
+    println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=program.ld");
 }

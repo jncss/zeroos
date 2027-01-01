@@ -44,8 +44,8 @@ comprueba antes: lo que no es un programa, o es para otra versión de ZeroOS, no
 se queda.
 
 La placa recuerda dónde estaba antes un programa: "Move back to /examples", en la carpeta `programs` o en
-"Programs", lo devuelve allí, y antes lo para si está en marcha. Si no lo sabe, como con `hello`, el botón
-es "Move to another folder", y pregunta a cuál.
+"Programs", lo devuelve allí, y antes lo para si está en marcha. Si no lo sabe, como con uno que
+se haya añadido desde el ordenador, el botón es "Move to another folder", y pregunta a cuál.
 
 "Copy" funciona igual, solo con archivos, y deja el original donde estaba. Si es uno solo, se le puede poner
 otro nombre: en la misma carpeta, propone `hello-copy.elf`. La placa hace la copia sola, sin pasar por la

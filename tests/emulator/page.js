@@ -250,25 +250,27 @@ globalThis.steps = (() => {
       await board.json('remove-program', 'again');
 
       // It is not known where this one comes from, so that it has to be told.
+      await board.ask('add-program', ['plain'], image);
       await open('Files');
       await press('programs', () => row('programs'));
-      await until('the programs', () => row('hello.elf'));
+      await until('the programs', () => row('plain.elf'));
+      if (!buttonIn(row('hello.elf'), 'Move back to /examples')) throw new Error('"hello" cannot go back to the examples');
       for (const name of ['Upload', 'New folder']) if (buttonIn(document, name)) throw new Error(`there is "${name}" in the programs`);
-      for (const name of ['Rename', 'Move', 'Remove']) if (buttonIn(row('hello.elf'), name)) throw new Error(`a program can be changed with "${name}"`);
+      for (const name of ['Rename', 'Move', 'Remove']) if (buttonIn(row('plain.elf'), name)) throw new Error(`a program can be changed with "${name}"`);
       drop('main .card', 'dropped.elf', image);
       await told('Programs are added in');
-      await press('Move to another folder', () => row('hello.elf'));
+      await press('Move to another folder', () => row('plain.elf'));
       await until('the folders', () => buttonIn(inDialog() ?? document.createElement('p'), 'services'));
       if (buttonIn(inDialog(), 'programs')) throw new Error('the programs can be chosen');
       await press('services', inDialog);
       await until('the folder', () => buttonIn(inDialog(), 'Up one level'));
       await press('Move here', inDialog);
-      await told('hello.elf is now in /services');
-      await until('the programs without "hello"', () => !row('hello.elf') && row('web.elf'));
+      await told('plain.elf is now in /services');
+      await until('the programs without "plain"', () => !row('plain.elf') && row('web.elf'));
       await press('microSD');
       await press('services', () => row('services'));
-      await press('Move to programs', () => row('hello.elf'));
-      await told('hello.elf is now in programs');
+      await press('Move to programs', () => row('plain.elf'));
+      await told('plain.elf is now in programs');
     },
 
     async settings() {

@@ -44,7 +44,7 @@ program, or is for another version of ZeroOS, does not get in, and the one that 
 
 The board remembers where a program was before: "Move back to /examples", in the folder `programs` or in
 "Programs", takes it there again, stopping it first if it is running. If the board does not know, as with
-`hello`, the button is "Move to another folder", and asks which one.
+one that was added from the computer, the button is "Move to another folder", and asks which one.
 
 "Copy" works the same way, only with files, and leaves the original where it was. A single file can be
 given another name: in the same folder, `hello-copy.elf` is suggested. The board copies it by itself, so
