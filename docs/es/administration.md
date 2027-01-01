@@ -18,7 +18,7 @@ otro puerto, del 1 al 49151, está `admin.port`. Sin usuario y contraseña no ha
 | Schedule | Lo que la placa hace sola a ciertas horas: mira [Tareas programadas](schedule.md) |
 | Files    | Subir, bajar, editar, cambiar de nombre, copiar, mover y borrar archivos                  |
 | Wi-Fi    | La conexión actual y las redes cercanas                                                   |
-| Network  | Ping, traceroute, consulta de nombres, y quién hay en la red local                        |
+| Network  | Diagnóstico, ping, traceroute, consulta de nombres, y quién hay en la red local           |
 | Settings | `settings.txt`, como formulario o como texto                                              |
 | Update   | Instalar un kernel y programas                                                            |
 | Backup   | Una copia de lo que es tuyo en la tarjeta, en un solo archivo, y recuperarla              |
@@ -97,6 +97,8 @@ se envían.
 
 "Network" tiene las herramientas de siempre, usadas desde la placa:
 
+- **Diagnosis** comprueba con un botón la señal de la Wi-Fi, la dirección, el router, internet, los nombres y la hora, y dice
+  qué falla y qué se puede hacer. Para hacerlo, mira si responden 1.1.1.1 (Cloudflare) y 8.8.8.8 (Google), y pregunta al servidor de nombres por `example.com`.
 - **Ping** dice si alguien responde y cuánto tarda. Muchos aparatos no responden a los pings aunque estén encendidos.
 - **Traceroute** enseña los encaminadores que hay hasta un sitio. Los que no responden salen sin nombre.
 - **Name lookup** pregunta al servidor de nombres, o a otro, por un nombre o una dirección: sus direcciones, los servidores de

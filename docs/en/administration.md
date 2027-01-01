@@ -18,7 +18,7 @@ port, from 1 to 49151, there is `admin.port`. Without a user and a password ther
 | Schedule | What the board does by itself at certain times: see [Schedule](schedule.md)   |
 | Files    | Uploading, downloading, editing, renaming, copying, moving, removing files  |
 | Wi-Fi    | The current connection, and the networks nearby                             |
-| Network  | Ping, traceroute, name lookup, and who there is on the local network        |
+| Network  | Diagnosis, ping, traceroute, names, and who there is on the local network   |
 | Settings | `settings.txt`, as a form or as text                                        |
 | Update   | Installing a kernel and programs                                            |
 | Backup   | A copy of what is yours on the card, in a single file, and putting it back  |
@@ -95,6 +95,8 @@ one go: the one on its way arrives, and those after it are not sent.
 
 "Network" has the usual tools, used from the board:
 
+- **Diagnosis** checks with one button the Wi-Fi signal, the address, the router, the internet, the names and the time, and
+  says what fails and what to do. To do it, it asks 1.1.1.1 (Cloudflare) and 8.8.8.8 (Google) for an answer, and the name server for `example.com`.
 - **Ping** says whether somebody answers and how long they take. Many devices do not answer to pings even if they are on.
 - **Traceroute** shows the routers on the way to a place. Those that do not answer are left without a name.
 - **Name lookup** asks the name server, or another one, about a name or an address: its addresses, mail servers,

@@ -18,7 +18,7 @@ altre port, de l'1 al 49151, hi ha `admin.port`. Sense usuari i contrasenya no h
 | Schedule | El que la placa fa sola a certes hores: mira [Tasques programades](schedule.md) |
 | Files    | Pujar, baixar, editar, canviar de nom, copiar, moure i esborrar fitxers                  |
 | Wi-Fi    | La connexió actual i les xarxes properes                                                 |
-| Network  | Ping, traceroute, consulta de noms, i qui hi ha a la xarxa local                         |
+| Network  | Diagnòstic, ping, traceroute, consulta de noms, i qui hi ha a la xarxa local             |
 | Settings | `settings.txt`, com a formulari o com a text                                             |
 | Update   | Instal·lar un kernel i programes                                                         |
 | Backup   | Una còpia del que és teu a la targeta, en un sol fitxer, i recuperar-la                  |
@@ -96,6 +96,8 @@ petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja 
 
 "Network" té les eines de sempre, fetes servir des de la placa:
 
+- **Diagnosis** comprova amb un botó el senyal de la Wi-Fi, l'adreça, el router, internet, els noms i l'hora, i diu
+  què falla i què s'hi pot fer. Per fer-ho, mira si responen 1.1.1.1 (Cloudflare) i 8.8.8.8 (Google), i pregunta al servidor de noms per `example.com`.
 - **Ping** diu si algú respon i quant triga. Molts aparells no responen als pings encara que estiguin engegats.
 - **Traceroute** ensenya els encaminadors que hi ha fins a un lloc. Els que no responen surten sense nom.
 - **Name lookup** pregunta al servidor de noms, o a un altre, per un nom o una adreça: les seves adreces, els servidors de

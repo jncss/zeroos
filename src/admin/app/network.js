@@ -2,6 +2,7 @@
 
 /** Each one has its own address, such as `#network/ping/192.168.1.1`. */
 const NETWORK_TOOLS = {
+  check: ['Diagnosis', 'Whether everything works and, if not, what fails', diagnosisTool],
   ping: ['Ping', 'Whether somebody answers, and how long they take', pingTool],
   route: ['Traceroute', 'The routers on the way to somewhere', routeTool],
   names: ['Name lookup', 'What the name servers know about a name or an address', lookupTool],
@@ -11,7 +12,7 @@ const NETWORK_TOOLS = {
 
 function networkTools(view, path = '') {
   const [, name, target = ''] = path.split('/');
-  const chosen = NETWORK_TOOLS[name] ? name : 'ping';
+  const chosen = NETWORK_TOOLS[name] ? name : 'check';
   const [, subtitle, build] = NETWORK_TOOLS[chosen];
   view.subtitle(subtitle);
   view.main.append(h('div', {}, h('div', { class: 'tabs', role: 'tablist' }, Object.entries(NETWORK_TOOLS).map(([other, [title]]) =>

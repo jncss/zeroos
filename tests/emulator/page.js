@@ -593,6 +593,40 @@ globalThis.steps = (() => {
       };
       const rows = () => all('main tbody tr').map((row) => [...row.cells].map((cell) => cell.innerText.trim()));
       await open('Network');
+      const check = async (...texts) => {
+        await press('Check', () => document.querySelector('main form'));
+        await until('that it has finished', () => document.querySelector('main .banner.good, main .banner.warn, main .stack .banner.bad') && buttonIn(document.querySelector('main form'), 'Check'), 40);
+        await shown(...texts);
+      };
+      const states = () => rows().map((cells) => cells[2]).join();
+      await check('Everything works', 'cable, 0 dBm', '192.168.77.50/24', '192.168.77.1,', '1.1.1.1 answers in', '192.168.77.1 finds example.com');
+      if (states() !== 'fine,fine,fine,fine,fine,fine') throw new Error(`it is ${states()}`);
+      // What cannot happen here is made up.
+      const { json } = board;
+      const pretend = async (changes, ...expected) => {
+        board.json = (action, ...parameters) => {
+          const answer = changes[action]?.(...parameters);
+          return answer === undefined ? json.call(board, action, ...parameters) : typeof answer === 'string' ? Promise.reject(new Failure('refused', answer)) : Promise.resolve(answer);
+        };
+        try { await check(...expected); } finally { board.json = json; }
+      };
+      const now = await board.json('status'), silence = { outcome: 'silence' };
+      const isOutside = (address) => !address.startsWith('192.168.');
+      await pretend({ status: () => ({ ...now, wifi: { ...now.wifi, signal: -82 } }) }, 'The Wi-Fi signal is weak');
+      await pretend({ status: () => ({ ...now, network: { ...now.network, gateway: '' }, time: null }), 'net-ping': () => 'no way', 'net-connect': () => 'no way', 'net-lookup': () => 'no answer' }, 'does not know which the router is', 'Not known');
+      if (states() !== 'fine,fine,wrong,wrong,wrong,wrong') throw new Error(`it is ${states()}`);
+      await pretend({ 'net-ping': (address) => isOutside(address) ? undefined : silence, 'net-neighbors': () => [] }, 'The router does not answer');
+      await pretend({ 'net-ping': () => silence, 'net-connect': (address) => address === '8.8.8.8' ? { outcome: 'open', time: 12 } : silence }, 'Everything works', 'is there, but does not answer to pings', '8.8.8.8 answers in 12 ms, but not to pings');
+      await pretend({ 'net-ping': (address) => isOutside(address) ? silence : undefined, 'net-connect': () => silence }, 'Neither 1.1.1.1 nor 8.8.8.8 answers', 'not letting the board reach the internet');
+      await pretend({ 'net-lookup': (name, kind, server) => server ? { records: [{}] } : 'the name server does not answer' }, 'but 1.1.1.1 does', '192.168.77.1: the name server does not answer');
+      let turn = 0;
+      await pretend({ 'net-ping': (address) => isOutside(address) || ++turn % 4 ? undefined : silence }, '2 of 10 pings lost', 'The connection with the router is bad');
+      for (const [address, port, expected] of [['192.168.77.50', 88, 'open'], ['192.168.77.1', 9, 'closed'], ['9.9.9.9', 443, 'silence']]) {
+        const { outcome } = await board.json('net-connect', address, port);
+        if (outcome !== expected) throw new Error(`${address}, port ${port}: ${outcome}`);
+      }
+
+      await tab('Ping');
       await fill('Name or address', 'https://somewhere.test/page');
       await press('Ping', () => document.querySelector('main form'));
       await shown('somewhere.test (192.168.77.1)', 'Answer from 192.168.77.1');

@@ -317,8 +317,13 @@ impl Socket {
 
     /// Waits until the other end accepts it.
     pub fn open(address: Ipv4Addr, port: u16) -> Result<Self, Error> {
+        Self::open_within(address, port, OPEN_WAIT_MS)
+    }
+
+    /// The same, for `limit_ms` at most.
+    pub fn open_within(address: Ipv4Addr, port: u16, limit_ms: u64) -> Result<Self, Error> {
         let socket = Self::start(address, port)?;
-        wait(OPEN_WAIT_MS, || {
+        wait(limit_ms, || {
             socket.check(|connection| match connection {
                 connection if connection.was_refused() => Some(Err(Error::Refused)),
                 connection if connection.is_requesting() => None,

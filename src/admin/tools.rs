@@ -10,13 +10,16 @@ use crate::{
     mdns,
     net::{self, NEIGHBOR_MS},
     probe::{self, Outcome},
-    socket, timer,
+    socket::{self, Socket},
+    timer,
 };
 use alloc::{format, string::String, vec::Vec};
 use core::net::Ipv4Addr;
 
 /// How long it waits for the answer to a ping.
 const PING_WAIT_MS: u64 = 2_000;
+/// The same for a connection. What gets lost is sent again after a second, and then after two.
+const CONNECT_WAIT_MS: u64 = 4_000;
 
 /// `next` gives the parameters.
 pub fn run<'a>(action: &str, mut next: impl FnMut() -> &'a str) -> Result<String, String> {
@@ -26,6 +29,7 @@ pub fn run<'a>(action: &str, mut next: impl FnMut() -> &'a str) -> Result<String
             Ok(Object::new().text("address", &text(address)).end())
         }
         "net-ping" => ping(next(), next(), next()),
+        "net-connect" => connect(next(), next()),
         "net-lookup" => look_up(next(), next(), next()),
         "net-name" => {
             let name = name_of(parse(next())?).unwrap_or_default();
@@ -97,6 +101,22 @@ fn ping(address: &str, hops: &str, size: &str) -> Result<String, String> {
         .text("source", &text(echo.source))
         .number("time", echo.time)
         .number("hops", echo.hops)
+        .end())
+}
+
+/// Whether somebody accepts connections on a port. It is closed at once.
+fn connect(address: &str, port: &str) -> Result<String, String> {
+    let (address, port) = (parse(address)?, parse(port)?);
+    let start = timer::uptime_ms();
+    let outcome = match Socket::open_within(address, port, CONNECT_WAIT_MS) {
+        Ok(_) => "open",
+        Err(Error::Refused) => "closed",
+        Err(Error::Timeout) => "silence",
+        Err(error) => return Err(text(error)),
+    };
+    Ok(Object::new()
+        .text("outcome", outcome)
+        .number("time", timer::uptime_ms() - start)
         .end())
 }
 
