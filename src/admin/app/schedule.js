@@ -2,11 +2,11 @@
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const ACTIONS = { start: 'Start a program', stop: 'Stop a program', restart: 'Restart a program', reboot: 'Restart the board' };
+const ACTIONS = { start: 'Start a program', stop: 'Stop a program', restart: 'Restart a program', wake: 'Turn on a computer', reboot: 'Restart the board' };
 /** Those that `readWhen` finds in an expression, and that can be chosen without knowing how to write it. */
 const REPEATS = { minutes: 'Every few minutes', hours: 'Every few hours', day: 'Every day', week: 'On some days of the week', month: 'Once a month', other: 'Other (cron expression)' };
 const MINUTE_STEPS = [1, 2, 5, 10, 15, 20, 30], HOUR_STEPS = [1, 2, 3, 4, 6, 8, 12];
-const CRONTAB_START = '# minute hour day month weekday  start|stop|restart|reboot [program] [arguments]\n';
+const CRONTAB_START = '# minute hour day month weekday  start|stop|restart|wake|reboot [program or computer] [arguments]\n';
 
 const two = (number) => String(number).padStart(2, '0');
 const inWords = (words) => words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words.join('');
@@ -76,7 +76,7 @@ function describeWhen(expression) {
 function schedule(view) {
   view.subtitle('What the board does by itself at certain times');
   const holder = h('div', { class: 'stack' });
-  let cron = null, isRaw = false, names = [];
+  let cron = null, isRaw = false, names = [], computers = [];
 
   const save = async (text) => { await board.ask('save-cron', [], utf8(text)); };
   /** Changes a line of the file, or adds it. Without `line`, it is removed. */
@@ -95,7 +95,9 @@ function schedule(view) {
   };
   const act = (action, done) => attempt(async () => { try { await action(); } finally { if (!isRaw) await refresh(); } }, done);
 
+  const isNamed = (name) => (other) => other.toLowerCase() === name.toLowerCase();
   const edit = async (job) => {
+    computers = await computerNames();
     const select = (options, value) => {
       const element = h('select', {}, options.map(([key, text]) => h('option', { value: key }, text)));
       element.value = value;
@@ -119,7 +121,10 @@ function schedule(view) {
     const expression = h('input', { class: 'mono', required: true, autocomplete: 'off', spellcheck: 'false', value: old?.when ?? '0 8 * * *' });
     const action = select(Object.entries(ACTIONS), old?.action ?? (programs.length ? 'start' : 'reboot'));
     const program = select(programs.map((name) => [name, name]), old?.program || programs[0]);
-    const args = h('input', { autocomplete: 'off', spellcheck: 'false', value: old?.arguments ?? '' });
+    const chosen = old?.action === 'wake' ? old.arguments : null;
+    const known = chosen && !computers.some(isNamed(chosen)) ? [...computers, chosen] : computers;
+    const computer = select(known.map((name) => [name, name]), chosen ? known.find(isNamed(chosen)) : known[0]);
+    const args = h('input', { autocomplete: 'off', spellcheck: 'false', value: old?.program ? old.arguments : '' });
     const preview = h('p', { class: 'preview small' });
     const result = () => writeWhen({
       repeat: repeat.value, step: Number(repeat.value === 'minutes' ? minuteStep.value : hourStep.value), minute: Number(minute.value), time: time.value,
@@ -149,15 +154,15 @@ function schedule(view) {
     const draw = () => {
       // What had been chosen is where to start from to write it by hand.
       whenFields.replaceChildren(...fields[repeat.value]);
-      const isProgram = action.value !== 'reboot';
-      whatFields.replaceChildren(...[isProgram && field('Program', program), isProgram && action.value !== 'stop' && field('Arguments', args, 'Optional: a text for the program.')].filter(Boolean));
+      const isProgram = !['reboot', 'wake'].includes(action.value);
+      whatFields.replaceChildren(...[action.value === 'wake' && field('Computer', computer, 'Those of “Wake”, in “Network”.'), isProgram && field('Program', program), isProgram && action.value !== 'stop' && field('Arguments', args, 'Optional: a text for the program.')].filter(Boolean));
       check();
     };
-    let chosen = repeat.value;
+    let lastRepeat = repeat.value;
     repeat.addEventListener('change', () => {
       const now = repeat.value;
-      if (now === 'other') { repeat.value = chosen; const text = result(); repeat.value = now; expression.value = text; }
-      chosen = now;
+      if (now === 'other') { repeat.value = lastRepeat; const text = result(); repeat.value = now; expression.value = text; }
+      lastRepeat = now;
       draw();
     });
     action.addEventListener('change', draw);
@@ -166,8 +171,10 @@ function schedule(view) {
       title: job ? 'Edit the job' : 'New job', accept: job ? 'Save' : 'Add', content: [field('When', repeat), whenFields, preview, field('What', action), whatFields],
       onsubmit: async () => {
         if (repeat.value === 'week' && !days.some((label) => label.firstChild.checked)) throw new Error('Choose some day.');
-        if (action.value !== 'reboot' && !program.value) throw new Error('There are no programs on the card.');
-        const words = [action.value, action.value !== 'reboot' && program.value, ['start', 'restart'].includes(action.value) && args.value.trim()];
+        const isWake = action.value === 'wake', isProgram = !isWake && action.value !== 'reboot';
+        if (isProgram && !program.value) throw new Error('There are no programs on the card.');
+        if (isWake && !computer.value) throw new Error('There are no computers yet: add them in “Network”, in “Wake”.');
+        const words = [action.value, isProgram && program.value, isWake && computer.value, ['start', 'restart'].includes(action.value) && args.value.trim()];
         await change(job, `${old && !old.on ? '# ' : ''}${result()}  ${words.filter(Boolean).join(' ')}`);
       },
     });
@@ -179,24 +186,25 @@ function schedule(view) {
   const draw = () => {
     if (isRaw) return;
     const { jobs, now } = cron;
-    const add = button('Add job', 'plus', () => edit(null), 'primary');
-    const whatOf = (job) => job.program ? `${sentence(job.action)} ${job.program}` : ACTIONS.reboot;
+    const add = button('Add job', 'plus', () => attempt(() => edit(null)), 'primary');
+    const whatOf = (job) => job.program ? `${sentence(job.action)} ${job.program}` : job.action === 'wake' ? `Turn on ${job.arguments}` : ACTIONS.reboot;
     const nextOf = (job) => !job.on ? 'Switched off' : job.next === null ? '—' : moment(job.next, now);
     holder.replaceChildren(...[now === null && h('div', { class: 'banner' }, 'The board does not know the time yet: nothing is done until the network tells it.'),
-      h('section', { class: 'card' }, !jobs.length ? h('div', { class: 'empty' }, h('p', {}, 'There is nothing to do yet. A job starts or stops a program, or restarts the board, at the times that you choose.'), h('br'), add)
+      h('section', { class: 'card' }, !jobs.length ? h('div', { class: 'empty' }, h('p', {}, 'There is nothing to do yet. A job starts or stops a program, turns on a computer or restarts the board, at the times that you choose.'), h('br'), add)
       : table([['', 'check'], 'When', ['What', 'wide-only'], ['Next time', 'wide-only'], ['Last time', 'wide-only'], ''], jobs.map((job) => h('tr', { class: job.on ? '' : 'off' },
         h('td', { class: 'check' }, h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': job.on, 'aria-label': `${job.line}: switched on`, disabled: Boolean(job.error), onclick: () => act(() => change(job, `${job.on ? '# ' : ''}${job.line}`)) })),
         job.error ? h('td', { colspan: 4 }, h('div', { class: 'mono' }, job.line), h('div', { class: 'wrong small' }, `Line ${job.number}: ${job.error}`)) : [
           h('td', {}, h('span', { class: 'name' }, describeWhen(job.when)), describeWhen(job.when) !== job.when && h('div', { class: 'muted mono wide-only' }, job.when),
             h('div', { class: 'narrow-only' }, whatOf(job)), h('div', { class: 'muted small narrow-only' }, nextOf(job))),
-          h('td', { class: 'wide-only' }, h('span', { class: 'name' }, whatOf(job)), job.arguments && h('div', { class: 'muted mono' }, job.arguments),
+          h('td', { class: 'wide-only' }, h('span', { class: 'name' }, whatOf(job)), job.program && job.arguments && h('div', { class: 'muted mono' }, job.arguments),
+            job.action === 'wake' && !computers.some(isNamed(job.arguments)) && h('div', {}, badge('not in “Wake”', 'warn')),
             job.program && !names.some((name) => name.toLowerCase() === job.program.toLowerCase()) && h('div', {}, badge('not on the card', 'warn'))),
           h('td', { class: 'wide-only' }, nextOf(job)),
           h('td', { class: 'wide-only' }, outcome(job)),
         ],
         h('td', {}, h('div', { class: 'row end' }, !job.error && [
           iconButton('Do it now', 'play', () => job.action === 'reboot' ? restartBoard() : act(() => board.ask('run-job', [], utf8(job.line)), 'Done')),
-          iconButton('Edit', 'edit', () => edit(job))],
+          iconButton('Edit', 'edit', () => attempt(() => edit(job)))],
           iconButton('Remove', 'trash', async () => {
             if (await ask('Remove this job?', job.error ? job.line : `${describeWhen(job.when)}: ${job.line.slice(job.when.length).trim()}`, 'Remove', 'danger')) act(() => change(job), 'Job removed');
           }, 'danger'))))))),
@@ -206,6 +214,7 @@ function schedule(view) {
     const [answer, programs] = await Promise.all([board.json('cron'), board.json('programs')]);
     // A name with spaces could not be told from its arguments.
     [cron, names] = [answer, programs.programs.map(({ name }) => name).filter((name) => !/\s/.test(name))];
+    if (cron.jobs.some(({ action }) => action === 'wake')) computers = await computerNames();
     draw();
   };
   const drawText = () => {
@@ -217,7 +226,7 @@ function schedule(view) {
     saving.disabled = true;
     try { await save(holder.querySelector('textarea').value); await refresh(); } finally { saving.disabled = false; }
   }, 'Jobs saved'), 'primary');
-  const adding = button('Add job', 'plus', () => cron && edit(null), 'primary');
+  const adding = button('Add job', 'plus', () => cron && attempt(() => edit(null)), 'primary');
   const tab = (name, raw) => h('button', { type: 'button', role: 'tab', 'aria-selected': raw === isRaw, async onclick(event) {
     if (!cron || isRaw === raw) return;
     const tabs = event.currentTarget.parentElement.children;

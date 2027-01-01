@@ -67,6 +67,7 @@ mod timer;
 mod trial;
 mod uart;
 mod update;
+mod wake;
 mod wifi;
 mod wpa;
 #[path = "../programs/src/tls/x25519.rs"]

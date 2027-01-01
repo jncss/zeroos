@@ -115,6 +115,7 @@ se envían.
   entonces la placa puede encontrar sus direcciones. El ordenador lo tiene que permitir, en la BIOS y en el sistema, y normalmente solo funciona por cable. No
   responde a la señal: si has puesto su dirección IP, la página enseña cuándo responde a los pings. La
   lista está en `computers.txt`, en la raíz de la tarjeta: en cada línea, la dirección MAC, la dirección IP o `-`, y el nombre.
+  Para encenderlos a ciertas horas, está [Schedule](schedule.md).
 
 Estas herramientas también encuentran los nombres de otros aparatos que acaban en `.local`. Los tiempos son en milisegundos enteros.
 

@@ -89,9 +89,12 @@ pub fn network(directory: &str) -> Check {
     browser.run("network()")?;
     browser.run("wake()")?;
     let woken = router.woken.lock().unwrap().clone();
-    if woken != [[[2, 0, 0, 0, 0, 1]; 3], [[2, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE]; 3]].concat() {
+    // The second one, twice: also from "Schedule".
+    let (first, second) = ([2, 0, 0, 0, 0, 1], [2, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE]);
+    if woken != [vec![first; 3], vec![second; 6]].concat() {
         return Err(format!("the board has tried to turn on {woken:x?}"));
     }
+    board.wait(5, "cron", "wake Office")?;
     browser.run("signOut()")?;
     board.expect_not("FATAL ")
 }

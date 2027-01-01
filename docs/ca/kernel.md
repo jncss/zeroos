@@ -70,6 +70,7 @@ El kernel arrenca directament sobre el maquinari, sense cap altre sistema a sota
 | `src/probe.rs`     | Pings a altres, i qui hi ha a la xarxa local                  |
 | `src/tcp.rs`       | Connexions TCP                                                |
 | `src/socket.rs`    | Connexions de xarxa dels programes                            |
+| `src/wake.rs`      | Engegar els ordinadors de la xarxa local                      |
 | `src/crypto.rs`    | SHA-1, SHA-256, HMAC, PBKDF2 i AES                            |
 | `src/random.rs`    | Generador de números a l'atzar del xip                        |
 

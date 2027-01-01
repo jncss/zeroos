@@ -20,6 +20,17 @@ async function readComputers() {
   const isThere = (await board.json('files', '/')).some(({ name }) => name.toLowerCase() === COMPUTERS.slice(1));
   return isThere ? new TextDecoder().decode(await readFile(COMPUTERS)) : COMPUTERS_START;
 }
+const listComputers = async () => (await readComputers()).split(/\r?\n/).map(readComputer).filter(Boolean);
+const computerNames = async () => (await listComputers()).map(({ name }) => name);
+const isSameName = (one, other) => one.toLowerCase() === other.toLowerCase();
+/** The jobs of “Schedule” call the computers by their name. */
+async function renameInJobs(name, newName) {
+  const { text, jobs } = await board.json('cron');
+  const lines = text.split('\n');
+  const own = jobs.filter((job) => job.action === 'wake' && isSameName(job.arguments, name));
+  for (const { number, arguments: old } of own) lines[number - 1] = `${lines[number - 1].slice(0, lines[number - 1].lastIndexOf(old))}${newName}`;
+  if (own.length) await board.ask('save-cron', [], utf8(lines.join('\n')));
+}
 
 function wakeTool(view) {
   /** How long a computer can take to start. */
@@ -34,7 +45,7 @@ function wakeTool(view) {
   const answers = new Map(), starting = new Map();
 
   const refresh = async () => {
-    computers = (await readComputers()).split(/\r?\n/).map(readComputer).filter(Boolean);
+    computers = await listComputers();
     if (!view.isOver) draw();
   };
   /** Changes a line, adds it if there is no old one, or removes it if there is no new one. */
@@ -69,7 +80,9 @@ function wakeTool(view) {
         if (!first) throw new Error('The MAC address is not valid: it has 12 digits, from 0 to 9 and from a to f.');
         if (second && !isAddress(second)) throw new Error('The IP address is not valid.');
         if (computers?.some((other) => other.mac === first && other.line !== old?.line)) throw new Error('There is already one with this MAC address.');
+        if (computers?.some((other) => isSameName(other.name, third) && other.line !== old?.line)) throw new Error('There is already one with this name.');
         await change(old, `${first}  ${second || '-'}  ${third}`);
+        if (old && old.name !== third) await renameInJobs(old.name, third);
       },
     });
     if (isDone) toast(old ? 'Computer saved' : 'Computer added');

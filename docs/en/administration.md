@@ -113,6 +113,7 @@ one go: the one on its way arrives, and those after it are not sent.
   the board can find their addresses. The computer has to allow it, in its BIOS and in its system, and it usually works only by cable. It
   does not answer to the signal: if you have given its IP address, the page shows when it answers to pings. The
   list is in `computers.txt`, in the root of the card: on each line, the MAC address, the IP address or `-`, and the name.
+  To turn them on at certain times, there is [Schedule](schedule.md).
 
 These tools also find the names of other devices that end in `.local`. The times are in whole milliseconds.
 

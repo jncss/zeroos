@@ -70,6 +70,7 @@ El kernel arranca directamente sobre el hardware, sin ningún otro sistema debaj
 | `src/probe.rs`     | Pings a otros, y quién hay en la red local                   |
 | `src/tcp.rs`       | Conexiones TCP                                               |
 | `src/socket.rs`    | Conexiones de red de los programas                           |
+| `src/wake.rs`      | Encender los ordenadores de la red local                     |
 | `src/crypto.rs`    | SHA-1, SHA-256, HMAC, PBKDF2 y AES                           |
 | `src/random.rs`    | Generador de números aleatorios del chip                     |
 

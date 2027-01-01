@@ -114,6 +114,7 @@ petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja 
   llavors la placa en pot trobar les adreces. L'ordinador ho ha de permetre, a la BIOS i al sistema, i normalment només funciona per cable. No
   respon al senyal: si n'has posat l'adreça IP, la pàgina ensenya quan respon als pings. La
   llista és a `computers.txt`, a l'arrel de la targeta: a cada línia, l'adreça MAC, l'adreça IP o `-`, i el nom.
+  Per engegar-los a certes hores, hi ha [Schedule](schedule.md).
 
 Aquestes eines també troben els noms d'altres aparells que acaben en `.local`. Els temps són en mil·lisegons sencers.
 

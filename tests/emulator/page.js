@@ -769,14 +769,44 @@ globalThis.steps = (() => {
       for (const mac of ['', '02:aa', '02:aa:bb:cc:dd:ee:ff', '00:00:00:00:00:00', 'ff:ff:ff:ff:ff:ff', '02:aa:bb:cc:dd:+e']) {
         if (await board.json('net-wake', mac).then(() => true, () => false)) throw new Error(`${mac} is valid`);
       }
+      // At certain times.
+      await open('Schedule');
+      await until('the jobs', () => document.querySelector('main').innerText.includes('There is nothing to do yet'));
+      await press('Add job');
+      const action = await until('what to do', () => all('label', inDialog()).find((field) => field.textContent.startsWith('What'))?.querySelector('select'));
+      action.value = 'wake';
+      action.dispatchEvent(new Event('change', { bubbles: true }));
+      const names = await until('the computers', () => all('label', inDialog()).find((field) => field.textContent.startsWith('Computer'))?.querySelector('select'));
+      if ([...names.options].map((option) => option.value).join() !== 'The router,Office') throw new Error(`the computers are ${names.innerText}`);
+      names.value = 'Office';
+      await press('Add', inDialog);
+      await told('Job added');
+      await press('Do it now', () => all('main tr').find((row) => row.textContent.includes('Turn on Office')));
+      await told('Done');
+      const wrong = await board.ask('save-cron', [], utf8('0 8 * * *  wake\n')).then(() => null, (error) => error);
+      if (!wrong?.message.includes('which computer?')) throw new Error('a job for no computer is saved');
+      const { text } = await board.json('cron');
+      await board.ask('save-cron', [], utf8(`${text}5 8 * * *  wake Nobody\n`));
+      const missing = await board.ask('run-job', [], utf8('5 8 * * *  wake Nobody')).then(() => null, (error) => error);
+      if (!missing?.message.includes('not in computers.txt')) throw new Error(`Nobody: ${missing?.message}`);
+      await until('that it is missing', () => all('main tr').find((row) => row.textContent.includes('Turn on Nobody'))?.textContent.includes('not in “Wake”'));
+      await open('Network');
+      await press('Wake', () => document.querySelector('.tabs'));
+      await until('the computers', () => rows().length === 2);
+
       // What is written in the file by hand stays.
       const before = `# mine\n${await file()}`;
       await board.ask('write', ['/computers.txt'], utf8(before));
       await press('Edit', rowOf('Office'));
       await until('the dialog', inDialog);
+      fill({ Name: 'the ROUTER' });
+      await press('Save', inDialog);
+      await until('that the name is taken', () => inDialog().innerText.includes('already one with this name'));
       fill({ Name: 'Living room', 'IP address': '' });
       await press('Save', inDialog);
       await told('Computer saved');
+      const jobs = (await board.json('cron')).jobs.map(({ line }) => line).join('|');
+      if (jobs !== '0 8 * * *  wake Living room|5 8 * * *  wake Nobody') throw new Error(`the jobs are ${jobs}`);
       await until('the new name', () => rows()[1] === 'Living room 02:aa:bb:cc:dd:ee —');
       await press('Remove', rowOf('The router'));
       await press('Remove', inDialog);

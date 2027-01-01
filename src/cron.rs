@@ -10,7 +10,7 @@
 
 mod expression;
 
-use crate::{abi, clock, fat, lock::Mutex, programs, sched, timer, trial};
+use crate::{abi, clock, fat, lock::Mutex, programs, sched, timer, trial, wake};
 use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
 use core::{fmt, range::Range};
 pub use expression::Expression;
@@ -60,6 +60,8 @@ pub enum Command {
     Start(String, String),
     Stop(String),
     Restart(String, String),
+    /// Turns on the computer with this name.
+    Wake(String),
     Reboot,
 }
 
@@ -74,6 +76,8 @@ impl Command {
         let needs = |what: &str| Err(format!("{action}: {what}"));
         match action.as_str() {
             "start" | "stop" | "restart" if program.is_empty() => needs("which program?"),
+            "wake" if rest.is_empty() => needs("which computer?"),
+            "wake" => Ok(Self::Wake(rest)),
             _ if arguments.len() > abi::MAX_TEXT => {
                 needs("what comes after the program is too long")
             }
@@ -83,16 +87,17 @@ impl Command {
             "stop" => Ok(Self::Stop(program)),
             "reboot" if !rest.is_empty() => needs("there is something after it"),
             "reboot" => Ok(Self::Reboot),
-            _ => needs("it must be start, stop, restart or reboot"),
+            _ => needs("it must be start, stop, restart, wake or reboot"),
         }
     }
 
-    /// Its three words: action, program and arguments.
+    /// Its three parts: action, program, and arguments or computer.
     pub fn parts(&self) -> (&'static str, &str, &str) {
         match self {
             Self::Start(program, arguments) => ("start", program, arguments),
             Self::Stop(program) => ("stop", program, ""),
             Self::Restart(program, arguments) => ("restart", program, arguments),
+            Self::Wake(computer) => ("wake", "", computer),
             Self::Reboot => ("reboot", "", ""),
         }
     }
@@ -102,6 +107,9 @@ impl Command {
             Self::Start(program, arguments) => programs::start(program, arguments),
             Self::Stop(program) => programs::stop(program),
             Self::Restart(program, arguments) => programs::restart(program, arguments),
+            Self::Wake(computer) => {
+                wake::turn_on(wake::find(computer)?).map_err(|error| format!("{error}"))
+            }
             Self::Reboot if timer::uptime_ms() < MIN_UPTIME_MS => {
                 Err("not until the board has been on for 5 minutes".into())
             }

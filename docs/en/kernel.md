@@ -70,6 +70,7 @@ The kernel starts on the bare hardware, with no other system below, and does not
 | `src/probe.rs`     | Pings to others, and who there is on the local network       |
 | `src/tcp.rs`       | TCP connections                                              |
 | `src/socket.rs`    | Network connections of the programs                          |
+| `src/wake.rs`      | Turning on the computers of the local network                |
 | `src/crypto.rs`    | SHA-1, SHA-256, HMAC, PBKDF2 and AES                         |
 | `src/random.rs`    | Random number generator of the chip                          |
 

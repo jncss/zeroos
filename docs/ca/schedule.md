@@ -2,7 +2,7 @@
 
 [ZeroOS](../../README.ca.md) · [English](../en/schedule.md) · **Català** · [Español](../es/schedule.md)
 
-La placa pot engegar i aturar programes, o reiniciar-se, a certes hores. A "Schedule", a la
+La placa pot engegar i aturar programes, engegar ordinadors, o reiniciar-se, a certes hores. A "Schedule", a la
 [pàgina d'administració](administration.md), prem "Add job" i tria quan i què: cada tants minuts o
 hores, cada dia, alguns dies de la setmana o un cop al mes. Abans de desar-ho es veuen les properes
 vegades. Cada tasca es pot apagar sense treure-la, o fer-la a l'instant per provar-la, i la taula diu com
@@ -15,6 +15,7 @@ pot editar tot el fitxer:
     0 8 * * 1-5       start lights on
     0 23 * * *        stop lights
     */15 9-17 * * *   start storage
+    0 8 * * 1-5       wake Oficina
     # 0 4 * * 0       reboot
 
 Els camps són minut, hora, dia, mes i dia de la setmana. Cadascun pot ser `*`, un número, un interval com
@@ -30,10 +31,14 @@ El que es pot fer és:
 | `start <programa> [arguments]`   | L'engega, si no està ja en marxa                    |
 | `stop <programa>`                | L'atura, si està en marxa                           |
 | `restart <programa> [arguments]` | L'engega, i abans l'atura si està en marxa          |
+| `wake <ordinador>`               | Engega un ordinador de la xarxa local               |
 | `reboot`                         | Reinicia la placa, si fa 5 minuts que està engegada |
 
 És el mateix que fer-ho a "Programs": un programa que falla es torna a engegar, sense esperar la vegada
 següent. Els arguments són un text que el programa rep amb `process::arguments()`.
+
+Els ordinadors són els de "Wake", a "Network", a la [pàgina d'administració](administration.md): la tasca porta el nom que hi tenen, i
+canvia amb ell. La placa no sap si l'ordinador s'ha engegat.
 
 Les hores són les de la [zona horària](network.md) de la placa. Quan s'avança el rellotge, una tasca
 d'una hora que aquell dia no existeix es fa just després del canvi; quan s'endarrereix, no es fa dues

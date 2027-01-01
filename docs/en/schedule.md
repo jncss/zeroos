@@ -2,7 +2,7 @@
 
 [ZeroOS](../../README.md) · **English** · [Català](../ca/schedule.md) · [Español](../es/schedule.md)
 
-The board can start and stop programs, or restart itself, at certain times. In "Schedule", on the
+The board can start and stop programs, turn on computers, or restart itself, at certain times. In "Schedule", on the
 [administration page](administration.md), press "Add job" and choose when and what: every few
 minutes or hours, every day, on some days of the week, or once a month. The next times are shown
 before saving it. Each job can be switched off without removing it, or done at once to try it out, and
@@ -15,6 +15,7 @@ the whole file can be edited:
     0 8 * * 1-5       start lights on
     0 23 * * *        stop lights
     */15 9-17 * * *   start storage
+    0 8 * * 1-5       wake Office
     # 0 4 * * 0       reboot
 
 Each field can be `*`, a number, a range such as `1-5`, a list such as `1,15`, or steps such as `*/15` and
@@ -30,10 +31,14 @@ What can be done is:
 | `start <program> [arguments]`   | Starts it, unless it is already running             |
 | `stop <program>`                | Stops it, if it is running                          |
 | `restart <program> [arguments]` | Starts it, stopping it first if it is running       |
+| `wake <computer>`               | Turns on a computer of the local network            |
 | `reboot`                        | Restarts the board, if it has been on for 5 minutes |
 
 It is the same as doing it in "Programs": a program that fails is started again, without waiting for the
 next time. The arguments are a text that the program gets with `process::arguments()`.
+
+The computers are those of "Wake", in "Network", on the [administration page](administration.md): the job has the name that they have there, and
+changes with it. The board does not know whether the computer has turned on.
 
 The times are those of the [time zone](network.md) of the board. When the clocks go forward, a job
 at a time that does not exist that day is done right after the change; when they go back, it is not done
