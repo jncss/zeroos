@@ -54,6 +54,20 @@ red. Los archivos que la placa necesita para arrancar también se pueden copiar.
 Los archivos de texto de hasta 1 MiB se abren en un editor pulsando su nombre. El código sale en colores:
 Rust, C, JavaScript, Python, shell, HTML, CSS, JSON, TOML y YAML, hasta 100 KiB.
 
+Una [base de datos](databases.md), de cualquier tamaño y con cualquier nombre, se abre con sus tablas cuando se pulsa su nombre. Puede
+ser la de un programa, en `/data`, o cualquier otra que haya hecho goisam:
+
+- Pulsa el nombre de un campo para ordenar por él, si tiene un índice, y "Filter" para ver solo algunos registros. Se pueden usar
+  varios filtros a la vez.
+- Pulsa un registro para verlo entero, cambiarlo, copiarlo o borrarlo. Desde ahí también puedes ir al registro al que se
+  refiere, y a los que se refieren a él.
+- "Structure" enseña los campos y los índices, que aquí no se pueden cambiar.
+
+Mientras tanto, los programas pueden seguir usando la base de datos: se turnan con la página. Cada cambio se guarda en la tarjeta
+enseguida, todo o nada, y no se puede deshacer. Si un programa ha cambiado un registro después de que lo abrieras, el tuyo no se guarda
+encima. La clave de un registro no se puede cambiar: cópialo, y borra el viejo. Con un registro se van los que se refieren a él en cascada,
+5.000 como máximo. Las fechas son en tiempo universal (UTC). De lo que ocupa más de 96 KiB solo se ve una parte, y se queda como está.
+
 "Rename" y "Remove" están en "Programs", para los que no están en marcha. Un programa con otro nombre conserva
 lo que ha guardado, y la configuración y las tareas de "Schedule" cambian con él. Si se borra o se mueve a
 otra carpeta, se quita de la configuración, para que la placa no intente arrancarlo, pero sus tareas se

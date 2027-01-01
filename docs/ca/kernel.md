@@ -49,6 +49,7 @@ El kernel arrenca directament sobre el maquinari, sense cap altre sistema a sota
 | `src/fat.rs`       | Lectura i substitució de fitxers en FAT32                     |
 | `src/fat/write.rs` | Crear fitxers FAT32, canviar-ne la mida i esborrar-los        |
 | `src/fat/edit.rs`  | Fitxers FAT32 que es canvien a trossos, entre diversos        |
+| `src/file.rs`      | Fitxers per a les bases de dades, amb el motor dels programes |
 
 **Xarxa**
 
@@ -141,7 +142,7 @@ programa.
     });
 
 Una tasca acaba quan la funció retorna, i llavors se n'allibera la memòria. No hi ha
-cap límit fix: cadascuna gasta 16 KiB de pila, i `spawn` retorna `false` si no n'hi ha
+cap límit fix: cadascuna gasta 64 KiB de pila, i `spawn` retorna `false` si no n'hi ha
 prou. Es reparteixen entre els quatre nuclis, i el timer els treu el torn cada 10 ms
 si no el cedeixen abans amb `sched::sleep_ms` o `sched::yield_now`.
 

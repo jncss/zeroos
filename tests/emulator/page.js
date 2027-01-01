@@ -273,6 +273,104 @@ globalThis.steps = (() => {
       await told('plain.elf is now in programs');
     },
 
+    /** One made by goisam, with two tables: some clients, and readings that refer to them. */
+    async database() {
+      const cells = (name) => all('tbody tr').filter((row) => row.cells[0].innerText === name);
+      const field = (name) => until(`the field "${name}"`, () => inDialog()?.querySelector(`[aria-label="${name}"]`));
+      const ask = (action, request) => askDatabase('/shop.db', action, request);
+      await open('Files');
+      await press('shop.db', () => row('shop.db'));
+      await until('the tables', () => document.querySelector('h1').textContent === 'Database' && all('.logs aside button').length === 2);
+      if (document.querySelector('nav [aria-current]').textContent !== 'Files') throw new Error('the menu does not show where it is');
+      await until('the clients', () => cells('1').length && document.querySelector('.tools').innerText.includes('records'));
+      const before = all('tbody tr').length;
+
+      // A new one, which is then changed, copied and removed.
+      await press('Add');
+      write(await field('name'), 'Núria "Ñ"\nsecond line');
+      if (!(await field('id')).disabled || !(await field('city')).disabled) throw new Error('the number or the empty city can be written');
+      await press('Add', inDialog);
+      await told('Record added');
+      await until('the new record', () => all('tbody tr').length === before + 1);
+      const added = (await ask('db-rows', { table: 'clients', reverse: true, count: 1 })).rows[0];
+      if (added.cells[1] !== 'Núria "Ñ"\nsecond line' || added.cells[2] !== null) throw new Error(`the new record has ${added.cells}`);
+      const id = added.cells[0];
+      await press(id, () => cells(id)[0]);
+      const box = await until('the box', () => inDialog()?.querySelector('.record [type=checkbox]'));
+      box.click();
+      write(await field('city'), 'Olot');
+      // Meanwhile, somebody else changes it.
+      await ask('db-save', { table: 'clients', key: added.key, values: { notes: 'from another place' } });
+      await press('Save', inDialog);
+      await until('that it has changed', () => inDialog()?.textContent.includes('has changed since you opened it'));
+      await press('Cancel', inDialog);
+      await press(id, () => cells(id)[0]);
+      (await until('the box', () => inDialog()?.querySelector('.record [type=checkbox]'))).click();
+      write(await field('city'), 'Olot');
+      await press('Save', inDialog);
+      await told('Record saved');
+      const { values } = await ask('db-record', { table: 'clients', key: added.key });
+      if (values.map((value) => value.text).slice(2).join() !== 'Olot,from another place') throw new Error('the record has not been saved well');
+      await press(id, () => cells(id)[0]);
+      await press('Copy', inDialog);
+      await until('the copy', () => inDialog()?.textContent.includes('New record'));
+      await press('Add', inDialog);
+      await told('Record added');
+      await until('the copy', () => all('tbody tr').length === before + 2);
+      for (const which of [Number(id) + 1, id]) {
+        await press(String(which), () => cells(String(which))[0]);
+        await press('Remove', () => inDialog()?.querySelector('.row'));
+        await until('the question', () => inDialog()?.textContent.includes('cannot be undone'));
+        await press('Remove', inDialog);
+        await told('Record removed');
+        await until('one less', () => !cells(String(which)).length);
+      }
+
+      // From a client to its readings, and back.
+      await press('1', () => cells('1')[0]);
+      await until('its readings', () => inDialog()?.querySelector('.links button'));
+      inDialog().querySelector('.links button').click();
+      await until('the filter', () => all('.chip')[0]?.textContent === 'client is 1');
+      const dates = await until('the readings', () => all('tbody tr').length > 5 && all('tbody tr td:nth-child(2)').map((cell) => cell.innerText));
+      if (!dates.every((date) => /^2027-01-1[45] \d\d:\d\d:\d\d/.test(date))) throw new Error(`the dates are ${dates.slice(0, 3)}`);
+      all('tbody tr')[0].click();
+      await field('value');
+      write(await field('value'), 'x');
+      await press('Save', inDialog);
+      await until('that it is wrong', () => inDialog()?.textContent.includes('it must be a number'));
+      write(await field('value'), '-0,1');
+      await press('Save', inDialog);
+      await told('Record saved');
+      await until('the new value', () => all('tbody tr')[0].cells[2].innerText === '-0.1');
+      all('tbody tr')[0].click();
+      await until('its client', () => inDialog()?.querySelector('.links button'));
+      inDialog().querySelector('.links button').click();
+      await until('only that client', () => all('.chip')[0]?.textContent === 'id is 1' && all('tbody tr').length === 1);
+      // It cannot be left without its readings.
+      await press('1', () => cells('1')[0]);
+      await press('Remove', () => inDialog()?.querySelector('.row'));
+      await until('the question', () => inDialog()?.textContent.includes('cannot be undone'));
+      await press('Remove', inDialog);
+      await told('There are records that refer to it in readings.client');
+
+      await press('Remove the filter');
+      await until('all of them', () => all('tbody tr').length === before);
+      await press('Filter');
+      (await until('the fields', () => inDialog()?.querySelector('select'))).value = '1';
+      inDialog().querySelector('select').dispatchEvent(new Event('change'));
+      write(inDialog().querySelector('textarea'), 'ÀNGE');
+      await press('Show', inDialog);
+      await until('only those', () => all('.chip')[0]?.textContent === 'name contains ÀNGE' && all('tbody tr').length === 1);
+      await press('Structure');
+      await until('the fields', () => document.querySelector('main').innerText.includes('numbered by itself'));
+      // What is not a database, or cannot be touched, is not opened as one.
+      for (const [path, why] of [['/programs/hello.elf', 'protected'], ['/examples/hello.elf', 'not a database'], ['/none.db', 'not found'], ['/examples', 'not a file']]) {
+        const error = await askDatabase(path, 'db-tables').then(() => null, (error) => error);
+        if (!error?.message.includes(why)) throw new Error(`${path}: ${error?.message ?? 'it opens'}`);
+      }
+      if ((await board.json('files', '/')).some(({ name }) => name === 'none.db')) throw new Error('a database has been made');
+    },
+
     async settings() {
       await open('Settings');
       await until('the form', () => all('main input').length > 10);

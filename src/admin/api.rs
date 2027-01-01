@@ -4,7 +4,7 @@
 //! answer is JSON, unless it is the content of something.
 
 use super::{
-    files,
+    databases, files,
     json::{self, Object},
 };
 use crate::{
@@ -62,6 +62,8 @@ pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
         }
         "rename-program" => programs::rename(next(), next()).map(done)?,
         "remove-program" => programs::remove(next()).map(done)?,
+
+        _ if action.starts_with("db-") => databases::run(action, next(), content)?,
 
         "cron" => list_jobs(),
         "cron-times" => next_times(next())?,

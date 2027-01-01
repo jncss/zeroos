@@ -1,9 +1,9 @@
 //! Encrypted connections, compared with other implementations: see tls/make.py.
 
-use super::*;
+use super::{base64::decode, *};
 use tls::{
     Connection, Start,
-    authorities::{self, Authorities, decode},
+    authorities::{self, Authorities},
     certificate::{self, Name},
     cipher::Cipher,
     hash::Hash,

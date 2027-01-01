@@ -12,9 +12,9 @@
 mod agreement;
 mod api;
 mod computer;
+mod databases;
 mod files;
 mod json;
-mod script;
 
 use crate::{
     abi::Error,
@@ -39,7 +39,9 @@ use core::{
 use json::Object;
 
 const INDEX: &[u8] = include_bytes!("admin/index.html");
-const STYLE: &[u8] = include_bytes!("admin/style.css");
+/// These two are compressed when the kernel is built (see `build.rs`).
+const SCRIPT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.js.gz"));
+const STYLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/style.css.gz"));
 const ICON: &[u8] = include_bytes!("admin/icon.svg");
 
 /// Rounds to get the key from the password.
@@ -388,10 +390,12 @@ impl Service {
     /// Answers whatever has to do with the page, or returns `None`.
     fn answer(&self, request: &Request, address: Ipv4Addr) -> Option<Reply> {
         let ok = |kind, content| Reply::new("200 OK", kind, content);
+        let compressed =
+            |kind, content| Reply::new("200 OK\r\nContent-Encoding: gzip", kind, content);
         Some(match (request.method(), request.path()) {
             ("GET", "/") => ok("text/html", INDEX),
-            ("GET", "/app.js") => ok("text/javascript", script::SCRIPT),
-            ("GET", "/style.css") => ok("text/css", STYLE),
+            ("GET", "/app.js") => compressed("text/javascript", SCRIPT),
+            ("GET", "/style.css") => compressed("text/css", STYLE),
             ("GET", "/icon.svg") => ok("image/svg+xml", ICON),
             ("GET", "/api/hello") => Reply::new("200 OK", "application/json", self.hello()),
             ("POST", "/api/login") => self.login(request, address),

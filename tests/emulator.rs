@@ -280,6 +280,8 @@ use alloc::{string::String, vec::Vec};
 use programs::{Error, println, random, uptime_ms};
 programs::program!(main);
 
+#[path = "HERE/programs/src/base64.rs"]
+mod base64;
 #[path = "HERE/programs/src/calendar.rs"]
 mod calendar;
 #[path = "HERE/programs/src/tls/mod.rs"]

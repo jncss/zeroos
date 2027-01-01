@@ -138,7 +138,8 @@ pub struct Changes<'a> {
 }
 
 impl Changes<'_> {
-    pub(super) fn view(&self) -> View<'_> {
+    #[doc(hidden)]
+    pub fn view(&self) -> View<'_> {
         View {
             source: &self.writing,
             catalog: self.catalog,

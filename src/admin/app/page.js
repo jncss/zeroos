@@ -37,7 +37,7 @@ function show() {
       run();
     },
   };
-  for (const [other, link] of shell.links) mark(link, other === chosen);
+  for (const [other, link] of shell.links) mark(link, other === (VIEWS[chosen].parent ?? chosen));
   shell.side.classList.remove('open');
   shell.holder.replaceChildren(main);
   document.title = `${title} · ZeroOS`;
@@ -73,7 +73,7 @@ function showTrial() {
 }
 
 function buildShell() {
-  const links = new Map(Object.entries(VIEWS).map(([name, { title, icon: picture }]) => [name, h('a', { href: `#${name}` }, icon(picture), title)]));
+  const links = new Map(Object.entries(VIEWS).filter(([, { parent }]) => !parent).map(([name, { title, icon: picture }]) => [name, h('a', { href: `#${name}` }, icon(picture), title)]));
   const side = h('aside', { class: 'side' }, h('div', { class: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), 'ZeroOS'), h('nav', {}, [...links.values()]),
     h('footer', {}, button('Theme', 'theme', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')),
       button('Restart', 'restart', restartBoard), button('Turn off', 'power', powerOff),

@@ -2,13 +2,15 @@
 //! the known authorities so that it gives a certificate.
 
 use super::{
-    authorities::decode,
     certificate::{Certificate, Name},
     crypto::sha256,
     der::{self, BITS, BOOLEAN, BYTES, IDENTIFIER, SEQUENCE, piece, positive},
     p256::{PrivateKey, signature_to_der},
 };
-use crate::calendar::{DAY, Date};
+use crate::{
+    base64::decode,
+    calendar::{DAY, Date},
+};
 use alloc::{format, string::String, vec::Vec};
 
 /// An authority is for ten years, and the certificates that it gives, for one: phones do not accept those that

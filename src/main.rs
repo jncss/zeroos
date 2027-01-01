@@ -9,6 +9,8 @@ mod abi;
 #[macro_use]
 mod console;
 mod admin;
+#[path = "../programs/src/base64.rs"]
+mod base64;
 mod cable;
 #[path = "../programs/src/calendar.rs"]
 mod calendar;
@@ -17,12 +19,15 @@ mod clock;
 mod cron;
 mod crypto;
 mod data;
+#[path = "../programs/src/db/mod.rs"]
+mod db;
 mod dhcp;
 mod dns;
 mod elf;
 mod emmc;
 mod fat;
 mod fatal;
+mod file;
 mod gpio;
 mod hang;
 mod heap;
@@ -56,6 +61,7 @@ mod socket;
 mod space;
 mod spi;
 mod tcp;
+mod time;
 mod timer;
 mod trial;
 mod uart;
@@ -66,6 +72,7 @@ mod wpa;
 mod x25519;
 mod zone;
 
+use abi::Error;
 use alloc::{format, string::String, vec::Vec};
 use cable::Cable;
 use clock::Moment;

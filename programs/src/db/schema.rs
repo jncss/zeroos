@@ -10,7 +10,7 @@ use super::{
     pages::PageId,
     record::{self, Layout},
 };
-use crate::tls::authorities::decode;
+use crate::base64::{decode, encode};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     format,
@@ -22,7 +22,6 @@ use alloc::{
 use core::cell::RefCell;
 
 const MAX_NAME: usize = 64;
-const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Definition {
@@ -255,11 +254,7 @@ impl Definition {
                     reference.is_some_and(|reference| reference.is_cascade),
                 ),
                 ("Time", yes(), field.is_time),
-                (
-                    "Default",
-                    text(&to_base64(default)),
-                    field.default.is_some(),
-                ),
+                ("Default", text(&encode(default)), field.default.is_some()),
                 ("Added", number(field.added.into()), true),
                 ("Dropped", number(field.dropped.into()), field.dropped != 0),
             ])
@@ -394,23 +389,6 @@ fn check_name(name: &str) -> Result<(), String> {
 fn leads(parts: &[Part], field: usize) -> bool {
     let first = parts.first();
     first.is_some_and(|part| part.field == field && !part.is_text)
-}
-
-/// The opposite is in `authorities`.
-fn to_base64(bytes: &[u8]) -> String {
-    let mut text = String::new();
-    for group in bytes.chunks(3) {
-        let mut bits = 0;
-        for index in 0..3 {
-            bits = bits << 8 | usize::from(*group.get(index).unwrap_or(&0));
-        }
-        for index in 0..4 {
-            let digit = DIGITS[bits >> (18 - 6 * index) & 63];
-            let is_there = index <= group.len();
-            text.push(if is_there { digit.into() } else { '=' });
-        }
-    }
-    text
 }
 
 /// A definition, with everything that can be worked out from it. The records are rows: a value for each field that

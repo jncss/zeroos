@@ -29,6 +29,7 @@ pub fn page(directory: &str) -> Check {
     let router = Router::start(&[ADMIN], &[]);
     let card = new_card(directory, &format!("{NAME}{ACCOUNT}programs.startup=web\n"));
     copy(&card, "build/examples/web.elf", "programs/web.elf");
+    copy(&card, "tests/db/goisam.db", "shop.db");
     let mut board = Board::start_with_network(directory, &card, &router);
     board.wait(20, "net", "name zeroos-emulator.local")?;
     let address = router.address(ADMIN);
@@ -46,6 +47,7 @@ pub fn page(directory: &str) -> Check {
     browser.run("everySection()")?;
     browser.run("programs()")?;
     browser.run("files()")?;
+    browser.run("database()")?;
     browser.run("origins()")?;
     browser.run("closed()")?;
     board.during(|_| {}, || browser.run("settings()"))?;

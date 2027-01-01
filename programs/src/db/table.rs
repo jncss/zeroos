@@ -345,11 +345,25 @@ impl Changes<'_> {
         values: Vec<Value>,
         mode: Mode,
     ) -> Result<Option<(usize, Value)>, Error> {
-        let view = self.view();
-        let mut table = view.table(name)?;
-        let schema = table.schema.clone();
+        let table = self.view().table(name)?;
         let places = table.places(columns)?;
-        let mut row = table.row(&places, values);
+        let row = table.row(&places, values);
+        let (row, blank) = self.store_row(table, row, &|place| places.contains(&place), mode)?;
+        let column = |place| places.iter().position(|&other| other == place);
+        Ok(blank.and_then(|place| Some((column(place)?, row[place].clone()))))
+    }
+
+    /// The same, with a whole row. If there is already a record, what `is_known` does not say stays as it was. Returns
+    /// the row as it is saved, and the place of the serial field if it was 0.
+    pub(super) fn store_row(
+        &mut self,
+        mut table: Table,
+        mut row: Vec<Value>,
+        is_known: &dyn Fn(usize) -> bool,
+        mode: Mode,
+    ) -> Result<(Vec<Value>, Option<usize>), Error> {
+        let view = self.view();
+        let schema = table.schema.clone();
         let blank = schema.serial.filter(|&place| row[place] == Value::Int(0));
 
         let old = match mode {
@@ -358,7 +372,7 @@ impl Changes<'_> {
         };
         match &old {
             Some(old) => {
-                let unknown = (0..row.len()).filter(|place| !places.contains(place));
+                let unknown = (0..row.len()).filter(|&place| !is_known(place));
                 for place in unknown.chain(blank) {
                     row[place] = old[place].clone();
                 }
@@ -420,8 +434,7 @@ impl Changes<'_> {
             changes.set_table(table);
             Ok(())
         })?;
-        let column = |place| places.iter().position(|&other| other == place);
-        Ok(blank.and_then(|place| Some((column(place)?, row[place].clone()))))
+        Ok((row, blank))
     }
 
     /// Removes records that exist, and those that refer to them in cascade. It fails if others do.

@@ -88,6 +88,11 @@ can change meanwhile.
 A key can have 1024 bytes, and a record, 16 MiB. The file can have up to 4 GiB, and does not get smaller when records are
 removed: their place is used again. A program with a database takes up some 300 KiB more.
 
+## In the browser
+
+The [administration page](administration.md) opens any database of the card: in "Files", press its name to see its records, look for
+them and change them.
+
 ## On the computer
 
 The files are those of [goisam](https://github.com/jncss/goisam), a database for Go programs. Its tool shows them,

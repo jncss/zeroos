@@ -222,6 +222,25 @@ td .row.end { justify-content: flex-end; gap: 2px; flex-wrap: nowrap; }
 .logs aside button:hover { background: var(--soft); }
 .logs aside button[aria-current] { background: var(--accent-soft); color: var(--accent); }
 
+.records { min-width: 0; border-left: 1px solid var(--line); }
+.tables aside { border-right: 0; }
+.records .scroll + .scroll { border-top: 1px solid var(--line); margin-top: 14px; }
+.tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.grid-table td { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 14px; }
+.grid-table th { padding: 8px 14px; }
+.grid-table th .icon { width: 13px; height: 13px; vertical-align: -2px; margin-left: 4px; }
+.grid-table tbody tr { cursor: pointer; }
+.grid-table .link { display: inline; white-space: nowrap; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 12px; border-radius: 20px; background: var(--accent-soft); color: var(--accent); }
+.chip button.plain { padding: 5px; color: inherit; }
+.chip .icon { width: 13px; height: 13px; }
+.more { padding: 12px; text-align: center; border-top: 1px solid var(--line); }
+.record { display: grid; gap: 14px; max-height: 56vh; overflow: auto; padding: 2px 8px 2px 2px; }
+.field .row.hint { gap: 6px; cursor: pointer; }
+.field :disabled { opacity: .65; }
+.links { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
 dialog { border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--text); padding: 0; width: min(440px, calc(100vw - 32px)); box-shadow: 0 24px 70px #0005; }
 dialog.wide { width: min(920px, calc(100vw - 32px)); }
 dialog::backdrop { background: #0b0d1480; backdrop-filter: blur(3px); }
@@ -253,6 +272,7 @@ button .spinner { width: 15px; height: 15px; border-width: 2px; }
   .stat .value { font-size: 23px; }
   .logs { grid-template-columns: minmax(0, 1fr); }
   .logs aside { border-right: 0; border-bottom: 1px solid var(--line); max-height: 150px; }
+  .records { border-left: 0; }
   .console { padding: 12px; }
   .console.live { height: max(320px, calc(100dvh - 200px)); }
   .console .line { display: block; }

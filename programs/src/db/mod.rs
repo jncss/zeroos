@@ -29,6 +29,8 @@ pub mod json;
 #[doc(hidden)]
 pub mod key;
 #[doc(hidden)]
+pub mod manage;
+#[doc(hidden)]
 pub mod node;
 #[doc(hidden)]
 pub mod pages;
@@ -41,6 +43,8 @@ mod table;
 #[doc(hidden)]
 pub mod tree;
 
+// The kernel, which also has this, does not need them.
+#[allow(unused_imports)]
 #[doc(hidden)]
 pub use self::{crc::checksum, fold::fold};
 // The tests do not need all of them.

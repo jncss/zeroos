@@ -88,6 +88,11 @@ mientras tanto.
 Una clave puede tener 1024 bytes, y un registro, 16 MiB. El archivo puede tener hasta 4 GiB, y no se hace más pequeño
 cuando se borran registros: su sitio se vuelve a usar. Un programa con una base de datos ocupa unos 300 KiB más.
 
+## En el navegador
+
+La [página de administración](administration.md) abre cualquier base de datos de la tarjeta: en "Files", pulsa su nombre para ver sus
+registros, buscarlos y cambiarlos.
+
 ## En el ordenador
 
 Los archivos son los de [goisam](https://github.com/jncss/goisam), una base de datos para programas en Go. Su herramienta

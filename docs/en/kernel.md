@@ -49,6 +49,7 @@ The kernel starts on the bare hardware, with no other system below, and does not
 | `src/fat.rs`       | Reading and replacing FAT32 files                            |
 | `src/fat/write.rs` | Creating, resizing and removing FAT32 files                  |
 | `src/fat/edit.rs`  | FAT32 files changed in place, by several at once             |
+| `src/file.rs`      | Files for the databases, whose engine is that of the programs |
 
 **Network**
 
@@ -140,7 +141,7 @@ A fatal kernel error on any core stops the others and, after 10 seconds, restart
     });
 
 A task ends when its function returns, and its memory is then freed. There is no fixed limit:
-each one takes 16 KiB of stack, and `spawn` returns `false` if there is not enough memory.
+each one takes 64 KiB of stack, and `spawn` returns `false` if there is not enough memory.
 They are spread over the four cores, and the timer preempts them every 10 ms if they do not
 yield earlier with `sched::sleep_ms` or `sched::yield_now`.
 

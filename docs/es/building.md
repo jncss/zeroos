@@ -24,6 +24,8 @@
 `make` también muestra cuánto ocupa el kernel del 1 MiB que tiene en la tarjeta. A partir de 900 KiB
 avisa, y un kernel que no cabe ni se envía ni se pone en ninguna tarjeta.
 
+El núcleo lleva la página de administración comprimida, y para compilarlo hace falta `gzip`.
+
 `make qemu` crea una tarjeta de prueba, `build/sd.img`, y para ello necesita `sfdisk`, `mkfs.fat`
 (paquete dosfstools) y `mcopy` (paquete mtools). Sin escritorio, añade `QEMU_DISPLAY=none`. El emulador
 no tiene el chip Wi-Fi, y sale `the chip does not answer`: allí no hay red.

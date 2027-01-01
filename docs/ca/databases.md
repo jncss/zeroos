@@ -88,6 +88,11 @@ canviar mentrestant.
 Una clau pot tenir 1024 bytes, i un registre, 16 MiB. El fitxer pot tenir fins a 4 GiB, i no es fa més petit quan
 s'esborren registres: el seu lloc es torna a fer servir. Un programa amb una base de dades ocupa uns 300 KiB més.
 
+## Al navegador
+
+La [pàgina d'administració](administration.md) obre qualsevol base de dades de la targeta: a "Files", prem-ne el nom per veure'n els
+registres, buscar-los i canviar-los.
+
 ## A l'ordinador
 
 Els fitxers són els de [goisam](https://github.com/jncss/goisam), una base de dades per a programes en Go. La seva eina

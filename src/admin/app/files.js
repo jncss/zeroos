@@ -161,7 +161,9 @@ function files(view, start) {
   const go = (to) => { path = to; window.history.replaceState(null, '', `#files${path}`); refresh(); };
   const edit = (entry) => attempt(async () => {
     const full = `${path}/${entry.name}`;
-    const text = entry.size > WHOLE ? null : asText(await readFile(full));
+    const content = entry.size > WHOLE ? await board.ask('read', [full, 0]) : await readFile(full);
+    if (isDatabase(content) && !entry.protected) return void (location.hash = addressOf('database', full));
+    const text = entry.size > WHOLE ? null : asText(content);
     if (text === null) return void download(full, entry.size);
     const { area, element } = editor(entry.name, text, { readonly: entry.protected });
     if (entry.protected) {

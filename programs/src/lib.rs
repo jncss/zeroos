@@ -7,6 +7,7 @@
 extern crate alloc;
 
 pub mod abi;
+mod base64;
 mod calendar;
 pub mod crypto;
 pub mod db;

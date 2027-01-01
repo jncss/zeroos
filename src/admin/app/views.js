@@ -26,6 +26,8 @@ const VIEWS = {
   programs: { title: 'Programs', icon: 'programs', build: programs },
   schedule: { title: 'Schedule', icon: 'schedule', build: schedule },
   files: { title: 'Files', icon: 'files', build: files },
+  // It is opened from the files, and is not in the menu.
+  database: { title: 'Database', parent: 'files', build: database },
   wifi: { title: 'Wi-Fi', icon: 'wifi', build: wifi },
   settings: { title: 'Settings', icon: 'settings', build: settings },
   update: { title: 'Update', icon: 'update', build: update },

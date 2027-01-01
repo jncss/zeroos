@@ -54,6 +54,20 @@ xarxa. Els fitxers que la placa necessita per arrencar també es poden copiar.
 Els fitxers de text de fins a 1 MiB s'obren en un editor prement-ne el nom. El codi hi surt en colors:
 Rust, C, JavaScript, Python, shell, HTML, CSS, JSON, TOML i YAML, fins a 100 KiB.
 
+Una [base de dades](databases.md), de qualsevol mida i amb qualsevol nom, s'obre amb les seves taules quan se'n prem el nom. Pot
+ser la d'un programa, a `/data`, o qualsevol altra que hagi fet goisam:
+
+- Prem el nom d'un camp per ordenar per ell, si té un índex, i "Filter" per veure només alguns registres. Es poden fer servir
+  uns quants filtres alhora.
+- Prem un registre per veure'l sencer, canviar-lo, copiar-lo o esborrar-lo. Des d'allà també pots anar al registre a què es
+  refereix, i als que s'hi refereixen.
+- "Structure" ensenya els camps i els índexs, que aquí no es poden canviar.
+
+Mentrestant, els programes poden continuar fent servir la base de dades: fan torns amb la pàgina. Cada canvi es desa a la targeta de
+seguida, tot o res, i no es pot desfer. Si un programa ha canviat un registre després que l'obrissis, el teu no s'hi desa a sobre. La
+clau d'un registre no es pot canviar: copia'l, i esborra el vell. Amb un registre se'n van els que s'hi refereixen en cascada, 5.000 com
+a màxim. Les dates són en temps universal (UTC). Del que fa més de 96 KiB només se'n veu una part, i es queda com està.
+
 "Rename" i "Remove" són a "Programs", per als que no estan en marxa. Un programa amb un altre nom conserva
 el que ha desat, i la configuració i les tasques de "Schedule" canvien amb ell. Si s'esborra o es mou a una
 altra carpeta, es treu de la configuració, perquè la placa no provi d'engegar-lo, però les seves tasques

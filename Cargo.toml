@@ -22,3 +22,8 @@ panic = "abort"
 panic = "abort"
 lto = true
 debug = true # only in the ELF; it does not reach kernel8.img
+
+# The kernel has a limited place on the card: in this way it takes up much less.
+[profile.release.package.zeroos]
+opt-level = 2
+codegen-units = 1

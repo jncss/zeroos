@@ -7,6 +7,8 @@ extern crate alloc;
 
 #[path = "../programs/src/calendar.rs"]
 mod calendar;
+#[path = "../programs/src/base64.rs"]
+mod base64;
 #[path = "../programs/src/tls"]
 mod tls {
     pub mod authorities;
@@ -19,27 +21,13 @@ mod tls {
     pub mod signature;
 }
 
+use base64::{decode, encode};
 use std::{collections::BTreeSet, env, fs, time::SystemTime};
 use tls::{
-    authorities::decode,
     certificate::Certificate,
     der::{IDENTIFIER, Reader, SEQUENCE},
     signature::PublicKey,
 };
-
-fn encode(data: &[u8]) -> String {
-    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut text = String::new();
-    for part in data.chunks(3) {
-        let mut bytes = [0; 4];
-        bytes[1..=part.len()].copy_from_slice(part);
-        let bits = u32::from_be_bytes(bytes);
-        for i in 0..=part.len() {
-            text.push(DIGITS[(bits >> (18 - 6 * i) & 63) as usize].into());
-        }
-    }
-    text
-}
 
 /// What people call it: its common name, or else its unit or its organization.
 fn title(subject: &[u8]) -> Option<String> {
@@ -84,8 +72,8 @@ fn main() {
         } else {
             let line = format!(
                 "{} {}",
-                encode(certificate.subject),
-                encode(certificate.key)
+                encode(certificate.subject).trim_end_matches('='),
+                encode(certificate.key).trim_end_matches('=')
             );
             list.insert((title.replace(char::is_control, " "), line));
         }

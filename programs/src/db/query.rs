@@ -5,6 +5,7 @@ use super::{
     database::{Changes, Database, View},
     fields::{Record, Values},
     key,
+    pages::PageId,
     table::{Mode, Table, search_values},
     tree::Cursor,
 };
@@ -140,34 +141,55 @@ impl Range {
             }
         }
 
-        let mut cursor = Cursor::new(view.source, root);
-        let mut is_there = match (self.is_reversed, &high) {
-            (false, _) => cursor.seek(&low)?,
-            (true, Some(high)) => cursor.seek_before(high)?,
-            (true, None) => cursor.last()?,
-        };
-        while is_there && let Some(key) = cursor.key() {
-            let is_inside = match self.is_reversed {
-                false => high.as_ref().is_none_or(|high| key < &high[..]),
-                true => key >= &low[..],
-            };
-            if !is_inside {
-                break;
-            }
-            let primary = match own {
-                Some(own) => key::decode(own, key)?.1,
-                None => key,
-            };
-            if !f(primary)? {
-                break;
-            }
-            is_there = match self.is_reversed {
-                false => cursor.next()?,
-                true => cursor.previous()?,
-            };
-        }
-        Ok(())
+        let range = (&low[..], high.as_deref());
+        walk_between(
+            view,
+            root,
+            own,
+            range,
+            self.is_reversed,
+            &mut |_, primary| f(primary),
+        )
     }
+}
+
+/// Goes through the keys of a tree, from the first one of `range` to those before the second one, and calls `f` with
+/// each one and the primary key that it has, until it returns `false`. `own` are the fields of the index, if it is one.
+pub(super) fn walk_between(
+    view: &View,
+    root: PageId,
+    own: Option<&[key::Field]>,
+    (low, high): (&[u8], Option<&[u8]>),
+    is_reversed: bool,
+    f: &mut dyn FnMut(&[u8], &[u8]) -> Result<bool, Error>,
+) -> Result<(), Error> {
+    let mut cursor = Cursor::new(view.source, root);
+    let mut is_there = match (is_reversed, high) {
+        (false, _) => cursor.seek(low)?,
+        (true, Some(high)) => cursor.seek_before(high)?,
+        (true, None) => cursor.last()?,
+    };
+    while is_there && let Some(key) = cursor.key() {
+        let is_inside = match is_reversed {
+            false => high.is_none_or(|high| key < high),
+            true => key >= low,
+        };
+        if !is_inside {
+            break;
+        }
+        let primary = match own {
+            Some(own) => key::decode(own, key)?.1,
+            None => key,
+        };
+        if !f(key, primary)? {
+            break;
+        }
+        is_there = match is_reversed {
+            false => cursor.next()?,
+            true => cursor.previous()?,
+        };
+    }
+    Ok(())
 }
 
 /// A search in a table, which does nothing until it is told what to do with the records:

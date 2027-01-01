@@ -53,6 +53,20 @@ it does not go through the network. The files that the board needs to start can 
 Text files of up to 1 MiB open in an editor by pressing their name. Code is shown in colours: Rust, C,
 JavaScript, Python, shell, HTML, CSS, JSON, TOML and YAML, up to 100 KiB.
 
+A [database](databases.md), of any size and with any name, opens with its tables when its name is pressed. It can be one
+of a program, in `/data`, or any other that goisam has made:
+
+- Press the name of a field to sort by it, if it has an index, and "Filter" to show only some records. Several filters can
+  be used at once.
+- Press a record to see all of it, change it, copy it or remove it. From there you can also go to the record that it refers
+  to, and to those that refer to it.
+- "Structure" shows the fields and the indexes, which cannot be changed here.
+
+The programs can go on using the database meanwhile: they take turns with the page. Each change is saved on the card at once,
+whole or not at all, and cannot be undone. If a program has changed a record since you opened it, yours is not saved over it. The key
+of a record cannot be changed: copy it, and remove the old one. With a record go those that refer to it in cascade, 5,000 at
+most. Dates are in universal time (UTC). What is longer than 96 KiB can only be seen in part, and is kept as it is.
+
 "Rename" and "Remove" are in "Programs", for those that are not running. A program with another name keeps what
 it has saved, and the settings and the jobs of "Schedule" change with it. If it is removed or moved to
 another folder, it is taken out of the settings, so that the board does not try to start it, but its

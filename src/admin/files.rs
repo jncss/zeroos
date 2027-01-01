@@ -49,7 +49,7 @@ fn is_protected(path: &str) -> bool {
     }
 }
 
-fn check(path: &str) -> Result<(), String> {
+pub fn check(path: &str) -> Result<(), String> {
     match is_protected(path) {
         true => Err(format!("{path}: protected, as the board needs it")),
         false => Ok(()),

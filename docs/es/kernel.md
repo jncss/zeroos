@@ -49,6 +49,7 @@ El kernel arranca directamente sobre el hardware, sin ningún otro sistema debaj
 | `src/fat.rs`       | Lectura y sustitución de archivos en FAT32                   |
 | `src/fat/write.rs` | Crear archivos FAT32, cambiar su tamaño y borrarlos          |
 | `src/fat/edit.rs`  | Archivos FAT32 que se cambian a trozos, entre varios         |
+| `src/file.rs`      | Archivos para las bases de datos, con el motor de los programas |
 
 **Red**
 
@@ -140,7 +141,7 @@ la placa (véase [Registro](log.md)). Un error de un programa solo detiene ese p
     });
 
 Una tarea acaba cuando la función retorna, y entonces se libera su memoria. No hay ningún
-límite fijo: cada una gasta 16 KiB de pila, y `spawn` devuelve `false` si no hay memoria
+límite fijo: cada una gasta 64 KiB de pila, y `spawn` devuelve `false` si no hay memoria
 suficiente. Se reparten entre los cuatro núcleos, y el timer les quita el turno cada 10 ms si
 no lo ceden antes con `sched::sleep_ms` o `sched::yield_now`.
 

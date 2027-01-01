@@ -34,7 +34,7 @@ pub const GIB: usize = 1 << 30;
 pub const RAM_END: usize = (512 - 64) << 20;
 
 /// Size of the stack of each task.
-pub const STACK_SIZE: usize = 16 << 10;
+pub const STACK_SIZE: usize = 64 << 10;
 /// Area where task stacks are mapped. Twice the whole RAM fits in it.
 const STACKS: usize = 0x8000_0000;
 const _: () = assert!(2 * RAM_END <= GIB);

@@ -10,6 +10,8 @@ extern crate alloc;
 
 #[path = "../programs/src/abi.rs"]
 mod abi;
+#[path = "../programs/src/base64.rs"]
+mod base64;
 #[path = "../programs/src/calendar.rs"]
 mod calendar;
 #[allow(unused_imports)]
@@ -23,6 +25,8 @@ mod db;
 mod db_tests;
 #[path = "../programs/src/http.rs"]
 mod http;
+#[path = "library/manage.rs"]
+mod manage_tests;
 #[path = "../programs/src/mqtt.rs"]
 mod mqtt;
 #[path = "../programs/src/server.rs"]
