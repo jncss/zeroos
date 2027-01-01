@@ -19,6 +19,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "chat"
+test = false
+bench = false
+
+[[bin]]
 name = "client"
 test = false
 bench = false
