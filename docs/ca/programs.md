@@ -59,6 +59,7 @@ fer els programes:
 | `time`      | La data i l'hora, i mesurar quant triga una cosa                      |
 | `memory`    | La memòria dinàmica: llistes i textos                                 |
 | `storage`   | Desar fitxers, i comptar quantes vegades s'ha engegat                 |
+| `records`   | Canviar trossos d'un fitxer, per torns amb altres programes           |
 | `processes` | Engegar altres programes i esperar-ne el resultat                     |
 | `client`    | Connectar-se a un servidor d'internet, `example.com`                  |
 | `https`     | Demanar una cosa a un servidor amb una connexió xifrada               |
@@ -163,6 +164,28 @@ permeti. No té cap més límit que l'espai de la targeta, de la qual es reserve
 "Files", a la pàgina d'administració, i amb [webdavd](https://github.com/jncss/zeroos-services) els ordinadors
 de la xarxa l'obren com una carpeta més. `rename` també serveix per als fitxers del programa i per als de
 `/tmp`. Un programa no pot escriure enlloc més.
+
+Per canviar un tros d'un fitxer gran sense tornar a escriure la resta:
+
+    use programs::file::Editable;
+
+    let mut file = Editable::open("/shared/records.bin")?;      // o el crea
+    let count = file.read_at(4096, &mut record)?;   // des d'una posició
+    file.write_at(4096, record)?;                   // a sobre del que hi ha, o al final
+    file.set_size(8192)?;                           // més curt, o més llarg amb zeros
+
+Serveix on el programa pot escriure, i els límits són els mateixos. Quan `write_at` torna, ja és a la targeta. Si
+se'n va el corrent abans, el que s'afegeix al final hi serà sencer o no hi serà, però el que s'escriu a sobre d'una
+altra cosa pot quedar a mitges, en blocs de 512 bytes: qui ho necessiti tot o res ho ha d'escriure primer en un altre
+lloc. Si algú substitueix o esborra el fitxer, a partir de llavors l'error és `NotFound`.
+
+Diversos programes poden tenir obert el mateix fitxer, i cadascun veu de seguida el que fan els altres. Perquè no
+es destorbin, poden fer torns:
+
+    let file = file.lock_to_write(10_000)?;         // espera 10 s com a molt, o Error::Timeout
+
+Fins que aquest `file` s'allibera, o el programa s'acaba pel motiu que sigui, no el té ningú més dels que el demanen.
+Amb `lock_to_read` en poden llegir molts alhora, i no hi escriu ningú. No atura els que no el demanen.
 
 Per saber la data i l'hora:
 

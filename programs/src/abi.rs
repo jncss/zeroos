@@ -18,7 +18,7 @@ use core::fmt;
 
 /// Version of the system calls. It goes up when one is added or changes, so that a program that needs
 /// it is not started by an older kernel. Each program carries the one it was built for.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 /// The oldest one that still works. It only goes up when something that programs already use changes or
 /// is removed.
 pub const OLDEST_VERSION: u32 = 1;
@@ -199,6 +199,34 @@ pub const CARD_SPACE: usize = 42;
 /// or the program ends. If another device has it, the board waits for it to be free. The error is `InUse` if
 /// another program has asked for it.
 pub const ADD_NAME: usize = 43;
+
+/// Opens a file to change it in place, or creates it. x0, x1: path, among those where the program can write.
+/// Returns the number, which is also good for `SIZE` and `READ`. Several programs can have the same file
+/// open, and each one sees at once what the others do. If it is replaced with another one or removed, the
+/// error is `NotFound` from then on.
+pub const EDIT_FILE: usize = 44;
+/// Writes over a part of a file, and makes it longer if it does not fit. x0: number of a file opened with
+/// `EDIT_FILE`; x1: where to start, which cannot be after the end; x2, x3: content, which can be `MAX_SAVE` at
+/// most. When it returns, it is on the card. If the power is cut before, what was there may have changed only in
+/// part, in blocks of 512 bytes; what is added at the end, will be there whole or not at all. The date
+/// of the file only changes with its size.
+pub const WRITE_AT: usize = 45;
+/// Makes a file shorter, or longer with zeros. x0: number of a file opened with `EDIT_FILE`; x1: size,
+/// which can be `MAX_SAVE` more than the one it has at most.
+pub const SET_SIZE: usize = 46;
+/// Takes a file, so that the programs that do the same do not get in the way of each other. It does not stop those
+/// that do not ask for it. x0: number of a file opened with `EDIT_FILE`; x1: one of the following; x2: maximum
+/// wait, in milliseconds. They are attended to in the order in which they ask. It is also left when the number is
+/// closed or the program ends, whatever the reason. To change from one to another, it has to be left before:
+/// otherwise, the error is `Invalid`.
+pub const LOCK_FILE: usize = 47;
+
+/// Leaves it.
+pub const LOCK_NONE: usize = 0;
+/// To read: others can read it at the same time, but nobody can write.
+pub const LOCK_READ: usize = 1;
+/// To write: nobody else has it.
+pub const LOCK_WRITE: usize = 2;
 
 /// Input, without any resistor or with one inside the chip.
 pub const PIN_INPUT: usize = 0;

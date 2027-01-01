@@ -6,7 +6,7 @@
 
 use crate::{
     abi, clock, console,
-    data::{self, Folder},
+    data::{self, Edited, Folder},
     elf, fat, heap, i2c, irq,
     pins::Pin,
     programs, pwm, random, sched,
@@ -123,7 +123,7 @@ impl From<fat::Error> for abi::Error {
             | fat::Error::DifferentSize
             | fat::Error::NotWritten
             | fat::Error::NotWritable => Self::Card,
-            fat::Error::BadName => Self::Invalid,
+            fat::Error::BadName | fat::Error::BeyondEnd => Self::Invalid,
             fat::Error::NotEmpty => Self::NotEmpty,
             fat::Error::Exists => Self::Exists,
             fat::Error::Full => Self::Full,
@@ -303,6 +303,7 @@ pub struct Process {
 /// What a program identifies with a number: the position in `Process::handles`.
 enum Handle {
     File(fat::File),
+    Edited(Edited),
     /// Content, in the format of `abi::OPEN_DIRECTORY`.
     Directory(Vec<u8>),
     /// Result of a program started by this one, as returned by `abi::WAIT`. `RUNNING` if it
@@ -507,12 +508,18 @@ impl Running<'_> {
             }
             abi::SIZE => match self.handle(a)? {
                 Handle::File(file) => Ok(file.size),
+                Handle::Edited(edited) => Ok(edited.file.size()?),
                 Handle::Directory(content) => Ok(content.len()),
                 _ => Err(abi::Error::Invalid),
             },
             abi::READ => {
                 let size = d.min(abi::MAX_READ);
                 match self.handle(a)? {
+                    Handle::Edited(edited) => {
+                        let data = edited.file.read(b, size)?;
+                        check(space.write(c, &data))?;
+                        Ok(data.len())
+                    }
                     Handle::File(file) => {
                         let data = file.read(b, size)?;
                         check(space.write(c, &data))?;
@@ -541,6 +548,22 @@ impl Running<'_> {
                 self.folder.remove(&read_text(space, a, b)?)?;
                 Ok(0)
             }
+
+            abi::EDIT_FILE => {
+                let (folder, path) = (self.folder, read_text(space, a, b)?);
+                self.open(|_| Ok(Handle::Edited(folder.edit(&path)?)))
+            }
+            abi::WRITE_AT => {
+                let edited = self.edited(a)?;
+                let content = read_content(space, c, d)?;
+                edited.write(self.folder, b, &content)?;
+                Ok(0)
+            }
+            abi::SET_SIZE => {
+                self.edited(a)?.set_size(self.folder, b)?;
+                Ok(0)
+            }
+            abi::LOCK_FILE => self.lock_file(a, b, c.min(MAX_WAIT_MS) as u64),
 
             abi::RENAME => {
                 let (from, to) = (read_text(space, a, b)?, read_text(space, c, d)?);
@@ -704,6 +727,36 @@ impl Running<'_> {
             .get(number)
             .and_then(Option::as_ref)
             .ok_or(abi::Error::Invalid)
+    }
+
+    fn edited(&self, number: usize) -> Result<&Edited, abi::Error> {
+        match self.handle(number)? {
+            Handle::Edited(edited) => Ok(edited),
+            _ => Err(abi::Error::Invalid),
+        }
+    }
+
+    /// `abi::LOCK_FILE`.
+    fn lock_file(&self, number: usize, mode: usize, limit_ms: u64) -> Result<usize, abi::Error> {
+        let file = &self.edited(number)?.file;
+        let access = match mode {
+            abi::LOCK_NONE => {
+                file.release();
+                return Ok(0);
+            }
+            abi::LOCK_READ => fat::Access::Read,
+            abi::LOCK_WRITE => fat::Access::Write,
+            _ => return Err(abi::Error::Invalid),
+        };
+        let deadline = timer::uptime_ms() + limit_ms;
+        while !file.take(access)?.ok_or(abi::Error::Invalid)? {
+            if self.group.is_stopping() || timer::uptime_ms() >= deadline {
+                file.release();
+                return Err(abi::Error::Timeout);
+            }
+            sched::sleep_ms(1); // until the next tick
+        }
+        Ok(0)
     }
 
     fn connection(&self, number: usize) -> Result<&Socket, abi::Error> {

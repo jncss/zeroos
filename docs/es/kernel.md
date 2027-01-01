@@ -48,6 +48,7 @@ El kernel arranca directamente sobre el hardware, sin ningún otro sistema debaj
 | `src/sdhost.rs`    | Controlador de la microSD                                    |
 | `src/fat.rs`       | Lectura y sustitución de archivos en FAT32                   |
 | `src/fat/write.rs` | Crear archivos FAT32, cambiar su tamaño y borrarlos          |
+| `src/fat/edit.rs`  | Archivos FAT32 que se cambian a trozos, entre varios         |
 
 **Red**
 

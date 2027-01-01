@@ -48,6 +48,7 @@ El kernel arrenca directament sobre el maquinari, sense cap altre sistema a sota
 | `src/sdhost.rs`    | Controlador de la microSD                                     |
 | `src/fat.rs`       | Lectura i substitució de fitxers en FAT32                     |
 | `src/fat/write.rs` | Crear fitxers FAT32, canviar-ne la mida i esborrar-los        |
+| `src/fat/edit.rs`  | Fitxers FAT32 que es canvien a trossos, entre diversos        |
 
 **Xarxa**
 

@@ -3,7 +3,10 @@
 //! `replace` keeps the size of the file and never touches the structure of the file system.
 //! The other ways to write can create files and change their size.
 
+mod edit;
 mod write;
+
+pub use edit::{Access, Edited, edit};
 
 use crate::{
     calendar::Date,
@@ -58,6 +61,7 @@ pub enum Error {
     Full,
     NotEmpty,
     Exists,
+    BeyondEnd,
 }
 
 impl From<sd::Error> for Error {
@@ -84,6 +88,7 @@ impl fmt::Display for Error {
             Error::Full => "there is no space left",
             Error::NotEmpty => "the directory is not empty",
             Error::Exists => "there is already something with that name",
+            Error::BeyondEnd => "it is after the end of the file",
         })
     }
 }
@@ -121,6 +126,8 @@ struct Volume {
     table_block_number: Option<u32>,
     /// First cluster of each open file, and its `is_gone`.
     open_files: Vec<(u32, Weak<AtomicBool>)>,
+    /// Those open to change them.
+    edited: Vec<edit::Opened>,
     /// Where the last long file used is: those that are read or written in pieces are opened for
     /// each of them, and following the whole chain every time would take longer and longer.
     long_file: Vec<Run>,
@@ -364,6 +371,7 @@ impl Volume {
             table_block: [0; BLOCK],
             table_block_number: None,
             open_files: Vec::new(),
+            edited: Vec::new(),
             long_file: Vec::new(),
             first_free: 2, // clusters 0 and 1 do not exist
         })
@@ -432,15 +440,25 @@ impl Volume {
     }
 
     fn read_file(&mut self, file: &File, offset: usize, size: usize) -> Result<Vec<u8>, Error> {
-        let start = offset.min(file.size);
-        let end = start.saturating_add(size).min(file.size);
+        self.read_part(&file.runs, file.size, offset, size)
+    }
+
+    /// Reads from a file that has `total` bytes.
+    fn read_part(
+        &mut self,
+        runs: &[Run],
+        total: usize,
+        offset: usize,
+        size: usize,
+    ) -> Result<Vec<u8>, Error> {
+        let start = offset.min(total);
+        let end = start.saturating_add(size).min(total);
         if start == end {
             return Ok(Vec::new());
         }
         // Only whole blocks can be read from the card.
         let first_block = start / BLOCK;
-        let mut data =
-            self.read_runs(&file.runs, first_block, end.div_ceil(BLOCK) - first_block)?;
+        let mut data = self.read_runs(runs, first_block, end.div_ceil(BLOCK) - first_block)?;
         data.truncate(end - first_block * BLOCK);
         data.drain(..start - first_block * BLOCK);
         Ok(data)

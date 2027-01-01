@@ -318,3 +318,219 @@ fn a_damaged_card_does_not_break_the_kernel() {
         }
     }
 }
+
+#[test]
+fn files_are_changed_in_place() {
+    let (card, _turn) = insert();
+    let (_, free) = fat::usage().unwrap();
+    let mut random = Random::new(7);
+    fat::create_directory("/edited").unwrap();
+    let mut expected = all_files();
+    let paths = ["/edited/one.bin", "/edited/Another with a long name.bin"];
+    let mut files = Vec::new();
+    for path in paths {
+        // Two that see the same.
+        files.push([path, path].map(|path| fat::edit(path, None).unwrap()));
+        expected.insert(path.into(), Vec::new());
+    }
+    for step in 0..1_500 {
+        let which = random.below(2);
+        let (path, file) = (paths[which], &files[which][random.below(2)]);
+        let content = expected.get_mut(path).unwrap();
+        let size = content.len();
+        match random.below(8) {
+            0 => {
+                let new = random.below(60_000);
+                file.set_size(new, None).unwrap();
+                content.resize(new, 0);
+            }
+            1 => {
+                let more = random.bytes(3_000);
+                fat::append(path, &more, None).unwrap();
+                content.extend(more);
+            }
+            2 => assert_eq!(
+                file.write(size + 1, b"x", None),
+                Err(Error::BeyondEnd),
+                "{step}"
+            ),
+            kind => {
+                // Whole blocks, pieces of them, or at the end.
+                let unit = if kind < 5 { BLOCK } else { 1 };
+                let start = match kind {
+                    3 | 6 => size,
+                    _ => random.below(size + 1) / unit * unit,
+                };
+                let count = 1 + random.below(20);
+                let count = count * if kind < 5 { BLOCK } else { 97 };
+                let part = random.bytes(count);
+                file.write(start, &part, None).unwrap();
+                content.resize(size.max(start + part.len()), 0);
+                content[start..start + part.len()].copy_from_slice(&part);
+            }
+        }
+        for file in &files[which] {
+            assert_eq!(file.size(), Ok(content.len()), "{step}");
+            let start = random.below(content.len() + 1);
+            let end = content.len().min(start + 5_000);
+            assert!(file.read(start, 5_000).unwrap() == content[start..end]);
+        }
+        if step % 100 == 0 {
+            assert!(all_files() == expected, "{step}");
+            check_from_outside(&card);
+        }
+    }
+    assert!(all_files() == expected);
+    check_from_outside(&card);
+
+    // With another name and in another directory, it is the same file.
+    let moved = "/programs/Moved with a long name.bin";
+    let [file, same] = files.remove(0);
+    fat::rename(paths[0], moved, false).unwrap();
+    // What takes its place is not touched.
+    fat::write(paths[0], &[1; 3_000], None).unwrap();
+    file.set_size(10, None).unwrap();
+    same.write(10, &[9; 40_000], None).unwrap();
+    assert_eq!(fat::read(moved).unwrap()[10..], [9; 40_000]);
+    assert_eq!(fat::read(paths[0]).unwrap(), [1; 3_000]);
+
+    // Whoever reads a file cannot go on if a part of it goes to others.
+    let reader = fat::open(moved).unwrap();
+    file.write(0, &[3; 512], None).unwrap();
+    assert_eq!(reader.read(0, 1).unwrap(), [3]);
+    file.set_size(5, None).unwrap();
+    assert_eq!(reader.read(0, 1), Err(Error::NotFound));
+
+    // Replaced, also by one that is moved there, or removed, even if they are empty.
+    let gone = |file: &fat::Edited| {
+        assert_eq!(file.size(), Err(Error::NotFound));
+        assert_eq!(file.read(0, 1), Err(Error::NotFound));
+        assert_eq!(file.write(0, b"x", None), Err(Error::NotFound));
+        assert_eq!(file.set_size(0, None), Err(Error::NotFound));
+    };
+    fat::write(moved, b"new", None).unwrap();
+    gone(&file);
+    gone(&same);
+    let file = fat::edit(moved, None).unwrap();
+    assert_eq!(file.read(0, 10).unwrap(), b"new");
+    fat::rename(paths[0], moved, true).unwrap();
+    gone(&file);
+    let file = fat::edit(moved, None).unwrap();
+    file.set_size(0, None).unwrap();
+    fat::remove(moved).unwrap();
+    gone(&file);
+    fat::write(moved, b"", None).unwrap();
+    gone(&file);
+    fat::remove(moved).unwrap();
+
+    assert!(matches!(fat::edit("/programs", None), Err(Error::NotAFile)));
+    assert!(matches!(fat::edit("/no/file", None), Err(Error::NotFound)));
+    fat::remove(paths[1]).unwrap();
+    fat::remove_directory("/edited").unwrap();
+    assert_eq!(fat::usage().unwrap().1, free);
+    check_from_outside(&card);
+}
+
+#[test]
+fn files_that_do_not_fit_stay_as_they_were() {
+    let (card, _turn) = insert();
+    let file = fat::edit("/edited.bin", None).unwrap();
+    file.write(0, &[1; 5_000], None).unwrap();
+    let (_, free) = fat::usage().unwrap();
+    let large = vec![2; free as usize + 100_000];
+    assert_eq!(file.write(100, &large, None), Err(Error::Full));
+    assert_eq!(file.set_size(large.len(), None), Err(Error::Full));
+    assert_eq!(file.read(0, 10_000).unwrap(), [1; 5_000]);
+    assert_eq!(fat::usage().unwrap().1, free);
+    check_from_outside(&card);
+}
+
+#[test]
+fn a_power_cut_does_not_break_what_is_changed_in_place() {
+    let (card, _turn) = insert();
+    for path in all_files().keys() {
+        if path.ends_with(".img") || path.starts_with("/examples/") {
+            fat::remove(path).unwrap();
+        }
+    }
+    let path = "/state.bin";
+    let mut random = Random::new(8);
+    let old = random.bytes(6_000);
+    let new = random.bytes(9_000);
+    fat::write(path, &old, None).unwrap();
+    let others = {
+        let mut files = all_files();
+        files.remove(path);
+        files
+    };
+    let check = |files: &BTreeMap<_, _>, is_valid: &dyn Fn(&[u8]) -> bool| {
+        let mut files = files.clone();
+        let content = files.remove(path).unwrap();
+        files == others && is_valid(&content)
+    };
+    let reset = || {
+        fat::mount(card.clone()).unwrap();
+        for path in ["/new 1.txt", "/new 2.txt"] {
+            fat::remove(path).unwrap();
+        }
+        fat::write(path, &old, None).unwrap();
+    };
+    // Each block is either the old one or the new one.
+    let is_mixed = |content: &[u8]| {
+        let blocks = content.chunks(BLOCK).zip(old.chunks(BLOCK));
+        let mut blocks = blocks.zip(new.chunks(BLOCK));
+        content.len() == old.len()
+            && blocks.all(|((block, old), new)| block == old || *block == new[..block.len()])
+    };
+    cut_power(
+        &card,
+        || fat::edit(path, None)?.write(0, &new[..old.len()], None),
+        |files| check(files, &is_mixed),
+    );
+
+    for size in [0, 100, 4_096, 20_000] {
+        reset();
+        let mut resized = old.clone();
+        resized.resize(size, 0);
+        cut_power(
+            &card,
+            || fat::edit(path, None)?.set_size(size, None),
+            |files| check(files, &|content| content == old || content == resized),
+        );
+    }
+
+    reset();
+    let longer = [&old[..], &new].concat();
+    cut_power(
+        &card,
+        || fat::edit(path, None)?.write(old.len(), &new, None),
+        |files| check(files, &|content| content == old || content == longer),
+    );
+}
+
+#[test]
+fn files_are_taken_in_order() {
+    use fat::Access::{Read, Write};
+    let (_card, _turn) = insert();
+    let [a, b, c, d] = [(); 4].map(|_| fat::edit("/taken.bin", None).unwrap());
+    let other = fat::edit("/other.bin", None).unwrap();
+    assert_eq!(a.take(Read), Ok(Some(true)));
+    assert_eq!(a.take(Read), Ok(Some(true)));
+    assert_eq!(a.take(Write), Ok(None));
+    assert_eq!(b.take(Read), Ok(Some(true)));
+    assert_eq!(c.take(Write), Ok(Some(false)));
+    // Otherwise, those that read could leave it waiting forever.
+    assert_eq!(d.take(Read), Ok(Some(false)));
+    assert_eq!(other.take(Write), Ok(Some(true)));
+    a.release();
+    assert_eq!(c.take(Write), Ok(Some(false)));
+    drop(b);
+    assert_eq!(c.take(Write), Ok(Some(true)));
+    assert_eq!(d.take(Read), Ok(Some(false)));
+    assert_eq!(a.take(Write), Ok(Some(false)));
+    // One that no longer waits does not hold the others up.
+    a.release();
+    drop(c);
+    assert_eq!(d.take(Read), Ok(Some(true)));
+    assert_eq!(a.take(Read), Ok(Some(true)));
+}

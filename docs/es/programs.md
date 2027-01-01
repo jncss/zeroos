@@ -58,6 +58,7 @@ pueden hacer los programas:
 | `time`      | La fecha y la hora, y medir cuánto tarda algo                         |
 | `memory`    | La memoria dinámica: listas y textos                                  |
 | `storage`   | Guardar archivos, y contar cuántas veces se ha arrancado              |
+| `records`   | Cambiar trozos de un archivo, por turnos con otros programas          |
 | `processes` | Arrancar otros programas y esperar su resultado                       |
 | `client`    | Conectarse a un servidor de internet, `example.com`                   |
 | `https`     | Pedir algo a un servidor con una conexión cifrada                     |
@@ -163,6 +164,28 @@ tarjeta. No tiene más límite que el espacio de la tarjeta, de la que se reserv
 "Files", en la página de administración, y con [webdavd](https://github.com/jncss/zeroos-services) los
 ordenadores de la red la abren como una carpeta más. `rename` también sirve para los archivos del programa y
 para los de `/tmp`. Un programa no puede escribir en ningún otro sitio.
+
+Para cambiar un trozo de un archivo grande sin volver a escribir el resto:
+
+    use programs::file::Editable;
+
+    let mut file = Editable::open("/shared/records.bin")?;      // o lo crea
+    let count = file.read_at(4096, &mut record)?;   // desde una posición
+    file.write_at(4096, record)?;                   // encima de lo que hay, o al final
+    file.set_size(8192)?;                           // más corto, o más largo con ceros
+
+Sirve donde el programa puede escribir, y los límites son los mismos. Cuando `write_at` vuelve, ya está en la tarjeta.
+Si se va la luz antes, lo que se añade al final estará entero o no estará, pero lo que se escribe encima de otra cosa
+puede quedar a medias, en bloques de 512 bytes: quien lo necesite todo o nada tiene que escribirlo primero en otro
+sitio. Si alguien sustituye o borra el archivo, a partir de entonces el error es `NotFound`.
+
+Varios programas pueden tener abierto el mismo archivo, y cada uno ve enseguida lo que hacen los demás. Para que no
+se estorben, pueden hacer turnos:
+
+    let file = file.lock_to_write(10_000)?;         // espera 10 s como mucho, o Error::Timeout
+
+Hasta que este `file` se libera, o el programa termina por el motivo que sea, no lo tiene nadie más de los que lo
+piden. Con `lock_to_read` pueden leer muchos a la vez, y no escribe nadie. No detiene a los que no lo piden.
 
 Para saber la fecha y la hora:
 

@@ -48,6 +48,7 @@ The kernel starts on the bare hardware, with no other system below, and does not
 | `src/sdhost.rs`    | microSD card controller                                      |
 | `src/fat.rs`       | Reading and replacing FAT32 files                            |
 | `src/fat/write.rs` | Creating, resizing and removing FAT32 files                  |
+| `src/fat/edit.rs`  | FAT32 files changed in place, by several at once             |
 
 **Network**
 

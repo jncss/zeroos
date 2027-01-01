@@ -178,6 +178,14 @@ impl Folder {
         Ok(())
     }
 
+    /// Opens a file to change it in place, or creates it.
+    pub fn edit(&self, path: &str) -> Result<Edited, abi::Error> {
+        let path = self.to_write(path)?;
+        self.make_room(&path, 0, true)?;
+        let file = fat::edit(&path, clock::local_time())?;
+        Ok(Edited { file, path })
+    }
+
     pub fn remove(&self, path: &str) -> Result<(), abi::Error> {
         Ok(fat::remove(&self.to_write(path)?)?)
     }
@@ -237,6 +245,43 @@ impl Folder {
             true => Err(abi::Error::Full),
             false => Ok(()),
         }
+    }
+}
+
+/// File open to change it in place.
+pub struct Edited {
+    pub file: fat::Edited,
+    /// The one that it had when it was opened: it is for the limits.
+    path: String,
+}
+
+impl Edited {
+    /// Writes over what there is from `position` on, and makes the file longer if needed.
+    pub fn write(
+        &self,
+        folder: &Folder,
+        position: usize,
+        content: &[u8],
+    ) -> Result<(), abi::Error> {
+        let end = position.checked_add(content.len());
+        self.make_room(folder, end.ok_or(abi::Error::Invalid)?)?;
+        Ok(self.file.write(position, content, clock::local_time())?)
+    }
+
+    pub fn set_size(&self, folder: &Folder, size: usize) -> Result<(), abi::Error> {
+        if self.make_room(folder, size)? > abi::MAX_SAVE {
+            return Err(abi::Error::Invalid);
+        }
+        Ok(self.file.set_size(size, clock::local_time())?)
+    }
+
+    /// Checks that the file can have `size` bytes, and returns how many more they are.
+    fn make_room(&self, folder: &Folder, size: usize) -> Result<usize, abi::Error> {
+        let more = size.saturating_sub(self.file.size()?);
+        if more > 0 {
+            folder.make_room(&self.path, more, true)?;
+        }
+        Ok(more)
     }
 }
 

@@ -10,7 +10,8 @@
 
 use super::{
     ATTRIBUTE_DIRECTORY, ATTRIBUTE_LONG_NAME, ENTRY_SIZE, Entry, Error, FIRST_YEAR,
-    MAX_DIRECTORY_SIZE, Release, Run, Volume, join, lowercase, names, parse_entries, u32_at,
+    MAX_DIRECTORY_SIZE, Release, Run, Volume, edit::Place, join, lowercase, names, parse_entries,
+    u32_at,
 };
 use crate::{
     calendar::{DAY, Date, days_until},
@@ -68,6 +69,7 @@ impl Volume {
         );
         set_time(entry, time);
         directory.write(self)?;
+        self.forget(directory.place(position));
         self.free(&old_runs)?;
         Ok(true)
     }
@@ -84,6 +86,7 @@ impl Volume {
         };
         self.forget_free_count()?;
         directory.remove(self, old.position)?;
+        self.forget(directory.place(old.position));
         self.free(&runs)
     }
 
@@ -145,6 +148,8 @@ impl Volume {
         entry[11] = raw[11];
         entry[13..].copy_from_slice(&raw[13..]);
         target.write(self)?;
+        self.forget(target.place(position));
+        self.note_move(source.place(old.position), target.place(position));
         if old.is_directory && !is_same_directory {
             self.set_parent(old.first_cluster, target.first_cluster())?;
         }
@@ -192,15 +197,21 @@ impl Volume {
         Ok((u64::from(self.cluster_limit - 2) * size, free * size))
     }
 
-    /// Frees all the clusters of a file, which must no longer be in any directory.
-    fn free(&mut self, runs: &[Run]) -> Result<(), Error> {
-        if let Some(run) = runs.first() {
-            let files = self.open_files.iter();
-            for (_, is_gone) in files.filter(|(first, _)| *first == run.first) {
-                if let Some(is_gone) = is_gone.upgrade() {
-                    is_gone.store(true, Release);
-                }
+    /// Those that read the file that starts at a cluster cannot go on: a part of it, at least, is going to
+    /// be for others.
+    pub(super) fn close_readers(&self, first: u32) {
+        let files = self.open_files.iter();
+        for (_, is_gone) in files.filter(|(start, _)| *start == first) {
+            if let Some(is_gone) = is_gone.upgrade() {
+                is_gone.store(true, Release);
             }
+        }
+    }
+
+    /// Frees clusters that no directory must lead to any more: all those of a file, or the last ones.
+    pub(super) fn free(&mut self, runs: &[Run]) -> Result<(), Error> {
+        if let Some(run) = runs.first() {
+            self.close_readers(run.first);
         }
         let is_freed = |run: &Run| {
             let end = run.first + run.count;
@@ -227,42 +238,53 @@ impl Volume {
         if content.is_empty() {
             return Ok(());
         }
-        let size = old.size + content.len();
+        let file = self.open_entry(&old)?;
+        let (position, size) = (old.position, old.size);
+        let runs = self.lengthen(&mut directory, position, size, &file.runs, content, time)?;
+        self.note_size(directory.place(position), size + content.len(), runs);
+        Ok(())
+    }
+
+    /// Adds `content` to the end of the file whose entry is at `position`. Returns where all of it is.
+    pub(super) fn lengthen(
+        &mut self,
+        directory: &mut Directory,
+        position: usize,
+        old_size: usize,
+        runs: &[Run],
+        content: &[u8],
+        time: Option<u64>,
+    ) -> Result<Vec<Run>, Error> {
+        let size = old_size + content.len();
         if u32::try_from(size).is_err() {
             return Err(Error::Full);
         }
         // If the power was cut, there may be clusters after the end: they are not used.
-        let file = self.open_entry(&old)?;
-        let room = self.blocks(&file.runs) * BLOCK - old.size;
+        let room = self.blocks(runs) * BLOCK - old_size;
         let (here, beyond) = content.split_at(content.len().min(room));
 
         if !here.is_empty() {
-            let first = old.size / BLOCK;
-            let start = old.size % BLOCK;
+            let first = old_size / BLOCK;
+            let start = old_size % BLOCK;
             let count = (start + here.len()).div_ceil(BLOCK);
-            let mut data = self.read_runs(&file.runs, first, count)?;
+            let mut data = self.read_runs(runs, first, count)?;
             data[start..start + here.len()].copy_from_slice(here);
-            self.write_runs(&file.runs, first, &data)?;
+            self.write_runs(runs, first, &data)?;
         }
-        let mut first_cluster = file.runs.first().map_or(0, |run| run.first);
-        let mut longer = Vec::new();
+        let mut new = Vec::new();
         if !beyond.is_empty() {
             self.forget_free_count()?;
-            let last = file.runs.last().map(|run| run.first + run.count - 1);
-            let new = self.write_after(last, beyond)?;
-            if last.is_none() {
-                first_cluster = new.first().ok_or(Error::Corrupt)?.first;
-            }
-            longer = join(&file.runs, &new)?;
+            let last = runs.last().map(|run| run.first + run.count - 1);
+            new = self.write_after(last, beyond)?;
         }
-        let entry = &mut directory.data[old.position..][..ENTRY_SIZE];
-        set_content(entry, first_cluster, size);
-        if time.is_some() {
-            set_time(entry, time);
-        }
+        let all = join(runs, &new)?;
+        let first_cluster = all.first().ok_or(Error::Corrupt)?.first;
+        directory.set_content(position, first_cluster, size, time);
         directory.write(self)?;
-        self.remember(&longer);
-        Ok(())
+        if !new.is_empty() {
+            self.remember(&all);
+        }
+        Ok(all)
     }
 
     /// Returns `false` if there already was a directory with that name.
@@ -303,7 +325,7 @@ impl Volume {
 
     /// Finds what is going to be created or changed: the directory it is in, its name and, if
     /// it already exists, its entry.
-    fn find_to_change<'a>(
+    pub(super) fn find_to_change<'a>(
         &mut self,
         path: &'a str,
     ) -> Result<(Directory, &'a str, Option<Entry>), Error> {
@@ -374,7 +396,12 @@ impl Volume {
     }
 
     /// Writes whole blocks, skipping the first `skip`.
-    fn write_runs(&mut self, runs: &[Run], skip: usize, data: &[u8]) -> Result<(), Error> {
+    pub(super) fn write_runs(
+        &mut self,
+        runs: &[Run],
+        skip: usize,
+        data: &[u8],
+    ) -> Result<(), Error> {
         let mut rest = data;
         for (first, count) in self.extents(runs, skip, data.len() / BLOCK) {
             let (part, after) = rest.split_at(count * BLOCK);
@@ -432,6 +459,11 @@ impl Volume {
         }
     }
 
+    /// Makes a cluster the last one of its file.
+    pub(super) fn end_at(&mut self, cluster: u32) -> Result<(), Error> {
+        self.set_clusters([cluster].into_iter(), |_| LAST_CLUSTER)
+    }
+
     /// Makes each cluster point to the next one.
     fn link(&mut self, runs: &[Run]) -> Result<(), Error> {
         let mut next = runs.iter().flat_map(Run::clusters).skip(1);
@@ -468,7 +500,7 @@ impl Volume {
     }
 
     /// Notes that the number of free clusters is not known. Computers count them again.
-    fn forget_free_count(&mut self) -> Result<(), Error> {
+    pub(super) fn forget_free_count(&mut self) -> Result<(), Error> {
         let Some(number) = self.summary else {
             return Ok(());
         };
@@ -501,7 +533,7 @@ impl Run {
 }
 
 /// Content of a directory, to change it.
-struct Directory {
+pub(super) struct Directory {
     runs: Vec<Run>,
     /// As it is on the card.
     old: Vec<u8>,
@@ -509,7 +541,7 @@ struct Directory {
 }
 
 impl Directory {
-    fn read(volume: &mut Volume, first_cluster: u32) -> Result<Self, Error> {
+    pub(super) fn read(volume: &mut Volume, first_cluster: u32) -> Result<Self, Error> {
         let max = MAX_DIRECTORY_SIZE.div_ceil(volume.cluster_size());
         let runs = volume.runs(first_cluster, max)?;
         let data = volume.read_runs(&runs, 0, volume.blocks(&runs))?;
@@ -522,6 +554,33 @@ impl Directory {
 
     fn first_cluster(&self) -> u32 {
         self.runs.first().map_or(0, |run| run.first)
+    }
+
+    pub(super) fn place(&self, position: usize) -> Place {
+        let directory = self.first_cluster();
+        Place {
+            directory,
+            position,
+        }
+    }
+
+    pub(super) fn entries(&self) -> Result<Vec<Entry>, Error> {
+        parse_entries(&self.data)
+    }
+
+    /// Changes where the content of a file is and its size and, if it is known, its date.
+    pub(super) fn set_content(
+        &mut self,
+        position: usize,
+        first_cluster: u32,
+        size: usize,
+        time: Option<u64>,
+    ) {
+        let entry = &mut self.data[position..][..ENTRY_SIZE];
+        set_content(entry, first_cluster, size);
+        if time.is_some() {
+            set_time(entry, time);
+        }
     }
 
     /// Adds an entry for a file that did not exist, without content yet. Returns its
@@ -575,7 +634,7 @@ impl Directory {
 
     /// Writes the blocks that have changed. A new name may take up more than one: the order is
     /// such that it is not seen until it is complete.
-    fn write(&mut self, volume: &mut Volume) -> Result<(), Error> {
+    pub(super) fn write(&mut self, volume: &mut Volume) -> Result<(), Error> {
         let old = self.old.as_chunks::<BLOCK>().0;
         // What comes after the block with the last entry is not seen until that one changes.
         // In the blocks before it, the entry of the file goes after the pieces of its name.

@@ -6,6 +6,7 @@
 
 use crate::{Error, Handle, abi, call, time::Time};
 use alloc::{string::String, vec::Vec};
+use core::ops::Deref;
 
 pub struct File {
     handle: Handle,
@@ -96,6 +97,98 @@ pub fn write(path: &str, content: impl AsRef<[u8]>) -> Result<(), Error> {
 /// or nothing.
 pub fn append(path: &str, content: impl AsRef<[u8]>) -> Result<(), Error> {
     save(abi::APPEND_FILE, path, content.as_ref())
+}
+
+/// File that is changed in place, a piece at a time, and that several programs can have open at once: each one
+/// sees what the others do. It has to be where the program can write. If somebody replaces it with another
+/// one or removes it, it gives `Error::NotFound` from then on.
+pub struct Editable(Handle);
+
+/// A file that the program has taken, until this is dropped. It is used like the file.
+pub struct Locked<'a>(&'a Editable);
+
+impl Editable {
+    /// Opens a file, or creates it if it does not exist.
+    pub fn open(path: &str) -> Result<Self, Error> {
+        Ok(Self(Handle(call_with(abi::EDIT_FILE, path)?)))
+    }
+
+    /// The one that it has now: others may have changed it.
+    pub fn size(&self) -> Result<usize, Error> {
+        call(abi::SIZE, [self.0.0, 0, 0, 0])
+    }
+
+    /// Reads from a position on. Returns how many bytes it has read, which are fewer than those that fit in
+    /// `buffer` only if the file ends before.
+    pub fn read_at(&self, position: usize, buffer: &mut [u8]) -> Result<usize, Error> {
+        let mut done = 0;
+        while done < buffer.len() {
+            let rest = &mut buffer[done..];
+            let address = rest.as_mut_ptr() as usize;
+            let arguments = [self.0.0, position + done, address, rest.len()];
+            match call(abi::READ, arguments)? {
+                0 => break,
+                count => done += count,
+            }
+        }
+        Ok(done)
+    }
+
+    /// Writes over what there is from a position on, and makes the file longer if it does not fit. The position
+    /// cannot be after the end. When it returns, it is on the card. If the power is cut before, what was
+    /// there may be left changed only in part, in blocks of 512 bytes. More than 1 MiB goes in several parts:
+    /// if it fails, some of them may be there.
+    pub fn write_at(&self, position: usize, content: impl AsRef<[u8]>) -> Result<(), Error> {
+        let pieces = content.as_ref().chunks(abi::MAX_SAVE);
+        for (index, piece) in pieces.enumerate() {
+            let position = position + index * abi::MAX_SAVE;
+            let arguments = [self.0.0, position, piece.as_ptr() as usize, piece.len()];
+            call(abi::WRITE_AT, arguments)?;
+        }
+        Ok(())
+    }
+
+    /// Makes the file shorter, or longer with zeros. If it has to grow by more than 1 MiB and not all of it
+    /// fits, it is left longer than it was.
+    pub fn set_size(&self, size: usize) -> Result<(), Error> {
+        loop {
+            let next = size.min(self.size()? + abi::MAX_SAVE);
+            call(abi::SET_SIZE, [self.0.0, next, 0, 0])?;
+            if next == size {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Waits until no other program is writing, so that none does until the result is dropped. Only those
+    /// that also ask for it respect it. The error is `Timeout` if it takes longer than `timeout_ms`.
+    pub fn lock_to_read(&mut self, timeout_ms: u32) -> Result<Locked<'_>, Error> {
+        self.lock(abi::LOCK_READ, timeout_ms)
+    }
+
+    /// The same, to be the only one that has it: it waits for those that read too.
+    pub fn lock_to_write(&mut self, timeout_ms: u32) -> Result<Locked<'_>, Error> {
+        self.lock(abi::LOCK_WRITE, timeout_ms)
+    }
+
+    fn lock(&mut self, access: usize, timeout_ms: u32) -> Result<Locked<'_>, Error> {
+        call(abi::LOCK_FILE, [self.0.0, access, timeout_ms as usize, 0])?;
+        Ok(Locked(self))
+    }
+}
+
+impl Deref for Locked<'_> {
+    type Target = Editable;
+
+    fn deref(&self) -> &Editable {
+        self.0
+    }
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        let _ = call(abi::LOCK_FILE, [self.0.0.0, abi::LOCK_NONE, 0, 0]);
+    }
 }
 
 fn save(number: usize, path: &str, content: &[u8]) -> Result<(), Error> {

@@ -54,7 +54,7 @@ type Check = Result<(), String>;
 /// A test: its name and what it does with a directory for its files.
 type Test = (&'static str, fn(&str) -> Check);
 
-const TESTS: [Test; 16] = [
+const TESTS: [Test; 17] = [
     ("programs run, fail alone and keep their files", programs),
     (
         "programs made outside the project run, unless they are for another version",
@@ -70,6 +70,7 @@ const TESTS: [Test; 16] = [
         temporary,
     ),
     ("programs use the shared folder, and only that one", shared),
+    ("programs change the same file by turns", turns),
     ("programs use the SPI bus", spi),
     (
         "programs encrypt with the processor of the board",
@@ -609,6 +610,127 @@ fn shared(directory: &str) -> Check {
         "a" if text == "first second" => Ok(()),
         other => Err(format!("the files have {text:?} and {other:?}")),
     }
+}
+
+/// Changes a file in place, alone and at the same time as copies of itself. Some of them fail when they have it.
+const EDITOR: &str = r#"
+#![no_std]
+#![no_main]
+extern crate alloc;
+use alloc::{format, vec, vec::Vec};
+use programs::{Error, file::{self, Editable}, println, process::{self, Exit}, sleep_ms, uptime_ms};
+programs::program!(main);
+
+const SHARED: &str = "/shared/count.bin";
+const WORKERS: u64 = 4;
+const TURNS: u64 = 25;
+
+/// Adds one to both ends of a file: without turns, some would be lost.
+fn work() -> Result<(), Error> {
+    let mut shared = Editable::open(SHARED)?;
+    for _ in 0..TURNS {
+        let shared = shared.lock_to_write(60_000)?;
+        let mut number = [0; 8];
+        assert_eq!(shared.read_at(0, &mut number)?, 8);
+        let next = (u64::from_le_bytes(number) + 1).to_le_bytes();
+        shared.write_at(0, next)?;
+        shared.write_at(shared.size()?, next)?;
+    }
+    Ok(())
+}
+
+fn alone() -> Result<(), Error> {
+    let own = Editable::open("own.bin")?;
+    assert_eq!(own.size()?, 0);
+    own.write_at(0, vec![1; 3_000_000])?;
+    own.write_at(1_500_001, "here")?;
+    let mut content = vec![9; 3_000_100];
+    assert_eq!(own.read_at(0, &mut content)?, 3_000_000);
+    assert_eq!(content[1_500_000..1_500_006], *b"\x01here\x01");
+    assert!(content[1_500_005..3_000_000].iter().all(|&byte| byte == 1));
+    own.set_size(10)?;
+    own.set_size(2_500_000)?;
+    assert_eq!(own.read_at(0, &mut content)?, 2_500_000);
+    assert!(content[..10] == [1; 10] && content[10..2_500_000].iter().all(|&byte| byte == 0));
+    assert_eq!(own.write_at(2_500_001, "x"), Err(Error::Invalid));
+    assert_eq!(own.write_at(usize::MAX, "x"), Err(Error::Invalid));
+    assert_eq!(file::info("own.bin")?.size, 2_500_000);
+
+    for path in ["/config.txt", "/programs/editor.elf", "/data/other/x", "/system/trial.txt", "/new", "a/b"] {
+        assert_eq!(Editable::open(path).err(), Some(Error::Forbidden), "{path}");
+    }
+    assert_eq!(Editable::open("/shared").err(), Some(Error::Forbidden));
+    // The limits are those of the other files.
+    for number in 1..256 {
+        Editable::open(&format!("{number}.txt"))?;
+    }
+    assert_eq!(Editable::open("256.txt").err(), Some(Error::Full));
+    Editable::open("255.txt")?.write_at(0, "it was already there")?;
+    file::remove("own.bin")?;
+    assert_eq!(own.size(), Err(Error::NotFound));
+    Ok(())
+}
+
+fn main() -> Result<(), Error> {
+    match process::arguments().as_str() {
+        "work" => return work(),
+        "fail" => {
+            let mut shared = Editable::open(SHARED)?;
+            let _shared = shared.lock_to_write(1000)?;
+            println!("I have it");
+            sleep_ms(500);
+            // SAFETY: none: the kernel has to stop the program.
+            unsafe { (8 as *mut u64).write_volatile(1) };
+        }
+        _ => {}
+    }
+    alone()?;
+    println!("alone, everything works");
+
+    let mut shared = Editable::open(SHARED)?;
+    shared.write_at(0, [0; 8])?;
+    let me = "/programs/editor.elf";
+    let workers = (0..WORKERS).map(|_| process::start(me, "work")).collect::<Result<Vec<_>, _>>()?;
+    for worker in workers {
+        assert_eq!(worker.wait()?, Exit::Code(0));
+    }
+    let total = WORKERS * TURNS;
+    assert_eq!(shared.size()?, 8 * (total as usize + 1));
+    for turn in 0..=total {
+        let mut number = [0; 8];
+        shared.read_at(8 * turn as usize, &mut number)?;
+        assert_eq!(u64::from_le_bytes(number), if turn == 0 { total } else { turn });
+    }
+    println!("{total} turns, and none is lost");
+
+    let failing = process::start(me, "fail")?;
+    sleep_ms(300);
+    let start = uptime_ms();
+    assert_eq!(shared.lock_to_read(100).err(), Some(Error::Timeout));
+    assert!(uptime_ms() - start >= 100);
+    drop(shared.lock_to_write(20_000)?);
+    assert_eq!(failing.wait()?, Exit::Fault);
+    println!("the one that failed has left it");
+    Ok(())
+}
+"#;
+
+fn turns(directory: &str) -> Check {
+    let card = new_card(directory, "programs.startup=editor,records\n");
+    let file = format!("{directory}/editor.elf");
+    fs::write(&file, build_outside("editor", Some(EDITOR))?).unwrap();
+    copy(&card, &file, "programs/editor.elf");
+    copy(&card, "build/examples/records.elf", "programs/records.elf");
+    let mut board = Board::start(directory, "board", Some(&card));
+    board.wait(90, "editor |", "alone, everything works")?;
+    board.wait(90, "editor |", "100 turns, and none is lost")?;
+    board.wait(30, "editor |", "the one that failed has left it")?;
+    board.wait(20, "editor", "ended with code 0")?;
+    board.wait(30, "records |", "Writing the whole file takes")?;
+    board.wait(20, "records", "ended with code 0")?;
+    board.expect_not("FATAL ")?;
+    drop(board);
+    check_card(directory, &card)
 }
 
 /// Creates a program as anybody would, but with the library of this project, and builds it. Without
