@@ -388,6 +388,18 @@ fn create_project(name: &str, boards: &[String]) -> Result<()> {
 
 /// Builds the project in the current directory. Returns its executables.
 fn build_project() -> Result<Vec<PathBuf>> {
+    let here = env::current_dir().map_err(|error| error.to_string())?;
+    let shown = here.display();
+    // Cargo also looks for it in those above.
+    if !here
+        .ancestors()
+        .any(|directory| directory.join("Cargo.toml").exists())
+    {
+        return Err(format!(
+            "{shown} is not the folder of a program: it has no Cargo.toml. Go to that of the program, \
+             and do it again"
+        ));
+    }
     let mut command = Command::new("cargo");
     command.args([
         "build",
@@ -402,10 +414,32 @@ fn build_project() -> Result<Vec<PathBuf>> {
     }
     let output = String::from_utf8_lossy(&output.stdout);
     let files: Vec<PathBuf> = output.lines().filter_map(executable_of).collect();
-    match files.is_empty() {
-        true => Err("there is no program in this project".into()),
-        false => Ok(files),
+    if files.is_empty() {
+        return Err(format!("{shown}: there is no program in this project"));
     }
+    // Such as the kernel, in the project of ZeroOS.
+    for file in &files {
+        let content = fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
+        if !is_program(&content) {
+            let name = file.file_name().unwrap_or_default().display();
+            return Err(format!(
+                "{shown} is not the folder of a program for ZeroOS: what it builds, \"{name}\", cannot be \
+                 run on the board as one. Nothing has been sent. Go to the folder of the program, and do it \
+                 again. If it is this one, {NEEDS_OPTIONS}"
+            ));
+        }
+    }
+    Ok(files)
+}
+
+const NEEDS_OPTIONS: &str = "it has been built without the options in .cargo/config.toml: compare it with \
+                             that of a new project";
+
+/// Whether it has been built to be where the kernel puts programs.
+fn is_program(content: &[u8]) -> bool {
+    let start = content.get(24..32).and_then(|start| start.try_into().ok());
+    content.starts_with(b"\x7FELF")
+        && start.is_some_and(|start| u64::from_le_bytes(start) >= PROGRAM_START)
 }
 
 /// The executable in a message of Cargo, which is a line of JSON, if it is about one.
@@ -431,14 +465,10 @@ fn read_program(path: &Path) -> Result<(String, Vec<u8>)> {
     let name = name.filter(|name| update::is_program_name(name));
     let name = name.ok_or_else(|| format!("{shown}: not a valid name for a program"))?;
     let content = read(path)?;
-    let start = content.get(24..32).and_then(|start| start.try_into().ok());
-    let is_right = content.starts_with(b"\x7FELF")
-        && start.is_some_and(|start| u64::from_le_bytes(start) >= PROGRAM_START);
-    match is_right {
+    match is_program(&content) {
         true => Ok((name.into(), content)),
         false => Err(format!(
-            "{shown}: it is not a program for ZeroOS. If it is, it has been built without the options \
-             in .cargo/config.toml: compare it with that of a new project"
+            "{shown}: it is not a program for ZeroOS. If it is, {NEEDS_OPTIONS}"
         )),
     }
 }

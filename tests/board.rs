@@ -12,9 +12,11 @@ mod update;
 
 use std::{
     collections::HashMap,
-    env, fs,
+    env,
+    fs::{self, Permissions},
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Arc, Mutex},
@@ -300,6 +302,42 @@ fn what_is_not_a_program_is_not_sent() {
         );
     }
     assert!(board.orders().is_empty());
+}
+
+#[test]
+fn a_folder_without_a_program_is_told() {
+    let home = Home::new("folder");
+    let board = Board::start("the key");
+    home.write(".config/zeroos/update.key", "the key");
+    let install = || {
+        let mut command = home.command(&["install", "--board", &board.name]);
+        let path = env::var("PATH").unwrap();
+        command.env("PATH", format!("{}:{path}", home.0.display()));
+        let output = command.output().unwrap();
+        (
+            output.status.success(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let (is_done, text) = install();
+    assert!(!is_done && text.contains("it has no Cargo.toml"), "{text}");
+
+    // The kernel, which does not go where the programs do. Cargo is a made-up one.
+    home.write("Cargo.toml", "");
+    home.write("kernel", program(0x8_0000));
+    let message = format!("{{\"executable\":\"{}/kernel\"}}", home.0.display());
+    home.write("cargo", format!("#!/bin/sh\necho '{message}'\n"));
+    let cargo = home.0.join("cargo");
+    fs::set_permissions(cargo, Permissions::from_mode(0o755)).unwrap();
+    let (is_done, text) = install();
+    let expected = "is not the folder of a program for ZeroOS: what it builds, \"kernel\"";
+    assert!(!is_done && text.contains(expected), "{text}");
+    assert!(board.orders().is_empty());
+
+    home.write("kernel", program(START));
+    let (is_done, text) = install();
+    assert!(is_done, "{text}");
+    assert!(!board.orders().is_empty());
 }
 
 #[test]
