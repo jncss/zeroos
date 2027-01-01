@@ -42,7 +42,7 @@ Nothing has to be set up for the names that end in `.local`: whoever looks for o
 network, and the board answers (mDNS). Windows, macOS, iOS, recent Android versions and most Linux
 distributions know how to do it; on Linux it takes Avahi, or systemd-resolved with mDNS turned on.
 Browsers installed with Flatpak cannot use Avahi: if they do not find the name, use the address. The
-board itself does not look for these names: the programs that connect to another device of the
+board itself does not look for these names, except its own: the programs that connect to another device of the
 network need its address.
 
 The board only answers on the port of the [administration page](administration.md), 88, and on

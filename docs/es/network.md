@@ -42,7 +42,7 @@ Para los nombres que terminan en `.local` no hay que preparar nada: quien busca 
 la red, y la placa responde (mDNS). Saben hacerlo Windows, macOS, iOS, las versiones recientes de
 Android y la mayoría de distribuciones de Linux; en Linux hace falta Avahi, o systemd-resolved con mDNS
 activado. Los navegadores instalados con Flatpak no pueden usar Avahi: si no encuentran el nombre, usa la
-dirección. La placa, en cambio, no busca estos nombres: los programas que se conectan a otro aparato de
+dirección. La placa, en cambio, no busca estos nombres, salvo el suyo: los programas que se conectan a otro aparato de
 la red necesitan su dirección.
 
 La placa solo responde en el puerto de la [página de administración](administration.md), el 88, y en

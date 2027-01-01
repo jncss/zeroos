@@ -100,6 +100,9 @@ pub fn resolve(name: String) -> Result<Ipv4Addr, Error> {
     if !dns::is_name(&name) {
         return Err(Error::Invalid);
     }
+    if with_host(|host| host.is_own_name(&name)) == Some(true) {
+        return Ok(Ipv4Addr::LOCALHOST);
+    }
     let id = new_id();
     with_host(|host| host.search(id, name)).ok_or(Error::Unreachable)??;
     // The search has its own time limit.

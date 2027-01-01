@@ -164,6 +164,9 @@ And, to use the network:
 board loses the Wi-Fi, the connections are lost: they give `Error::Lost`, and new ones have to
 be opened after `net::wait`. Nothing of this is encrypted: what is sent can be seen on the way.
 
+The programs of the same board can also connect to each other, with the address `localhost` or the name of the
+board: what they send does not go out through the Wi-Fi, but the board has to be connected to it.
+
 For `https` addresses, which are those of nearly all the services on the internet, and also for `http` ones:
 
     use programs::http::Request;
@@ -257,7 +260,8 @@ MQTT. It needs a server on the network, such as Mosquitto:
     client.subscribe("kitchen/light/set")?;
     while let Some(message) = client.receive(1000)? { /* message.topic, message.text() */ }
 
-Give the address of the server: names ending in `.local` are not looked up. Each program needs a
+Give the address of the server: names ending in `.local` are not looked up, except that of the
+board itself. Each program needs a
 different name, or the server closes the connection of the other one. `receive` waits for 1000 ms here,
 and also tells the server that the program is still there: use it instead of `sleep_ms`, so that
 no more than a minute goes by without it. With `farewell`, the server publishes a message if the program

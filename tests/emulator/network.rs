@@ -1,7 +1,7 @@
 //! What needs a network: programs that use it, and the computer managing the board with
 //! `build/zboard`.
 
-use crate::{Board, Check, KERNEL, copy, new_card, read, router::Router};
+use crate::{Board, Check, KERNEL, build_outside, copy, new_card, read, router::Router};
 use std::{
     fs,
     io::{Read, Write},
@@ -19,6 +19,50 @@ pub const NAME: &str = "net.hostname=zeroos-emulator\n";
 const KEY: &str = "00112233445566778899aabbccddeeff";
 pub const ADMIN: u16 = 88;
 
+/// A program that uses the examples "server" and "web", which are running on the same board.
+const INSIDE: &str = r#"
+#![no_std]
+#![no_main]
+extern crate alloc;
+use alloc::vec::Vec;
+use programs::{Error, http::Request, net::Connection, println, sleep_ms};
+
+programs::program!(main);
+
+fn main() -> Result<(), Error> {
+    // Until the board has its name, and the others are listening.
+    while Connection::open("zeroos-emulator.local", 8081).is_err()
+        || Connection::open("localhost", 8080).is_err()
+    {
+        sleep_ms(100);
+    }
+    let sent: Vec<u8> = (0..300_000_u32).map(|number| (number * 7 >> 3) as u8).collect();
+    for name in ["localhost", "127.0.0.1", "192.168.77.50", "zeroos-emulator.local"] {
+        let mut connection = Connection::open(name, 8081)?;
+        let (address, _) = connection.remote()?;
+        // It says hello first.
+        let mut hello = [0; 28];
+        let count = connection.receive(&mut hello)?;
+        assert!(hello[..count].ends_with(b"everything.\n"));
+        let mut back: Vec<u8> = Vec::new();
+        for part in sent.chunks(4096) {
+            connection.send(part)?;
+            let mut buffer = [0; 4096];
+            let end = back.len() + part.len();
+            while back.len() < end {
+                let count = connection.receive(&mut buffer)?;
+                back.extend(&buffer[..count]);
+            }
+        }
+        assert!(back == sent);
+        let answer = Request::get(&alloc::format!("http://{name}:8080/")).send()?;
+        println!("{name}: {} bytes back from {address}, and the web says {}", back.len(), answer.status);
+    }
+    println!("nobody at 8084: {:?}", Connection::open("localhost", 8084).err().ok_or(Error::Invalid)?);
+    Ok(())
+}
+"#;
+
 pub fn programs(directory: &str) -> Check {
     let site = serve(|mut visitor| {
         let request = read_head(&mut visitor);
@@ -27,7 +71,8 @@ pub fn programs(directory: &str) -> Check {
         let _ = write!(visitor, "HTTP/1.0 {code}\r\n\r\n{}", "x".repeat(100_000));
     });
     let router = Router::start(&[8080, 8081, 8083, ADMIN], &[(80, site)]);
-    let settings = "programs.startup=client,web,server,offline\nprograms.no-network=offline\n";
+    let settings =
+        "programs.startup=client,web,server,offline,inside\nprograms.no-network=offline\n";
     let card = new_card(directory, &format!("{NAME}{settings}"));
     for (name, file) in [
         ("client", "client"),
@@ -38,6 +83,9 @@ pub fn programs(directory: &str) -> Check {
         let file = format!("build/examples/{file}.elf");
         copy(&card, &file, &format!("programs/{name}.elf"));
     }
+    let inside = format!("{directory}/inside.elf");
+    fs::write(&inside, build_outside("inside", Some(INSIDE))?).unwrap();
+    copy(&card, &inside, "programs/inside.elf");
     let mut board = Board::start_with_network(directory, &card, &router);
     board.wait(
         20,
@@ -50,6 +98,18 @@ pub fn programs(directory: &str) -> Check {
     board.wait(20, "offline |", "the program is not allowed to use it")?;
     board.wait(20, "web |", "Waiting for visits")?;
     board.wait(20, "server |", "Waiting for connections")?;
+
+    // Each one from another program of the same board.
+    for name in [
+        "localhost",
+        "127.0.0.1",
+        "192.168.77.50",
+        "zeroos-emulator.local",
+    ] {
+        let text = format!("{name}: 300000 bytes back from 192.168.77.50, and the web says 200");
+        board.wait(20, "inside |", &text)?;
+    }
+    board.wait(20, "inside |", "nobody at 8084: Refused")?;
 
     let web = router.address(8080);
     expect_in(&get(&web, "GET", "/")?, "The count is 0")?;

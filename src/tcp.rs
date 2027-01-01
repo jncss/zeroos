@@ -860,7 +860,8 @@ impl Connections {
         }
         let number = (self.random)();
         let mut port = FIRST_FREE_PORT | number as u16;
-        while self.owned.iter().any(|owned| owned.connection.port == port) {
+        // With that of the other end, a connection with the board itself would be its own other end.
+        while port == remote.1 || self.owned.iter().any(|owned| owned.connection.port == port) {
             port = FIRST_FREE_PORT | port.wrapping_add(1);
         }
         self.owned.push(Owned {

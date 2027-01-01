@@ -165,6 +165,9 @@ I, per fer servir la xarxa:
 perd la Wi-Fi, les connexions es perden: donen `Error::Lost`, i se n'han d'obrir de noves
 després de `net::wait`. Res d'això no va xifrat: el que s'envia es pot veure pel camí.
 
+Els programes de la mateixa placa també es poden connectar entre ells, amb l'adreça `localhost` o el nom de
+la placa: el que s'envien no surt per la Wi-Fi, però la placa hi ha d'estar connectada.
+
 Per a les adreces `https`, que són les de gairebé tots els serveis d'internet, i també per a les `http`:
 
     use programs::http::Request;
@@ -254,7 +257,8 @@ servidor a la xarxa, com Mosquitto:
     client.subscribe("kitchen/light/set")?;
     while let Some(message) = client.receive(1000)? { /* message.topic, message.text() */ }
 
-Posa l'adreça del servidor: els noms acabats en `.local` no es busquen. Cada programa necessita un nom
+Posa l'adreça del servidor: els noms acabats en `.local` no es busquen, tret del de la mateixa
+placa. Cada programa necessita un nom
 diferent, o el servidor tanca la connexió de l'altre. Aquí `receive` espera 1000 ms, i també fa saber al
 servidor que el programa encara hi és: fes-lo servir en lloc de `sleep_ms`, perquè no passi més d'un
 minut sense cridar-lo. Amb `farewell`, el servidor publica un missatge si el programa falla o es

@@ -217,6 +217,64 @@ fn closed_ports_refuse_and_nobody_is_waited_for_forever() {
 }
 
 #[test]
+fn a_board_connects_to_itself() {
+    let mut cable = Cable::new([board(1, 1, "one"), board(2, 2, "two")], 0);
+    assert!(cable.wait(30_000, |cable| cable.boards[0].name().is_some()));
+    for name in ["localhost", "one.local", "ONE.local"] {
+        assert!(cable.boards[0].is_own_name(name), "{name}");
+    }
+    assert!(!cable.boards[0].is_own_name("two.local"));
+    cable.boards[0].listen(LISTENER, WEB);
+    let remotes = [address(1), Ipv4Addr::LOCALHOST];
+    for (remote, client) in remotes.into_iter().zip([300, 302]) {
+        let server = client + 1;
+        let board = &mut cable.boards[0];
+        board.open(client, (remote, WEB)).unwrap();
+        assert!(cable.wait(5_000, |cable| cable.boards[0].take(LISTENER, server)));
+        let sent = [cable.random.bytes(500_000), cable.random.bytes(300_000)];
+        let (mut written, mut received) = ([0; 2], [vec![], vec![]]);
+        let mut turns = 0;
+        let is_done = cable.wait(1_000_000, |cable| {
+            turns += 1;
+            for (index, id) in [client, server].into_iter().enumerate() {
+                let connection = cable.boards[0].owned(id).unwrap();
+                assert_eq!(connection.remote().0, address(1));
+                let left = &sent[index][written[index]..];
+                let size = left.len().min(connection.room());
+                connection.write(&left[..size]);
+                written[index] += size;
+                let size = connection.received().len();
+                received[1 - index].extend(connection.read(size));
+            }
+            // Nothing goes out.
+            assert!(cable.frames.iter().all(|(.., frame)| frame[23] != 6));
+            (0..2).all(|index| received[index].len() == sent[index].len())
+        });
+        // A program can leave 16 KiB each time, and nothing has to wait for more than that.
+        assert!(is_done && received == sent && turns < 50, "{turns}");
+
+        cable.boards[0].release(client);
+        let is_finished = |cable: &mut Cable| cable.boards[0].owned(server).unwrap().is_finished();
+        assert!(cable.wait(5_000, is_finished));
+        cable.boards[0].release(server);
+        cable.wait(5_000, |_| false);
+    }
+
+    // Where nobody listens, not even the connection itself.
+    for port in [WEB + 1, 50_000] {
+        for id in 200..300 {
+            cable.boards[0].open(id, (address(1), port)).unwrap();
+            let was_refused = |cable: &mut Cable| cable.boards[0].owned(id).unwrap().was_refused();
+            assert!(cable.wait(5_000, was_refused));
+            cable.boards[0].release(id);
+        }
+    }
+    // Somebody else cannot pass for the board.
+    assert!(cable.wait(30_000, |cable| cable.boards[1].address().is_some()));
+    assert!(!cable.boards[0].has_pending(LISTENER));
+}
+
+#[test]
 fn boards_do_not_share_address_nor_name() {
     let mut cable = Cable::new([board(1, 1, "zeroos"), board(2, 2, "zeroos")], 0);
     let has_names = |cable: &mut Cable| cable.boards.iter().all(|board| board.name().is_some());

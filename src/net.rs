@@ -286,16 +286,18 @@ impl Host {
         self.connections.has_pending(listener)
     }
 
-    /// Opens a TCP connection, which will be called `id`: it must not be in use.
+    /// Opens a TCP connection, which will be called `id`: it must not be in use. It can also be to a
+    /// port of the board itself.
     pub fn open(&mut self, id: u64, remote: (Ipv4Addr, u16)) -> Result<(), Refusal> {
         let config = self.config().ok_or(Refusal::Unreachable)?;
-        let (address, _) = remote;
-        let is_reachable =
-            is_host(address) && address != config.address && config.next_hop(address).is_some();
-        if !is_reachable {
+        let (mut address, port) = remote;
+        if address.is_loopback() {
+            address = config.address;
+        }
+        if !is_host(address) || config.next_hop(address).is_none() {
             return Err(Refusal::Unreachable);
         }
-        let is_opening = self.connections.open(id, remote);
+        let is_opening = self.connections.open(id, (address, port));
         is_opening.then_some(()).ok_or(Refusal::TooMany)
     }
 
@@ -408,6 +410,14 @@ impl Host {
         let Some(config) = self.config() else {
             return;
         };
+        if destination == config.address {
+            // The other end is here too: nothing has to go out. What is answered is the end of a
+            // connection that does not exist, which has no answer.
+            if let Some(answer) = self.connections.receive(destination, &segment, now) {
+                self.send_segment(destination, answer, now);
+            }
+            return;
+        }
         let sum = transport_checksum(PROTOCOL_TCP, config.address, destination, &segment);
         segment[tcp::CHECKSUM].copy_from_slice(&sum.to_be_bytes());
         let packet = ipv4(PROTOCOL_TCP, config.address, destination, &segment);
@@ -547,6 +557,12 @@ impl Host {
     /// Name by which the board can be reached, once it is known that nobody else has it.
     pub fn name(&self) -> Option<String> {
         self.responder.as_ref()?.name()
+    }
+
+    /// Whether a name is that of the board itself.
+    pub fn is_own_name(&self, name: &str) -> bool {
+        let is_same = |own: &str| own.eq_ignore_ascii_case(name);
+        is_same("localhost") || self.name().is_some_and(|own| is_same(&own))
     }
 
     /// The address in use, with those of the network.
