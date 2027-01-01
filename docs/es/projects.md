@@ -6,7 +6,8 @@ Para hacer programas no hace falta el proyecto de ZeroOS: cada uno puede estar e
 compilarse, enviarse y arrancarse en la placa desde VSCode. La placa ya tiene que estar en la red, con una
 `update.key` en la configuración: véase [Desde el ordenador](computer.md#actualizar).
 
-Esto es para los programas en Rust. Los que son en Go se hacen con [zeroos-go](https://github.com/jncss/zeroos-go/blob/main/README.es.md).
+Esto es para los programas en Rust. Para los que son en Go, véase
+[la misma guía en zeroos-go](https://github.com/jncss/zeroos-go/blob/main/docs/es/projects.md).
 
 ## Una sola vez en cada ordenador
 
