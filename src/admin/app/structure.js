@@ -16,24 +16,33 @@ const checkbox = (text, hint) => {
   const input = h('input', { type: 'checkbox' });
   return { input, element: h('label', { class: 'field' }, h('span', { class: 'row' }, input, text), hint && h('span', { class: 'hint' }, hint)) };
 };
-/** Some lines that are all alike, and a button to have another one. Each `make` gives its elements and how to `read` them. */
-function lines(title, more, make) {
-  const list = h('div', { class: 'form' }), all = [];
+/**
+ * Some lines that are all alike, and a button to have another one. Each `make` gives its elements and how to `read` them,
+ * and is told what those before have. So is `onchange`, with all of them.
+ */
+function lines(title, more, make, onchange = () => {}) {
+  const list = h('div', { class: 'form lines' }), all = [];
+  const read = () => all.map((line) => line.read());
+  const tell = () => onchange(read());
   const add = () => {
-    const line = make(all.length);
-    const element = h('div', { class: 'row' }, line.elements, all.length > 0 && iconButton('Remove it', 'close', () => { all.splice(all.indexOf(line), 1); element.remove(); }));
+    const line = make(read());
+    // It is only seen if there is more than one line.
+    const remove = iconButton('Remove it', 'close', () => { all.splice(all.indexOf(line), 1); element.remove(); tell(); });
+    const element = h('div', { class: 'row' }, line.elements, remove);
     all.push(line);
     list.append(element);
+    tell();
   };
+  list.addEventListener('change', tell);
   add();
-  return { element: h('div', { class: 'field' }, title, list, h('div', {}, button(more, 'plus', add))), read: () => all.map((line) => line.read()) };
+  return { element: h('div', { class: 'field' }, title, list, h('div', {}, button(more, 'plus', add))), read };
 }
 
 async function newTable(change) {
   const name = nameInput();
-  const fields = lines('Key', 'Another field', (at) => {
-    const input = nameInput({ value: at ? '' : 'id', placeholder: 'Name', 'aria-label': 'Name of the field' });
-    const type = typeChooser(at ? 3 : 'serial', [['serial', 'numbered by itself']]);
+  const fields = lines('Key', 'Another field', ({ length }) => {
+    const input = nameInput({ value: length ? '' : 'id', placeholder: 'Name', 'aria-label': 'Name of the field' });
+    const type = typeChooser(length ? 3 : 'serial', [['serial', 'numbered by itself']]);
     return { elements: [input, type], read: () => ({ name: input.value.trim(), ...(type.value === 'serial' ? { kind: 'int', serial: true } : TYPES[type.value]) }) };
   });
   const isMade = await dialog({
@@ -67,27 +76,32 @@ async function newField(change) {
 }
 
 async function newIndex({ info }, change) {
-  const name = h('input', { autocomplete: 'off', spellcheck: 'false', placeholder: 'Like its fields' });
+  const name = nameInput();
+  let proposed = '';
   const unique = checkbox('Without repeated values', 'Nulls can always be repeated');
   // The key already is an index: the other fields are suggested first.
   const isFirstInKey = ({ name }) => name === info.key[0].name;
   const suggested = [...info.fields.filter((field) => !isFirstInKey(field)), ...info.fields.filter(isFirstInKey)];
-  const fields = lines('Fields', 'Another field', (at) => {
-    const field = chooser(info.fields.map(({ name }, i) => [i, name]), info.fields.indexOf(suggested[at % suggested.length]), { 'aria-label': 'Field' });
-    const order = h('select', { 'aria-label': 'Order' });
-    const draw = () => order.replaceChildren(...[['', 'ascending'], ['d', 'descending'], ...(info.fields[field.value].kind === 'text' ? [['s', 'ascending, A = a = à'], ['ds', 'descending, A = a = à']] : [])]
-      .map(([key, text]) => h('option', { value: key }, text)));
+  const fields = lines('Fields', 'Another field', (before) => {
+    const next = suggested.find(({ name }) => !before.some((other) => other.name === name)) ?? suggested[0];
+    const field = chooser(info.fields.map(({ name }, i) => [i, name]), info.fields.indexOf(next), { 'aria-label': 'Field' });
+    const descending = checkbox('largest first'), simplified = checkbox('ignoring case and accents');
+    const isText = () => info.fields[field.value].kind === 'text';
+    const draw = () => simplified.element.classList.toggle('hidden', !isText());
     field.addEventListener('change', draw);
     draw();
-    return { elements: [field, order], read: () => ({ name: info.fields[field.value].name, descending: order.value.includes('d'), simplified: order.value.includes('s') }) };
+    return {
+      elements: [h('div', { class: 'grow' }, field, h('div', { class: 'options' }, descending.element, simplified.element))],
+      read: () => ({ name: info.fields[field.value].name, descending: descending.input.checked, simplified: isText() && simplified.input.checked }),
+    };
+  }, (chosen) => {
+    // Unless another one has been written.
+    if (name.value === proposed) name.value = proposed = chosen.map(({ name }) => name).join('_');
   });
   const isAdded = await dialog({
     title: 'New index', accept: 'Add', content: [fields.element, unique.element, h('label', { class: 'field' }, 'Name', name),
       h('p', { class: 'muted small' }, 'All the records are read to make it. Meanwhile, the programs that use the database wait.')],
-    onsubmit() {
-      const chosen = fields.read();
-      return change({ change: 'add-index', name: name.value.trim() || chosen.map(({ name }) => name).join('_'), unique: unique.input.checked, fields: chosen });
-    },
+    onsubmit: () => change({ change: 'add-index', name: name.value.trim(), unique: unique.input.checked, fields: fields.read() }),
   });
   if (isAdded) toast('Index added');
 }
@@ -128,7 +142,7 @@ function structureOf(place, change) {
   const marksOf = (field) => [
     isKey(field) && 'key', field.serial && `numbered by itself, the last one is ${info.serial}`, field.nullable && 'can be null',
     field.refers && `refers to ${field.refers}${field.cascade ? ', and is removed with it' : ''}`].filter(Boolean).join(' · ');
-  const orderText = (fields) => fields.map(({ name, descending, simplified }) => `${name}${descending ? ', descending' : ''}${simplified ? ', A = a = à' : ''}`).join(' + ');
+  const orderText = (fields) => fields.map(({ name, descending, simplified }) => `${name}${descending ? ', largest first' : ''}${simplified ? ', ignoring case and accents' : ''}`).join(' + ');
   const remove = async (what, text, request, done) => {
     if (await ask(`Remove the ${what}?`, text, 'Remove', 'danger')) await attempt(() => change(request), done);
   };

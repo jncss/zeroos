@@ -105,6 +105,10 @@ input, textarea, select { font: inherit; font-weight: 400; color: var(--text); b
 input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
 input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); vertical-align: middle; }
 select { height: 41px; }
+.lines > .row { align-items: flex-start; }
+.lines > :only-child > button { display: none; }
+.options { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 2px 0; }
+.options .field { font-weight: 400; cursor: pointer; }
 input.mono { font-family: var(--mono); }
 textarea { font-family: var(--mono); font-size: 12.5px; line-height: 1.6; resize: vertical; tab-size: 4; }
 .code { position: relative; display: grid; }

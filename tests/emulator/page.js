@@ -418,7 +418,7 @@ globalThis.steps = (() => {
       const field = (name) => until(`the field "${name}"`, () => all('label', inDialog() ?? document.head).find((label) => label.firstChild.textContent.startsWith(name))?.querySelector('input, select, textarea'));
       const choose = (select, name) => {
         select.value = [...select.options].find((option) => option.text === name).value;
-        select.dispatchEvent(new Event('change'));
+        select.dispatchEvent(new Event('change', { bubbles: true }));
       };
       const rename = async (old, name, where = () => row(old)) => {
         await press('Rename', where);
@@ -486,15 +486,18 @@ globalThis.steps = (() => {
 
       await press('Add index');
       choose(await labelled('Field'), 'name');
-      choose(await labelled('Order'), 'descending, A = a = à');
+      (await field('largest first')).click();
+      (await field('ignoring case and accents')).click();
       await press('Another field', inDialog);
       choose(inDialog().querySelectorAll('[aria-label="Field"]')[1], 'id');
+      if (all('label', inDialog()).filter((label) => label.textContent.startsWith('ignoring')).length !== 1) throw new Error('numbers can ignore case');
+      if ((await field('Name')).value !== 'name_id') throw new Error(`the name is ${(await field('Name')).value}`);
       (await field('Without repeated values')).click();
       await press('Add', inDialog);
       await told('Index added');
       await until('the index', () => row('name_id'));
       await rename('name_id', 'both');
-      if (!row('both').innerText.includes('name, descending, A = a = à + id')) throw new Error(`the index is ${row('both').innerText}`);
+      if (!row('both').innerText.includes('name, largest first, ignoring case and accents + id')) throw new Error(`the index is ${row('both').innerText}`);
       await remove('both', 'both has been removed');
       await press('Remove', () => all('.part')[1] && [...all('tr', all('.part')[1])].find((row) => row.cells[0].innerText === 'city'));
       await press('Remove', inDialog);
