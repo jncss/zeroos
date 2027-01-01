@@ -13,7 +13,6 @@ stands power cuts, hangs and bad updates.
 | 3  | [PWM and SPI](#3-pwm-and-spi)                           | More devices                | Medium |
 | 4  | [HTTPS for the programs](#4-https-for-the-programs)     | Services on the internet    | Large  |
 | 5  | [Permissions for each program](#5-permissions-for-each-program) | Security            | Medium |
-| 6  | [Watching the size of the kernel](#6-watching-the-size-of-the-kernel) | Room to grow | Small  |
 
 They are in the order in which I would do them. The first one protects everything else. HTTPS is the
 one that opens the most doors, but also the longest.
@@ -59,13 +58,6 @@ the kernel would not grow.
 Any program can use the network and the pins, and read almost the whole card, except the settings
 and `system`. The section "Programs" of the page could have a choice for each one: network, pins, files
 of others. It matters more the day programs written by others are run.
-
-## Maintenance
-
-### 6. Watching the size of the kernel
-
-It takes up 770 KiB of the 1 MiB reserved for it on the card. There is room, but it should be known
-before it runs out: `make` could show the size, and warn from 900 KiB on.
 
 ## Not checked on a real board yet
 

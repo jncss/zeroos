@@ -4,6 +4,10 @@ IMG     := build/kernel8.img
 # The same kernel as it goes on the card: it takes up 1 MiB, so that a larger one can be
 # written later in its place.
 SLOT    := build/kernel-slot.img
+# The size of that place, in bytes, the same as MAX_SIZE in src/update.rs, and the size from
+# which it is time to think about it.
+KERNEL_MAX  := 1048576
+KERNEL_WARN := 921600
 NAMES   := $(basename $(notdir $(wildcard programs/src/bin/*.rs)))
 PROGRAMS := $(NAMES:%=build/programs/%.elf)
 # On the card, they are in a directory of their own, where they are not started. Those chosen with
@@ -37,9 +41,9 @@ KEY     := update.key
 # The board to talk to, by name or address. For another one: make logs BOARD=192.168.1.50
 BOARD   ?= zeroos.local
 
-.PHONY: all qemu test sdcard update settings programs files watch logs restart key objdump timezones clean FORCE
+.PHONY: all size qemu test sdcard update settings programs files watch logs restart key objdump timezones clean FORCE
 
-all: $(IMG) $(PROGRAMS) $(ALL_EXAMPLES)
+all: $(IMG) $(PROGRAMS) $(ALL_EXAMPLES) size
 
 # Cargo already knows what needs rebuilding; that is why it always runs.
 $(ELF) $(NAMES:%=$(TARGET)/%) $(EXAMPLE_NAMES:%=$(TARGET)/%) &: FORCE
@@ -49,9 +53,19 @@ $(IMG): $(ELF)
 	@mkdir -p $(@D)
 	$(LLVM)/llvm-objcopy --strip-all -O binary $< $@
 
-$(SLOT): $(IMG)
+# Shows how much of its place on the card the kernel takes up. A larger one goes no further.
+size: $(IMG)
+	@size=$$(stat -c %s $<); \
+	echo "the kernel takes up $$(((size + 1023) / 1024)) KiB of $$(($(KERNEL_MAX) / 1024))"; \
+	if [ $$size -gt $(KERNEL_MAX) ]; then \
+		echo "error: the kernel does not fit in its place on the card" >&2; exit 1; \
+	elif [ $$size -ge $(KERNEL_WARN) ]; then \
+		echo "warning: only $$((($(KERNEL_MAX) - size) / 1024)) KiB are left for the kernel" >&2; \
+	fi
+
+$(SLOT): $(IMG) | size
 	cp $< $@
-	truncate -s %1M $@
+	truncate -s $(KERNEL_MAX) $@
 
 # The programs that the kernel runs, without the debug information.
 build/programs/%.elf: $(TARGET)/%
@@ -141,7 +155,7 @@ files_FILES    = build/files $(if $(GET),get $(GET))$(if $(SEND),send $(SEND))$(
 programs_FILES = $(if $(START),start $(START))$(if $(STOP),stop $(STOP))$(if $(RESTART),restart $(RESTART))$(if $(REMOVE),remove $(REMOVE))
 
 # Sends the kernel, the programs and the examples to a board through the network: make update
-update: $(IMG) $(PROGRAMS) $(ALL_EXAMPLES) $(CHOSEN)
+update: size $(IMG) $(PROGRAMS) $(ALL_EXAMPLES) $(CHOSEN)
 # Sends the settings that are in build/sdcard: make settings
 # Brings the log of a board to build/logs: make logs
 # Shows how the programs of a board are: make programs. It also starts them or

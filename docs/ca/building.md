@@ -20,6 +20,9 @@
 | `make timezones` | Actualitza les regles de les zones horàries                                |
 | `make clean`     | Esborra tot el compilat, també `build/sdcard` amb la teva configuració     |
 
+`make` també mostra quant ocupa el kernel de l'1 MiB que té a la targeta. A partir de 900 KiB avisa, i
+un kernel que no hi cap ni s'envia ni es posa en cap targeta.
+
 `make qemu` crea una targeta de prova, `build/sd.img`, i per això necessita `sfdisk`, `mkfs.fat`
 (paquet dosfstools) i `mcopy` (paquet mtools). Sense escriptori, afegeix-hi `QEMU_DISPLAY=none`.
 L'emulador no té el xip Wi-Fi, i hi surt `the chip does not answer`: allà no hi ha xarxa.

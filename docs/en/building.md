@@ -20,6 +20,9 @@
 | `make timezones` | Updates the rules of the time zones                                        |
 | `make clean`     | Removes everything built, including `build/sdcard` with your settings      |
 
+`make` also shows how much the kernel takes up of the 1 MiB that it has on the card. From 900 KiB on it
+warns, and a kernel that does not fit is neither sent nor put on a card.
+
 `make qemu` creates a test card, `build/sd.img`, and for that it needs `sfdisk`, `mkfs.fat`
 (dosfstools package) and `mcopy` (mtools package). Without a desktop, add `QEMU_DISPLAY=none`. The
 emulator does not have the Wi-Fi chip, and shows `the chip does not answer`: there is no network

@@ -12,7 +12,8 @@
 use crate::crypto;
 use alloc::{format, string::String, vec::Vec};
 
-/// Largest file. For the kernel, it is what is set aside for it on the card.
+/// Largest file. For the kernel, it is what is set aside for it on the card
+/// (also in the `Makefile`).
 pub const MAX_SIZE: usize = 1 << 20;
 
 /// How much of a file is read at once.
