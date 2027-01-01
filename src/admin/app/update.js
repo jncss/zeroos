@@ -1,3 +1,6 @@
+/** As in src/update.rs. */
+const KERNEL_SIZE = 1.5 * 1024 * 1024;
+
 function update(view) {
   view.subtitle('The kernel and the programs');
   const state = h('div', {});
@@ -10,7 +13,7 @@ function update(view) {
     if (!await ask('Update the board?', `This installs ${what}. ${kernel ? 'The board restarts to try out the new kernel and, if this page cannot connect again, goes back to the previous one after 3 minutes.' : 'Those that are running start again.'}`, 'Update')) return;
     await attempt(async () => {
       if (kernel) {
-        if (kernel.size > WHOLE) throw new Error('A kernel cannot take up more than 1 MiB');
+        if (kernel.size > KERNEL_SIZE) throw new Error(`A kernel cannot take up more than ${size(KERNEL_SIZE)}`);
         const message = progress('Sending the kernel');
         message.set(.4);
         let answer;

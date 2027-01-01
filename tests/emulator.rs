@@ -57,7 +57,7 @@ type Check = Result<(), String>;
 /// A test: its name and what it does with a directory for its files.
 type Test = (&'static str, fn(&str) -> Check);
 
-const TESTS: [Test; 18] = [
+const TESTS: [Test; 19] = [
     ("programs run, fail alone and keep their files", programs),
     (
         "programs made outside the project run, unless they are for another version",
@@ -96,6 +96,10 @@ const TESTS: [Test; 18] = [
     (
         "the computer updates the kernel, and a wrong one does not stay",
         network::kernel,
+    ),
+    (
+        "the places of the kernels grow on an old card, if there is room",
+        network::old_card,
     ),
     (
         "the computer changes the settings, if they work",
@@ -730,7 +734,11 @@ fn turns(directory: &str) -> Check {
     fs::write(&file, build_outside("editor", Some(EDITOR))?).unwrap();
     copy(&card, &file, "programs/editor.elf");
     copy(&card, "build/examples/records.elf", "programs/records.elf");
-    copy(&card, "build/examples/database.elf", "programs/database.elf");
+    copy(
+        &card,
+        "build/examples/database.elf",
+        "programs/database.elf",
+    );
     let mut board = Board::start(directory, "board", Some(&card));
     board.wait(90, "editor |", "alone, everything works")?;
     board.wait(90, "editor |", "100 turns, and none is lost")?;
@@ -1052,6 +1060,11 @@ fn new_card(directory: &str, settings: &str) -> String {
 }
 
 fn copy(card: &str, from: &str, to: &str) {
+    assert!(try_copy(card, from, to), "{to}");
+}
+
+/// Returns `false` if there is no room for it.
+fn try_copy(card: &str, from: &str, to: &str) -> bool {
     let mut command = Command::new("mcopy");
     command.args([
         "-o",
@@ -1060,7 +1073,14 @@ fn copy(card: &str, from: &str, to: &str) {
         from,
         &format!("::/{to}"),
     ]);
-    assert!(command.status().expect("mcopy").success(), "{to}");
+    command.output().expect("mcopy").status.success()
+}
+
+/// Nothing happens if it is not there.
+fn remove(card: &str, path: &str) {
+    let mut command = Command::new("mdel");
+    command.args(["-i", &format!("{card}{PARTITION}"), &format!("::/{path}")]);
+    command.output().expect("mdel");
 }
 
 fn copy_out(card: &str, from: &str, to: &str) {

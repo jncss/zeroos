@@ -464,7 +464,7 @@ fn read_program(path: &Path) -> Result<(String, Vec<u8>)> {
     let name = name.map(|name| name.strip_suffix(".elf").unwrap_or(name));
     let name = name.filter(|name| update::is_program_name(name));
     let name = name.ok_or_else(|| format!("{shown}: not a valid name for a program"))?;
-    let content = read(path)?;
+    let content = read(path, update::MAX_SIZE)?;
     match is_program(&content) {
         true => Ok((name.into(), content)),
         false => Err(format!(
@@ -532,7 +532,7 @@ fn read_programs<'a>(
         let name = Path::new(path).file_name().and_then(|name| name.to_str());
         let name = name.filter(|name| is_valid(name));
         let name = name.ok_or_else(|| format!("{path}: not a valid name for a program"))?;
-        Ok((name, read(path)?))
+        Ok((name, read(path, update::MAX_SIZE)?))
     };
     paths.iter().map(read).collect()
 }
@@ -541,7 +541,7 @@ fn read_programs<'a>(
 /// sources.
 fn update(board: &Board, kernel: &str, files: &[&str]) -> Result<()> {
     // Everything is read before changing anything on the board.
-    let kernel = read(kernel)?;
+    let kernel = read(kernel, update::KERNEL_SIZE)?;
     let mut files = files.splitn(2, |&file| file == "examples");
     let programs = read_programs(files.next().unwrap_or_default(), update::is_program)?;
     let examples = read_programs(files.next().unwrap_or_default(), update::is_example)?;
@@ -1081,13 +1081,14 @@ fn bring_logs(board: &Board, directory: &Path) -> Result<()> {
     Ok(())
 }
 
-fn read(path: impl AsRef<Path>) -> Result<Vec<u8>> {
+fn read(path: impl AsRef<Path>, max_size: usize) -> Result<Vec<u8>> {
     let path = path.as_ref();
     let content = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    if !(1..=update::MAX_SIZE).contains(&content.len()) {
+    if !(1..=max_size).contains(&content.len()) {
         return Err(format!(
-            "{}: it must take up from 1 byte to 1 MiB",
-            path.display()
+            "{}: it must take up from 1 byte to {} KiB",
+            path.display(),
+            max_size >> 10
         ));
     }
     Ok(content)

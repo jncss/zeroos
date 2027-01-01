@@ -1,7 +1,10 @@
 //! What needs a network: programs that use it, and the computer managing the board with
 //! `build/zboard`.
 
-use crate::{Board, Check, KERNEL, build_outside, copy, new_card, read, router::Router};
+use crate::{
+    Board, Check, KERNEL, build_outside, check_card, copy, copy_out, new_card, read, remove,
+    router::Router, try_copy,
+};
 use std::{
     fs,
     io::{Read, Write},
@@ -368,6 +371,86 @@ pub fn kernel(directory: &str) -> Check {
     board.expect("      ", "net", "CONNECTED")?;
     expect_in(&read(&card, "config.txt")?, "kernel=system/kernel-b.img")?;
     board.expect_not("FATAL ")
+}
+
+/// A card from when there was 1 MiB for each kernel.
+pub fn old_card(directory: &str) -> Check {
+    const OLD_SIZE: usize = 1 << 20;
+    const NEW_SIZE: usize = 3 << 19;
+    let router = Router::start(&[ADMIN], &[]);
+    let card = new_card(directory, &format!("{NAME}update.key={KEY}\n"));
+    let file = format!("{directory}/kernel-copy.img");
+    let places = ["system/kernel-a.img", "system/kernel-b.img"];
+    let mut kernel = fs::read(KERNEL).unwrap();
+    kernel.resize(OLD_SIZE, 0);
+    fs::write(&file, &kernel).unwrap();
+    places.iter().for_each(|place| copy(&card, &file, place));
+    // Less than 1 MiB is left free.
+    let filler = format!("{directory}/filler.bin");
+    let fillers = [32, 16, 8, 4, 2, 1].map(|size| (size, format!("filler-{size}.bin")));
+    for (size, name) in &fillers {
+        fs::write(&filler, vec![1; size << 20]).unwrap();
+        try_copy(&card, &filler, name);
+    }
+    let sizes = || {
+        places.map(|place| {
+            copy_out(&card, place, &file);
+            fs::metadata(&file).unwrap().len() as usize
+        })
+    };
+
+    let mut board = Board::start_with_network(directory, &card, &router);
+    let computer = Computer::new(directory, &router);
+    board.wait(20, "net", "name zeroos-emulator.local")?;
+    let said = "connected to the cable of the emulator";
+    let image = format!("{directory}/new.img");
+    let update = |board: &mut Board, new: &str, size: usize| {
+        let mut content = changed(said, new);
+        // What comes after the kernel is not used.
+        content.resize(content.len().max(size), 7);
+        fs::write(&image, content).unwrap();
+        board.during(|_| {}, || computer.zboard(&["update", &image]))
+    };
+    // It fits where the old one was.
+    let answer = update(&mut board, "CONNECTED to the cable of the emulator", 0)?;
+    expect_in(&answer, "kernel: updated")?;
+    if sizes() != [OLD_SIZE; 2] {
+        return Err(format!("without room, the kernels have {:?}", sizes()));
+    }
+    board.wait(10, "trial", "new kernel confirmed")?;
+    // And this one does not, so nothing changes.
+    let large = 1_200_000;
+    match update(&mut board, "Connected to the cable of the emulator", large) {
+        Ok(_) => return Err("there was no room for the kernel".into()),
+        Err(error) => expect_in(&error, "no space left")?,
+    }
+    expect_in(&read(&card, "config.txt")?, "kernel=system/kernel-b.img")?;
+
+    drop(board);
+    check_card(directory, &card)?;
+    fillers.iter().for_each(|(_, name)| remove(&card, name));
+    let mut board = Board::start_with_network(directory, &card, &router);
+    board.wait(20, "net", "name zeroos-emulator.local")?;
+    let mut expected = [OLD_SIZE; 2];
+    for (place, new) in [(0, "Connected"), (1, "cONNECTED")] {
+        let new = format!("{new} to the cable of the emulator");
+        let answer = update(&mut board, &new, large)?;
+        expect_in(&answer, "kernel: updated")?;
+        board.expect("      ", "net", &new)?;
+        board.wait(10, "trial", "new kernel confirmed")?;
+        expected[place] = NEW_SIZE;
+        if sizes() != expected {
+            return Err(format!("the kernels have {:?}", sizes()));
+        }
+    }
+    expect_in(&read(&card, "config.txt")?, "kernel=system/kernel-b.img")?;
+    match update(&mut board, said, NEW_SIZE + 1) {
+        Ok(_) => return Err("a kernel that is too large has been sent".into()),
+        Err(error) => expect_in(&error, "to 1536 KiB")?,
+    }
+    board.expect_not("FATAL ")?;
+    drop(board);
+    check_card(directory, &card)
 }
 
 pub fn settings(directory: &str) -> Check {

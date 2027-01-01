@@ -35,12 +35,16 @@ board, starts again those that were running and those that start with it. Last, 
 and the sources that have changed in the `examples` directory; one that has been moved to `programs` is not changed
 there, unless it is chosen with `EXAMPLES`. All of it takes less than a minute.
 
-The card has two kernels, `system/kernel-a.img` and `system/kernel-b.img`, of 1 MiB each. The
+The card has two kernels, `system/kernel-a.img` and `system/kernel-b.img`, of 1.5 MiB each. The
 new one is always written in the place of the one that is not used, so the board can still
 start if the power is cut. If the new kernel stops, the watchdog of the chip restarts the
 board within 15 seconds with the previous one; if it is not confirmed, the board goes back
 by itself after 3 minutes. If it stops before starting the watchdog, unplug the board and
 plug it in again.
+
+Cards made before 2027-01-02 have 1 MiB for each kernel. The board makes them larger by itself, one
+in each of the next two updates, if there is room on the card. Before it can be sent a kernel of more
+than 1 MiB, it needs one that knows how to do this.
 
 Only whoever has the key can update the board: each update is signed, and cannot be
 repeated. It is not encrypted, but neither the kernel nor the programs have anything secret.

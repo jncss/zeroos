@@ -35,12 +35,16 @@ placa, torna a engegar els que funcionaven i els que s'engeguen amb ella. Al fin
 exemples i els fonts que hagin canviat a la carpeta `examples`; si n'has mogut algun a `programs`,
 allà no es canvia, si no és que el tries amb `EXAMPLES`. En total tarda menys d'un minut.
 
-La targeta té dos kernels, `system/kernel-a.img` i `system/kernel-b.img`, d'1 MiB cadascun.
+La targeta té dos kernels, `system/kernel-a.img` i `system/kernel-b.img`, d'1,5 MiB cadascun.
 El nou s'escriu sempre al lloc del que no es fa servir, de manera que la placa pot arrencar
 encara que es talli el corrent. Si el kernel nou es penja, el watchdog del xip reinicia la
 placa abans de 15 segons amb l'anterior; si no es confirma, la placa hi torna sola al cap de
 3 minuts. Si es penja abans d'activar el watchdog, desendolla la placa i torna-la a
 endollar.
+
+Les targetes fetes abans del 2027-01-02 tenen 1 MiB per a cada kernel. La placa ho amplia sola, un
+dels dos a cada una de les actualitzacions següents, si hi ha lloc a la targeta. Per enviar-li un
+kernel de més d'1 MiB, abans n'ha de tenir un que ho sàpiga fer.
 
 Només pot actualitzar la placa qui tingui la clau: cada actualització va signada i no es pot
 repetir. No va xifrada, però ni el kernel ni els programes tenen res de secret. Com la

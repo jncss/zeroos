@@ -21,7 +21,7 @@
 | `make timezones` | Actualiza las reglas de las zonas horarias                                 |
 | `make clean`     | Borra todo lo compilado, también `build/sdcard` con tu configuración       |
 
-`make` también muestra cuánto ocupa el kernel del 1 MiB que tiene en la tarjeta. A partir de 900 KiB
+`make` también muestra cuánto ocupa el kernel del 1,5 MiB que tiene en la tarjeta. A partir de 1300 KiB
 avisa, y un kernel que no cabe ni se envía ni se pone en ninguna tarjeta.
 
 El núcleo lleva la página de administración comprimida, y para compilarlo hace falta `gzip`.

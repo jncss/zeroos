@@ -25,7 +25,7 @@ use crate::{
     settings::{self, Access, Account},
     socket::{Listener, Socket},
     timer, trial,
-    update::{MAX_SIZE, from_hex, to_hex},
+    update::{KERNEL_SIZE, from_hex, to_hex},
 };
 use agreement::{Agreement, Pair};
 use alloc::{format, string::String, sync::Arc, vec::Vec};
@@ -65,9 +65,9 @@ const MAX_VISITS: usize = 8;
 const IDLE_MS: u64 = 10_000;
 const MAX_REQUEST_MS: u64 = 120_000;
 const MAX_HEAD: usize = 8 << 10;
-/// Largest content, for whoever has signed in and for the others. A file from the computer can have
-/// `MAX_SIZE`.
-const MAX_CONTENT: usize = MAX_SIZE + (4 << 10);
+/// Largest content, for whoever has signed in and for the others. The largest thing
+/// that arrives at once is a kernel.
+const MAX_CONTENT: usize = KERNEL_SIZE + (4 << 10);
 const MAX_LOGIN: usize = 1 << 10;
 
 /// The one of the page, or 0 if there is none.
@@ -339,7 +339,7 @@ impl Server {
         let is_signed = self.computer.is_some() && header(&head, "X-Signature").is_some();
         let limit = match (has_session, is_signed) {
             (true, _) => MAX_CONTENT,
-            (_, true) => MAX_SIZE,
+            (_, true) => KERNEL_SIZE,
             _ => MAX_LOGIN,
         };
         if size > limit {

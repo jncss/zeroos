@@ -21,7 +21,7 @@
 | `make timezones` | Actualitza les regles de les zones horàries                                |
 | `make clean`     | Esborra tot el compilat, també `build/sdcard` amb la teva configuració     |
 
-`make` també mostra quant ocupa el kernel de l'1 MiB que té a la targeta. A partir de 900 KiB avisa, i
+`make` també mostra quant ocupa el kernel de l'1,5 MiB que té a la targeta. A partir de 1300 KiB avisa, i
 un kernel que no hi cap ni s'envia ni es posa en cap targeta.
 
 El nucli porta la pàgina d'administració comprimida, i per compilar-lo cal `gzip`.

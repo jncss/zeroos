@@ -1,13 +1,13 @@
 TARGET  := target/aarch64-unknown-none-softfloat/release
 ELF     := $(TARGET)/zeroos
 IMG     := build/kernel8.img
-# The same kernel as it goes on the card: it takes up 1 MiB, so that a larger one can be
+# The same kernel as it goes on the card: it takes up 1.5 MiB, so that a larger one can be
 # written later in its place.
 SLOT    := build/kernel-slot.img
-# The size of that place, in bytes, the same as MAX_SIZE in src/update.rs, and the size from
-# which it is time to think about it.
-KERNEL_MAX  := 1048576
-KERNEL_WARN := 921600
+# The size of that place, in bytes, the same as KERNEL_SIZE in src/update.rs, and the size from
+# which it is time to think about it. In memory there is a bit less room: see linker.ld.
+KERNEL_MAX  := 1572864
+KERNEL_WARN := 1331200
 # Those of programs/src/bin, if somebody adds them: the project does not have any.
 NAMES   := $(basename $(notdir $(wildcard programs/src/bin/*.rs)))
 PROGRAMS := $(NAMES:%=build/programs/%.elf)

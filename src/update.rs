@@ -12,9 +12,14 @@
 use crate::crypto;
 use alloc::{format, string::String, vec::Vec};
 
-/// Largest file. For the kernel, it is what is set aside for it on the card
-/// (also in the `Makefile`).
+/// Largest file, except for the kernel.
+#[allow(dead_code)] // Only the computer uses it.
 pub const MAX_SIZE: usize = 1 << 20;
+
+/// What is set aside on the card for each of the two kernels (also in the `Makefile` and in
+/// `admin/app/update.js`). There is no more room in memory either: see `linker.ld`. The boards whose
+/// cards have less make it larger by themselves (see `trial`).
+pub const KERNEL_SIZE: usize = 3 << 19;
 
 /// How much of a file is read at once.
 pub const PIECE_SIZE: usize = 256 << 10;

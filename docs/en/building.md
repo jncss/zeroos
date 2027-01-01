@@ -21,7 +21,7 @@
 | `make timezones` | Updates the rules of the time zones                                        |
 | `make clean`     | Removes everything built, including `build/sdcard` with your settings      |
 
-`make` also shows how much the kernel takes up of the 1 MiB that it has on the card. From 900 KiB on it
+`make` also shows how much the kernel takes up of the 1.5 MiB that it has on the card. From 1300 KiB on it
 warns, and a kernel that does not fit is neither sent nor put on a card.
 
 The kernel carries the administration page compressed, which needs `gzip` to build it.

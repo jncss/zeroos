@@ -36,12 +36,16 @@ final escribe los ejemplos y las fuentes que hayan cambiado en la carpeta `examp
 a `programs`, allí no se cambia, a no ser que lo elijas con `EXAMPLES`. En total tarda menos de un
 minuto.
 
-La tarjeta tiene dos kernels, `system/kernel-a.img` y `system/kernel-b.img`, de 1 MiB cada
+La tarjeta tiene dos kernels, `system/kernel-a.img` y `system/kernel-b.img`, de 1,5 MiB cada
 uno. El nuevo se escribe siempre en el lugar del que no se usa, de modo que la placa puede
 arrancar aunque se corte la corriente. Si el kernel nuevo se cuelga, el watchdog del chip
 reinicia la placa antes de 15 segundos con el anterior; si no se confirma, la placa vuelve a
 él sola al cabo de 3 minutos. Si se cuelga antes de activar el watchdog, desenchufa la placa
 y vuelve a enchufarla.
+
+Las tarjetas hechas antes del 2027-01-02 tienen 1 MiB para cada kernel. La placa lo amplía sola, uno
+de los dos en cada una de las actualizaciones siguientes, si hay sitio en la tarjeta. Para enviarle
+un kernel de más de 1 MiB, antes tiene que tener uno que sepa hacerlo.
 
 Solo puede actualizar la placa quien tenga la clave: cada actualización va firmada y no se
 puede repetir. No va cifrada, pero ni el kernel ni los programas tienen nada secreto. Como

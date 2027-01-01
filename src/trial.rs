@@ -12,7 +12,9 @@
 //! after that start, whatever happens, it uses `settings.txt` again. They are written there
 //! when they are confirmed.
 
-use crate::{fat, fatal, lock::Mutex, log, mailbox, restart, sched, settings, timer};
+use crate::{
+    fat, fatal, lock::Mutex, log, mailbox, restart, sched, settings, timer, update::KERNEL_SIZE,
+};
 use alloc::{format, string::String, vec::Vec};
 use core::{
     fmt,
@@ -296,7 +298,8 @@ fn write(image: &[u8]) -> Result<(), Error> {
         crate::kibibytes(image.len())
     );
     let card_error = |error| Error::Kernel(path.into(), error);
-    let size = fat::open(path).map_err(card_error)?.size;
+    let old_size = fat::open(path).map_err(card_error)?.size;
+    let size = old_size.max(KERNEL_SIZE);
     if image.len() > size {
         return Err(Error::TooLarge(size));
     }
@@ -306,6 +309,21 @@ fn write(image: &[u8]) -> Result<(), Error> {
         .map_err(|_| Error::NoMemory)?;
     content.extend_from_slice(image);
     content.resize(size, 0);
+    if old_size < size {
+        // The card was made when kernels had less room.
+        match fat::write(path, &content, None) {
+            Ok(_) => note!(
+                "update",
+                "{path} has {} KiB now, instead of {}",
+                crate::kibibytes(size),
+                crate::kibibytes(old_size)
+            ),
+            // It can wait for another time.
+            Err(fat::Error::Full) if image.len() <= old_size => content.truncate(old_size),
+            Err(error) => return Err(card_error(error)),
+        }
+    }
+    // It also checks what is written.
     fat::replace(path, &content).map_err(card_error)?;
     set_kernel(TRIAL_CONFIG, path)?;
     let elapsed = timer::uptime_ms() - start;
