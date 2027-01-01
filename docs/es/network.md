@@ -78,7 +78,8 @@ habitual](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), y ya in
 cambio de verano. Si no está, vale la hora central europea si el país la usa (para ES, la de
 la península; para Canarias, pon `Atlantic/Canary`); si no, UTC.
 
-La hora no va cifrada: no sirve para nada que dependa de que sea segura. Las reglas de las
+La hora no va cifrada: no sirve para nada que dependa de que sea segura. Las conexiones `https` de los
+programas la usan, para saber si los certificados han [caducado](programs.md). Las reglas de las
 zonas están en `src/timezones.txt`; si un país las cambia, `make timezones` actualiza el
 archivo con las de tu ordenador.
 

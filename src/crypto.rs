@@ -2,7 +2,8 @@
 //! HMAC for both.
 //!
 //! It favors clarity over speed. Network data is encrypted by the Wi-Fi chip: this is only
-//! used to agree on the keys and to check the updates.
+//! used to agree on the keys and to check the updates. The library of the programs also uses this file,
+//! for its encrypted connections.
 
 use alloc::vec::Vec;
 

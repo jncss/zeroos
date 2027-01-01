@@ -13,7 +13,7 @@ El código, los mensajes y la página de administración están en inglés.
 
 - **Programas.** Ejecuta a la vez los de la tarjeta, en los cuatro núcleos y cada uno en su memoria: si
   uno falla no afecta a los demás, y se vuelve a arrancar. Se hacen en Rust, con una biblioteca para
-  archivos, red, páginas web, pines, I2C, SPI y fecha y hora, y hay un ejemplo breve de cada cosa.
+  archivos, red, HTTPS, páginas web, pines, I2C, SPI y fecha y hora, y hay un ejemplo breve de cada cosa.
 - **Página de administración.** El estado de la placa, los programas, los archivos, el Wi-Fi, la
   configuración, las actualizaciones y los registros, desde cualquier navegador, con usuario y
   contraseña.
@@ -29,8 +29,8 @@ El código, los mensajes y la página de administración están en inglés.
   cuelga, y está hecha para que un corte de corriente no deje archivos a medias.
 - **Pantalla.** Los mensajes salen por HDMI, en colores, y por el puerto serie, pero no hacen falta ni una ni otro.
 
-Lo que no tiene: USB, Bluetooth, sonido, gráficos para los programas ni conexiones cifradas (HTTPS).
-Solo funciona en la Zero 2 W, y es para una red de confianza.
+Lo que no tiene: USB, Bluetooth, sonido ni gráficos para los programas. Solo funciona en la Zero 2 W, y su
+página no va cifrada: es para una red de confianza.
 
 ## Para empezar
 

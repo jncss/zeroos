@@ -1,5 +1,5 @@
 //! Network: internet names and TCP connections. Nothing is encrypted: anyone on the way can
-//! read it.
+//! read it. For encrypted connections, see `tls`; and for web pages, `http`.
 
 use crate::{Error, Handle, abi, call};
 use alloc::vec::Vec;

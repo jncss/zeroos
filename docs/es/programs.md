@@ -59,6 +59,7 @@ uno breve para cada cosa que pueden hacer los programas:
 | `storage`   | Guardar archivos, y contar cuántas veces se ha arrancado              |
 | `processes` | Arrancar otros programas y esperar su resultado                       |
 | `client`    | Conectarse a un servidor de internet, `example.com`                   |
+| `https`     | Pedir algo a un servidor con una conexión cifrada                     |
 | `server`    | Recibir conexiones, en el puerto 8081                                 |
 | `web`       | Una página web con un botón, en el puerto 8080                        |
 | `mqtt`      | La placa en Home Assistant, con un interruptor para el LED verde      |
@@ -161,8 +162,35 @@ Y, para usar la red:
 
 `receive` espera 30 segundos como máximo, o lo que diga `conexion.timeout_ms`. Si la placa
 pierde la Wi-Fi, las conexiones se pierden: dan `Error::Lost`, y hay que abrir otras nuevas
-después de `net::wait`. Nada va cifrado: no se pueden leer páginas `https`, y lo que se envía se
-puede ver por el camino.
+después de `net::wait`. Nada de esto va cifrado: lo que se envía se puede ver por el camino.
+
+Para las direcciones `https`, que son las de casi todos los servicios de internet, y también para las `http`:
+
+    use programs::http::Request;
+
+    let respuesta = Request::get("https://example.com/data?day=1").send()?;
+    println!("{}: {}", respuesta.status, respuesta.text());      // 200 si todo ha ido bien
+    let respuesta = Request::post("https://example.com/new", b"{}")
+        .header("Content-Type", "application/json")
+        .send()?;
+
+Las redirecciones no se siguen: con un estado como 301, la dirección nueva está en
+`respuesta.header("Location")`. Para todo lo que vaya cifrado y no sea la web está `tls::Connection`, que
+se usa como la de `net`; y `random::bytes` da números aleatorios que sirven para claves.
+
+El servidor tiene que demostrar quién es, con un certificado para ese nombre firmado por una de las
+autoridades en las que confían los navegadores. Si no lo hace, el error es `Error::Untrusted` y la petición
+no se envía. También pasa con los aparatos de casa que se firman ellos mismos el certificado. Ten en cuenta que:
+
+- Es TLS 1.3, que es de 2018. Los servidores que solo tienen versiones anteriores dan `Error::Refused`.
+- Se comprueban las fechas de los certificados, y por eso la placa tiene que saber la hora: la espera medio
+  minuto. Como la hora llega sin cifrar, alguien por el camino podría cambiarla, y hacer pasar por bueno un
+  certificado caducado.
+- No comprueba si un certificado se ha anulado antes de su fecha.
+- Se ha escrito para este proyecto y se ha comparado con otras implementaciones, pero no lo ha revisado
+  ningún experto. No le confíes nada que fuera grave perder.
+- La lista de autoridades va dentro de cada programa, y ocupa 70 KiB. Para ponerla al día, haz
+  `make authorities` y vuelve a compilar los programas.
 
 Los programas también pueden ser servidores:
 

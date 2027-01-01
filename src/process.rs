@@ -9,7 +9,7 @@ use crate::{
     data::Folder,
     elf, fat, heap, i2c, irq,
     pins::Pin,
-    programs, pwm, sched,
+    programs, pwm, random, sched,
     settings::{self, Permissions},
     socket::{self, Listener, Socket},
     space::{self, AddressSpace, USER},
@@ -604,6 +604,11 @@ impl Running<'_> {
             abi::LOCAL_TIME => {
                 let time = u32::try_from(a).map_err(|_| abi::Error::Invalid)?;
                 Ok(clock::to_local(time.into()) as usize)
+            }
+            abi::RANDOM => {
+                check(b <= abi::MAX_RANDOM)?;
+                let bytes = random::bytes::<{ abi::MAX_RANDOM }>().ok_or(abi::Error::Timeout)?;
+                check(space.write(a, &bytes[..b]))
             }
 
             abi::OPEN_I2C => self.open(|_| Ok(Handle::I2c(i2c::Device::open(a, b)?))),

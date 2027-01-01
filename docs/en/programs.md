@@ -60,6 +60,7 @@ There is only one in `programs`: `hello`, the smallest one, which prints "Hello,
 | `storage`   | Saving files, and counting how many times it has been started         |
 | `processes` | Starting other programs and waiting for their results                 |
 | `client`    | Connecting to an internet server, `example.com`                       |
+| `https`     | Asking a server for something through an encrypted connection          |
 | `server`    | Receiving connections, on port 8081                                   |
 | `web`       | A web page with a button, on port 8080                                |
 | `mqtt`      | The board in Home Assistant, with a switch for its green LED          |
@@ -160,8 +161,36 @@ And, to use the network:
 
 `receive` waits for 30 seconds at most, or whatever `connection.timeout_ms` says. If the
 board loses the Wi-Fi, the connections are lost: they give `Error::Lost`, and new ones have to
-be opened after `net::wait`. Nothing is encrypted, so `https` pages cannot be read, and what is
-sent can be seen on the way.
+be opened after `net::wait`. Nothing of this is encrypted: what is sent can be seen on the way.
+
+For `https` addresses, which are those of nearly all the services on the internet, and also for `http` ones:
+
+    use programs::http::Request;
+
+    let answer = Request::get("https://example.com/data?day=1").send()?;
+    println!("{}: {}", answer.status, answer.text());      // 200 if everything went well
+    let answer = Request::post("https://example.com/new", b"{}")
+        .header("Content-Type", "application/json")
+        .send()?;
+
+Redirections are not followed: with a status such as 301, the new address is in
+`answer.header("Location")`. For anything else that is encrypted and is not the web, there is
+`tls::Connection`, which is used like that of `net`; and `random::bytes` gives random numbers that are good
+for keys.
+
+The server has to prove who it is, with a certificate for that name signed by one of the authorities
+that browsers trust. If it does not, the error is `Error::Untrusted` and the request is not sent. That
+is also what happens with the devices at home that sign their own certificate. Keep in mind that:
+
+- It is TLS 1.3, which is from 2018. Servers that only have older versions give `Error::Refused`.
+- The dates of the certificates are checked, so the board has to know the time: it waits for it for
+  half a minute. As the time comes without encryption, somebody on the way could change it, and make
+  a certificate that has expired look right.
+- It does not check whether a certificate has been revoked before its date.
+- It has been written for this project and compared with other implementations, but no expert has
+  reviewed it. Do not trust it with anything whose loss would be serious.
+- The list of authorities is inside each program, and takes up 70 KiB. To bring it up to date, run
+  `make authorities` and build the programs again.
 
 Programs can also be servers:
 

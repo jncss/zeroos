@@ -11,7 +11,7 @@ a keyboard.
 
 - **Programs.** It runs those on the card at once, on the four cores, each one in its own memory: one
   that fails does not affect the others, and is started again. They are written in Rust, with a
-  library for files, network, web pages, pins, I2C, SPI, and date and time, and there is a short example of
+  library for files, network, HTTPS, web pages, pins, I2C, SPI, and date and time, and there is a short example of
   each thing.
 - **Administration page.** The state of the board, programs, files, Wi-Fi, settings, updates and
   logs, from any browser, with a user and a password.
@@ -27,8 +27,8 @@ a keyboard.
   and is written so that a power cut does not leave files halfway.
 - **Screen.** The messages come out through HDMI, in colours, and through the serial port, but neither is needed.
 
-What it does not have: USB, Bluetooth, sound, graphics for the programs, or encrypted connections
-(HTTPS). It only works on the Zero 2 W, and is meant for a network that you trust.
+What it does not have: USB, Bluetooth, sound, or graphics for the programs. It only works on the
+Zero 2 W, and its page is not encrypted: it is meant for a network that you trust.
 
 ## Getting started
 

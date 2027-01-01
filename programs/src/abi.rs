@@ -17,7 +17,7 @@ use core::fmt;
 
 /// Version of the system calls. It goes up when one is added or changes, so that a program that needs
 /// it is not started by an older kernel. Each program carries the one it was built for.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 /// The oldest one that still works. It only goes up when something that programs already use changes or
 /// is removed.
 pub const OLDEST_VERSION: u32 = 1;
@@ -159,6 +159,10 @@ pub const WRITE_PWM: usize = 35;
 
 pub const MAX_PWM_FREQUENCY: usize = 100_000;
 
+/// Gets random bytes, good for keys. x0, x1: where to copy them, and how many, which can be
+/// `MAX_RANDOM` at most. The error is `Timeout` if the generator of the chip does not work.
+pub const RANDOM: usize = 36;
+
 /// Input, without any resistor or with one inside the chip.
 pub const PIN_INPUT: usize = 0;
 pub const PIN_PULL_UP: usize = 1;
@@ -172,6 +176,8 @@ pub const BOARD_LED: u32 = 29;
 /// What is written in a single call comes out together, not mixed with anything else.
 pub const MAX_WRITE: usize = 256;
 pub const MAX_READ: usize = 32 << 10;
+/// It takes the chip some time to make them.
+pub const MAX_RANDOM: usize = 256;
 /// What can be saved at once.
 pub const MAX_SAVE: usize = 1 << 20;
 /// Maximum size of paths and arguments.
@@ -212,12 +218,15 @@ pub enum Error {
     InUse,
     /// There is no space left on the card, or the program has saved too much: 256 files or 64 MiB.
     Full,
+    /// The other end of an encrypted connection has not proved that it is who it should be. It is the
+    /// library that finds it out, not the kernel.
+    Untrusted,
 }
 
 // Each side only uses a part of it.
 #[allow(dead_code)]
 impl Error {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::Invalid,
         Self::NotFound,
         Self::NotAFile,
@@ -233,6 +242,7 @@ impl Error {
         Self::Forbidden,
         Self::InUse,
         Self::Full,
+        Self::Untrusted,
     ];
 
     /// The value of x0 for a result.
@@ -267,6 +277,7 @@ impl fmt::Display for Error {
             Error::Forbidden => "the program is not allowed to use it",
             Error::InUse => "it is already in use",
             Error::Full => "there is no space left for it",
+            Error::Untrusted => "the server cannot prove who it is",
         })
     }
 }

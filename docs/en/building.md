@@ -17,6 +17,7 @@
 | `make logs`      | Brings the logs                                                            |
 | `make restart`   | Restarts the board                                                         |
 | `make objdump`   | Disassembles the kernel                                                    |
+| `make authorities` | Updates the authorities that the programs trust for `https`             |
 | `make timezones` | Updates the rules of the time zones                                        |
 | `make clean`     | Removes everything built, including `build/sdcard` with your settings      |
 
@@ -31,5 +32,6 @@ there.
 `make test` needs the same, and takes less than a minute. First it tests on the computer the parts of
 the kernel that can run there: dates, schedule, settings, encryption, updates, the card (also with
 power cuts and damaged cards) and the network, with two boards joined by a cable that loses data.
-Then it tests the MQTT client of the programs, with made-up servers, and the program for the computer, with made-up boards. Last, it starts the whole kernel in the emulator: with programs that fail, with one made outside the project, with wrong settings and
+Then it tests what the programs use to connect to others (MQTT, web and encrypted connections), with
+made-up servers and connections recorded with OpenSSL, and the program for the computer, with made-up boards. Last, it starts the whole kernel in the emulator: with programs that fail, with one made outside the project, with wrong settings and
 without a card. To run only some of the tests: `make test ONLY=card`.

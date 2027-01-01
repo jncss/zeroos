@@ -9,10 +9,6 @@ stands power cuts, hangs and bad updates.
 | #  | Suggestion                                              | What for                    | Size   |
 | -- | ------------------------------------------------------- | --------------------------- | ------ |
 | 1  | [Automatic tests](#1-automatic-tests) (started)         | Changing things without fear | Medium |
-| 2  | [HTTPS for the programs](#2-https-for-the-programs)     | Services on the internet    | Large  |
-
-They are in the order in which I would do them. The first one protects everything else. HTTPS is the
-one that opens the most doors, but also the longest.
 
 ## Protecting the work
 
@@ -24,17 +20,6 @@ schedule, settings, encryption, network, card) and starts the whole kernel in th
 What is left is what needs a network: the emulator does not have the Wi-Fi chip. It would take a
 simulated network and a browser to check the administration page, the updates and the programs that
 act as servers.
-
-## Using it every day
-
-### 2. HTTPS for the programs
-
-The greatest limitation: almost no service on the internet accepts connections without encryption.
-
-It needs a key exchange, encryption with authentication, and checking certificates against a list
-of trusted authorities. Of all that, the kernel only has the hash functions and the clock. I would
-put it in the library of the programs, not in the kernel: a fault would only affect one program, and
-the kernel would not grow.
 
 ## Not checked on a real board yet
 
@@ -48,5 +33,7 @@ These work in the emulator, or have only been checked in part:
   without Home Assistant.
 - PWM, which the emulator does not have: only with a made-up chip. And SPI, which has only been tried
   without any device.
+- HTTPS: the library has been tried from the computer, with public pages and OpenSSL, and in the
+  emulator with a recorded connection. How long it takes on the board is not known.
 - What is taken away from a program, with a network: the emulator does not have one.
 - A Zero 2 W with the 43436S Wi-Fi chip.

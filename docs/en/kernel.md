@@ -91,6 +91,7 @@ The kernel starts on the bare hardware, with no other system below, and does not
 | `src/update.rs`    | Signature and encryption of the updates                      |
 | `src/trial.rs`     | Trying out another kernel or other settings                  |
 | `tools/zboard.rs`  | For the computer: updates, settings, programs, files and log |
+| `tools/authorities.rs` | Makes the list of authorities that the programs trust     |
 | `tools/template/`  | Files of a new program, for `zboard new`                     |
 
 **Messages and errors**

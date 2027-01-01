@@ -77,7 +77,8 @@ habitual](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), i ja in
 canvi d'estiu. Si no hi és, val l'hora central europea si el país la fa servir (per a ES, la
 de la península; per a les Canàries, posa-hi `Atlantic/Canary`); si no, UTC.
 
-L'hora no va xifrada: no serveix per a res que depengui que sigui segura. Les regles de les
+L'hora no va xifrada: no serveix per a res que depengui que sigui segura. Les connexions `https` dels
+programes la fan servir, per saber si els certificats han [caducat](programs.md). Les regles de les
 zones són a `src/timezones.txt`; si un país les canvia, `make timezones` actualitza el fitxer
 amb les del teu ordinador.
 

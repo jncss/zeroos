@@ -77,7 +77,8 @@ servers. `time.zone` is a name from the
 daylight saving. Without it, Central European Time is used if the country does (for ES, that
 of the mainland; for the Canary Islands, set `Atlantic/Canary`); otherwise, UTC.
 
-The time is not encrypted: do not use it for anything that depends on it being secure. The
+The time is not encrypted: do not use it for anything that depends on it being secure. The `https`
+connections of the programs use it, to know whether certificates have [expired](programs.md). The
 rules of the time zones are in `src/timezones.txt`; if a country changes them,
 `make timezones` updates the file with those of your computer.
 

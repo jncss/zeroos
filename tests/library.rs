@@ -10,8 +10,18 @@ extern crate alloc;
 
 #[path = "../programs/src/abi.rs"]
 mod abi;
+#[path = "../programs/src/calendar.rs"]
+mod calendar;
+#[path = "../programs/src/http.rs"]
+mod http;
 #[path = "../programs/src/mqtt.rs"]
 mod mqtt;
+#[path = "../programs/src/tls/mod.rs"]
+mod tls;
+#[path = "library/tls.rs"]
+mod tls_tests;
+#[path = "library/web.rs"]
+mod web_tests;
 
 use abi::Error;
 use mqtt::{Client, Message, Options};
@@ -36,6 +46,26 @@ fn uptime_ms() -> u64 {
 /// As if the program had been doing something else.
 fn skip(ms: u64) {
     SKIPPED.set(SKIPPED.get() + ms);
+}
+
+mod time {
+    pub struct Time {
+        pub unix_ms: u64,
+    }
+
+    impl Time {
+        pub fn wait(_timeout_ms: u32) -> Result<Self, super::Error> {
+            let unix_ms = super::tls_tests::NOW * 1000;
+            Ok(Self { unix_ms })
+        }
+    }
+}
+
+mod random {
+    /// The tests choose theirs.
+    pub fn bytes<const N: usize>() -> Result<[u8; N], super::Error> {
+        Err(super::Error::Timeout)
+    }
 }
 
 mod net {
@@ -78,6 +108,10 @@ mod net {
 struct Peer(TcpStream);
 
 impl Peer {
+    fn port(&self) -> String {
+        self.0.local_addr().unwrap().port().to_string()
+    }
+
     fn expect(&mut self, expected: &[u8]) {
         let mut received = vec![0; expected.len()];
         self.0.read_exact(&mut received).unwrap();

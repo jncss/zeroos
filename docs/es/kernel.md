@@ -91,6 +91,7 @@ El kernel arranca directamente sobre el hardware, sin ningún otro sistema debaj
 | `src/update.rs`    | Firma y cifrado de las actualizaciones                       |
 | `src/trial.rs`     | Prueba de otro kernel o de otra configuración                |
 | `tools/zboard.rs`  | Ordenador: actualización, configuración, programas, registro |
+| `tools/authorities.rs` | Hace la lista de autoridades en las que confían los programas |
 | `tools/template/`  | Archivos de un programa nuevo, para `zboard new`             |
 
 **Mensajes y errores**

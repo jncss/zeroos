@@ -41,7 +41,7 @@ KEY     := update.key
 # The board to talk to, by name or address. For another one: make logs BOARD=192.168.1.50
 BOARD   ?= zeroos.local
 
-.PHONY: all size qemu test sdcard update settings programs files watch logs restart key objdump timezones clean FORCE
+.PHONY: all size qemu test sdcard update settings programs files watch logs restart key objdump timezones authorities clean FORCE
 
 all: $(IMG) $(PROGRAMS) $(ALL_EXAMPLES) size
 
@@ -199,3 +199,12 @@ timezones:
 	| while read -r zone; do echo "$$(tail -n 1 $(ZONEINFO)/$$zone) $$zone"; done \
 	| awk '{ names[$$1] = names[$$1] " " $$2 } END { for (rule in names) print rule names[rule] }' \
 	| LC_ALL=C sort; } > src/timezones.txt
+
+# Updates the authorities that the programs trust to check servers, with those of this computer, which
+# its system keeps up to date. If somebody has added others to it, they come too: look at what changes.
+CERTIFICATES := $(firstword $(wildcard /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem))
+authorities:
+	@mkdir -p build
+	rustc --edition 2024 -O -o build/authorities tools/authorities.rs
+	build/authorities $(CERTIFICATES) > build/authorities.txt
+	cp build/authorities.txt programs/src/tls/authorities.txt

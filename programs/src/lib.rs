@@ -1,5 +1,6 @@
-//! Library for ZeroOS programs: `println!`, date and time, files, other programs, network, web
-//! pages, MQTT, pins, I2C and SPI devices, and dynamic memory.
+//! Library for ZeroOS programs: `println!`, date and time, files, other programs, network,
+//! encrypted connections, web pages, MQTT, pins, I2C and SPI devices, random numbers, and dynamic
+//! memory.
 
 #![no_std]
 
@@ -8,14 +9,17 @@ extern crate alloc;
 pub mod abi;
 mod calendar;
 pub mod file;
+pub mod http;
 pub mod i2c;
 mod memory;
 pub mod mqtt;
 pub mod net;
 pub mod pin;
 pub mod process;
+pub mod random;
 pub mod spi;
 pub mod time;
+pub mod tls;
 pub mod web;
 
 pub use abi::Error;

@@ -21,7 +21,7 @@ fn main() -> Result<(), Error> {
     let address = net::wait(60_000)?;
     println!("The address of the board is {address}");
 
-    // 80 is the port of the web. Nothing is encrypted, so "https" pages cannot be read.
+    // 80 is the port of the web. Nothing is encrypted: for "https" pages, see the example "https".
     let mut connection = Connection::open(SERVER, 80)?;
     connection.send(b"GET / HTTP/1.0\r\nHost: ")?;
     connection.send(SERVER.as_bytes())?;

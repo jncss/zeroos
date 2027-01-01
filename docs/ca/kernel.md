@@ -91,6 +91,7 @@ El kernel arrenca directament sobre el maquinari, sense cap altre sistema a sota
 | `src/update.rs`    | Signatura i xifratge de les actualitzacions                   |
 | `src/trial.rs`     | Prova d'un altre kernel o d'una altra configuració            |
 | `tools/zboard.rs`  | Ordinador: actualitzacions, configuració, programes, registre |
+| `tools/authorities.rs` | Fa la llista d'autoritats en què confien els programes     |
 | `tools/template/`  | Fitxers d'un programa nou, per a `zboard new`                 |
 
 **Missatges i errors**

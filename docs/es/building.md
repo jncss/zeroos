@@ -17,6 +17,7 @@
 | `make logs`      | Descarga los registros                                                     |
 | `make restart`   | Reinicia la placa                                                          |
 | `make objdump`   | Desensambla el kernel                                                      |
+| `make authorities` | Actualiza las autoridades en las que confían los programas para `https` |
 | `make timezones` | Actualiza las reglas de las zonas horarias                                 |
 | `make clean`     | Borra todo lo compilado, también `build/sdcard` con tu configuración       |
 
@@ -30,6 +31,7 @@ no tiene el chip Wi-Fi, y sale `the chip does not answer`: allí no hay red.
 `make test` necesita lo mismo, y tarda menos de un minuto. Primero prueba en el ordenador las partes
 del kernel que pueden funcionar en él: fechas, tareas programadas, configuración, cifrado,
 actualizaciones, la tarjeta (también con cortes de corriente y tarjetas dañadas) y la red, con dos
-placas unidas por un cable que pierde datos. Después prueba el cliente MQTT de los programas, con servidores inventados, y el programa del ordenador, con placas inventadas. Al final arranca el kernel entero en el emulador: con
+placas unidas por un cable que pierde datos. Después prueba lo que usan los programas para conectarse
+a otros (MQTT, web y conexiones cifradas), con servidores inventados y conexiones grabadas con OpenSSL, y el programa del ordenador, con placas inventadas. Al final arranca el kernel entero en el emulador: con
 programas que fallan, con uno hecho fuera del proyecto, con una configuración equivocada y sin tarjeta. Para hacer solo algunas de las
 pruebas: `make test ONLY=card`.

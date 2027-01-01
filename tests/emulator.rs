@@ -24,7 +24,7 @@ type Check = Result<(), String>;
 /// A test: its name and what it does with a directory for its files.
 type Test = (&'static str, fn(&str) -> Check);
 
-const TESTS: [Test; 7] = [
+const TESTS: [Test; 8] = [
     ("programs run, fail alone and keep their files", programs),
     (
         "programs made outside the project run, unless they are for another version",
@@ -36,6 +36,10 @@ const TESTS: [Test; 7] = [
     ),
     ("programs cannot use what the settings take away", limits),
     ("programs use the SPI bus", spi),
+    (
+        "programs encrypt with the processor of the board",
+        encrypted,
+    ),
     ("the serial port has colours if they are asked for", colors),
     ("without a card, the kernel starts", no_card),
 ];
@@ -204,6 +208,95 @@ fn main() -> Result<(), Error> {
     Ok(())
 }
 "#;
+
+/// There is no network in the emulator: the connection is the one that was recorded for the tests of
+/// the library. Here it has the real processor, and the stack of a program.
+const ENCRYPTED: &str = r#"
+#![no_std]
+#![no_main]
+#![allow(dead_code)]
+extern crate alloc;
+use alloc::{string::String, vec::Vec};
+use programs::{Error, println, random, uptime_ms};
+programs::program!(main);
+
+#[path = "HERE/programs/src/calendar.rs"]
+mod calendar;
+#[path = "HERE/programs/src/tls/mod.rs"]
+mod tls;
+
+mod time {
+    pub struct Time { pub unix_ms: u64 }
+    impl Time {
+        pub fn wait(_: u32) -> Result<Self, super::Error> { Err(super::Error::Timeout) }
+    }
+}
+
+mod net {
+    use super::*;
+    pub struct Connection { pub arriving: Vec<u8>, pub timeout_ms: u32 }
+    impl Connection {
+        pub fn open(_: &str, _: u16) -> Result<Self, Error> { Err(Error::Refused) }
+        pub fn send(&mut self, _: &[u8]) -> Result<(), Error> { Ok(()) }
+        pub fn receive(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+            let count = self.arriving.len().min(buffer.len());
+            buffer[..count].copy_from_slice(&self.arriving[..count]);
+            self.arriving.drain(..count);
+            Ok(count)
+        }
+    }
+}
+
+fn main() -> Result<(), Error> {
+    let (a, b) = (random::bytes::<300>()?, random::bytes::<300>()?);
+    let same = a.iter().zip(&b).filter(|(a, b)| a == b).count();
+    println!("random: {}", same < 30 && a[256..] != [0; 44]);
+
+    let recordings = [
+        include_str!("HERE/tests/tls/recording-chacha.txt"),
+        include_str!("HERE/tests/tls/recording-gcm.txt"),
+    ];
+    let authorities = include_str!("HERE/tests/tls/certificates.txt");
+    for recording in recordings {
+        let digits = recording.lines().next().unwrap().as_bytes().chunks(2);
+        let text = |two| core::str::from_utf8(two).unwrap();
+        let arriving = digits.map(|two| u8::from_str_radix(text(two), 16).unwrap()).collect();
+        let start = tls::Start {
+            random: [[7; 32], [8; 32], [9; 32]],
+            now: 1_800_000_000,
+            authorities: tls::authorities::Authorities(authorities.split("\n\n").next().unwrap()),
+        };
+        let before = uptime_ms();
+        let connection = net::Connection { arriving, timeout_ms: 1000 };
+        let mut connection = tls::Connection::start(connection, "server.test", start)?;
+        let took = uptime_ms() - before;
+        let (mut all, mut buffer) = (Vec::new(), [0; 100]);
+        while let Ok(count @ 1..) = connection.receive(&mut buffer) {
+            all.extend(&buffer[..count]);
+        }
+        println!("agreed in {took} ms: {}", String::from_utf8(all).unwrap().replace('\n', " "));
+    }
+    Ok(())
+}
+"#;
+
+fn encrypted(directory: &str) -> Check {
+    let here = env::current_dir().unwrap();
+    let source = ENCRYPTED.replace("HERE", here.to_str().unwrap());
+    let image = build_outside("encrypted", Some(&source))?;
+    let card = new_card(directory, "programs.startup=encrypted\n");
+    let file = format!("{directory}/encrypted.elf");
+    fs::write(&file, image).unwrap();
+    copy(&card, &file, "programs/encrypted.elf");
+    let mut board = Board::start(directory, "board", Some(&card));
+    board.wait(40, "encrypted", "ended with code 0")?;
+    board.expect("      ", "encrypted |", "random: true")?;
+    let count = board.output().matches(" ms: first second").count();
+    match count {
+        2 => board.expect_not("FATAL "),
+        _ => board.fail("first second, twice"),
+    }
+}
 
 fn limits(directory: &str) -> Check {
     let image = build_outside("curious", Some(CURIOUS))?;

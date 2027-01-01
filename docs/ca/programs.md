@@ -60,6 +60,7 @@ ha un de breu per a cada cosa que poden fer els programes:
 | `storage`   | Desar fitxers, i comptar quantes vegades s'ha engegat                 |
 | `processes` | Engegar altres programes i esperar-ne el resultat                     |
 | `client`    | Connectar-se a un servidor d'internet, `example.com`                  |
+| `https`     | Demanar una cosa a un servidor amb una connexió xifrada               |
 | `server`    | Rebre connexions, al port 8081                                        |
 | `web`       | Una pàgina web amb un botó, al port 8080                              |
 | `mqtt`      | La placa a Home Assistant, amb un interruptor per al LED verd         |
@@ -161,8 +162,34 @@ I, per fer servir la xarxa:
 
 `receive` espera 30 segons com a màxim, o el que digui `connexio.timeout_ms`. Si la placa
 perd la Wi-Fi, les connexions es perden: donen `Error::Lost`, i se n'han d'obrir de noves
-després de `net::wait`. Res no va xifrat: no es poden llegir pàgines `https`, i el que s'envia
-es pot veure pel camí.
+després de `net::wait`. Res d'això no va xifrat: el que s'envia es pot veure pel camí.
+
+Per a les adreces `https`, que són les de gairebé tots els serveis d'internet, i també per a les `http`:
+
+    use programs::http::Request;
+
+    let resposta = Request::get("https://example.com/data?day=1").send()?;
+    println!("{}: {}", resposta.status, resposta.text());      // 200 si tot ha anat bé
+    let resposta = Request::post("https://example.com/new", b"{}")
+        .header("Content-Type", "application/json")
+        .send()?;
+
+Les redireccions no se segueixen: amb un estat com 301, l'adreça nova és a
+`resposta.header("Location")`. Per a tot el que vagi xifrat i no sigui la web hi ha `tls::Connection`,
+que es fa servir com la de `net`; i `random::bytes` dona números aleatoris que serveixen per a claus.
+
+El servidor ha de demostrar qui és, amb un certificat per a aquell nom signat per una de les autoritats en
+què confien els navegadors. Si no ho fa, l'error és `Error::Untrusted` i la petició no s'envia. També passa amb
+els aparells de casa que se signen ells mateixos el certificat. Tingues en compte que:
+
+- És TLS 1.3, que és del 2018. Els servidors que només tenen versions anteriors donen `Error::Refused`.
+- Es comproven les dates dels certificats, i per això la placa ha de saber l'hora: l'espera mig minut. Com que
+  l'hora arriba sense xifrar, algú pel camí la podria canviar, i fer passar per bo un certificat caducat.
+- No comprova si un certificat s'ha anul·lat abans de la seva data.
+- S'ha escrit per a aquest projecte i s'ha comparat amb altres implementacions, però no l'ha revisat cap
+  expert. No hi confiïs res que fos greu perdre.
+- La llista d'autoritats va dins de cada programa, i ocupa 70 KiB. Per posar-la al dia, fes
+  `make authorities` i torna a compilar els programes.
 
 Els programes també poden ser servidors:
 

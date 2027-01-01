@@ -12,7 +12,7 @@ El codi, els missatges i la pàgina d'administració són en anglès.
 
 - **Programes.** Executa alhora els de la targeta, en els quatre nuclis i cadascun a la seva memòria:
   si un falla no afecta els altres, i es torna a engegar. Es fan en Rust, amb una biblioteca per a
-  fitxers, xarxa, pàgines web, pins, I2C, SPI i data i hora, i hi ha un exemple breu de cada cosa.
+  fitxers, xarxa, HTTPS, pàgines web, pins, I2C, SPI i data i hora, i hi ha un exemple breu de cada cosa.
 - **Pàgina d'administració.** L'estat de la placa, els programes, els fitxers, el Wi-Fi, la
   configuració, les actualitzacions i els registres, des de qualsevol navegador, amb usuari i
   contrasenya.
@@ -28,8 +28,8 @@ El codi, els missatges i la pàgina d'administració són en anglès.
   i està feta perquè un tall de corrent no deixi fitxers a mitges.
 - **Pantalla.** Els missatges surten per HDMI, en colors, i pel port sèrie, però no calen ni l'una ni l'altre.
 
-El que no té: USB, Bluetooth, so, gràfics per als programes ni connexions xifrades (HTTPS). Només
-funciona a la Zero 2 W, i és per a una xarxa de confiança.
+El que no té: USB, Bluetooth, so ni gràfics per als programes. Només funciona a la Zero 2 W, i la seva
+pàgina no va xifrada: és per a una xarxa de confiança.
 
 ## Per començar
 
