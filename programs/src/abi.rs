@@ -6,8 +6,8 @@
 //!
 //! Texts are UTF-8 and are passed as two arguments: address and size. Paths are separated by `/`,
 //! and start at the root of the microSD card if they start with `/`, or in the directory of the
-//! program otherwise: `/data/hello` for `/programs/hello.elf`. It is the only one where it can
-//! write. A program that is not in `/programs` uses the one of the program that starts it. Some
+//! program otherwise: `/data/hello` for `/programs/hello.elf`. It can only write
+//! there and in `/tmp`, which all of them share, and is emptied when the board starts. A program that is not in `/programs` uses the one of the program that starts it. Some
 //! paths cannot be used: see `Error::Forbidden`.
 //!
 //! Files, directories, started programs, connections, ports, pins, and I2C and SPI devices are

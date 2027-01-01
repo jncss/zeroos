@@ -1,9 +1,10 @@
 //! What each program can do with the microSD card.
 //!
 //! It can read everything except what is private, and write only in its own directory, inside
-//! `DIRECTORY`. As programs can use the network, what is private is whatever could give away the
-//! password of the Wi-Fi network or the key of the updates, and what other programs have saved.
-//! The settings can also confine a program to its own directory.
+//! `DIRECTORY`, and in `TEMPORARY`, which all of them share. As programs can use the network, what
+//! is private is whatever could give away the password of the Wi-Fi network or the key of the
+//! updates, and what other programs have saved. The settings can also confine a program to its own
+//! directory.
 
 use crate::{abi, clock, fat, programs, settings, update::PIECE_SIZE};
 use alloc::{format, string::String, vec::Vec};
@@ -11,11 +12,14 @@ use alloc::{format, string::String, vec::Vec};
 /// Directory of the microSD card with those of the programs.
 const DIRECTORY: &str = "data";
 
+/// For what does not have to be kept, or is for another program. It is emptied when the board starts.
+pub const TEMPORARY: &str = "tmp";
+
 /// It has the settings on trial and the log.
 const SYSTEM: &str = "system";
 
-/// Limits for each program, so that one that never stops writing does not leave the log and the
-/// updates without space.
+/// Limits for each program, and for all of them together in `TEMPORARY`, so that one that never
+/// stops writing does not leave the log and the updates without space.
 const MAX_FILES: usize = 256;
 const MAX_SIZE: usize = 64 << 20;
 
@@ -90,9 +94,11 @@ impl Folder {
     }
 
     fn to_write(&self, path: &str) -> Result<String, abi::Error> {
-        let path = self.absolute(path);
-        // Not in directories inside it, which are not counted in the limits.
-        if self.depth(&path) != Some(1) {
+        // What it could not read later is not for it to write either.
+        let path = self.to_read(path)?;
+        // Not in directories inside them, which are not counted in the limits.
+        let is_shared = is_temporary(&path) && fat::names(&path).count() == 2;
+        if self.depth(&path) != Some(1) && !is_shared {
             return Err(abi::Error::Forbidden);
         }
         // Only the characters that have no problems anywhere.
@@ -142,8 +148,13 @@ impl Folder {
     /// Returns whether the file already exists. Two copies of the program at once may go a bit
     /// over the limit.
     fn make_room(&self, path: &str, size: usize, is_kept: bool) -> Result<bool, abi::Error> {
-        let directory = format!("{DIRECTORY}/{}", self.owner);
-        fat::create_directory(DIRECTORY)?;
+        let directory = match is_temporary(path) {
+            true => TEMPORARY.into(),
+            false => {
+                fat::create_directory(DIRECTORY)?;
+                format!("{DIRECTORY}/{}", self.owner)
+            }
+        };
         fat::create_directory(&directory)?;
         let entries = fat::list(&directory)?;
         let name = fat::names(path).last();
@@ -160,6 +171,35 @@ impl Folder {
             true => Err(abi::Error::Full),
             false => Ok(exists),
         }
+    }
+}
+
+fn is_temporary(path: &str) -> bool {
+    fat::names(path)
+        .next()
+        .is_some_and(|name| name == TEMPORARY)
+}
+
+/// Leaves the directory that they share as new. It has to be before any of them starts.
+pub fn empty_temporary() {
+    let entries = match fat::list(TEMPORARY) {
+        Err(fat::Error::NotFound) => fat::create_directory(TEMPORARY).map(|_| Vec::new()),
+        result => result,
+    };
+    let entries = match entries {
+        Ok(entries) => entries,
+        Err(error) => return warning!("start", "/{TEMPORARY}: {error}"),
+    };
+    let mut count = 0;
+    for entry in &entries {
+        let path = format!("/{TEMPORARY}/{}", entry.name);
+        match fat::remove_all(&path) {
+            Ok(()) => count += 1,
+            Err(error) => warning!("start", "{path}: {error}"),
+        }
+    }
+    if count > 0 {
+        detail!("start", "/{TEMPORARY} emptied: it had {count} files");
     }
 }
 

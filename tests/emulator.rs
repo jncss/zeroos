@@ -54,7 +54,7 @@ type Check = Result<(), String>;
 /// A test: its name and what it does with a directory for its files.
 type Test = (&'static str, fn(&str) -> Check);
 
-const TESTS: [Test; 14] = [
+const TESTS: [Test; 15] = [
     ("programs run, fail alone and keep their files", programs),
     (
         "programs made outside the project run, unless they are for another version",
@@ -65,6 +65,10 @@ const TESTS: [Test; 14] = [
         wrong_settings,
     ),
     ("programs cannot use what the settings take away", limits),
+    (
+        "programs share a folder, which is emptied at each start",
+        temporary,
+    ),
     ("programs use the SPI bus", spi),
     (
         "programs encrypt with the processor of the board",
@@ -381,6 +385,111 @@ fn limits(directory: &str) -> Check {
     )?;
     board.expect("WARN  ", "programs", "wrong has limits in the settings")?;
     board.expect_not("FATAL ")
+}
+
+/// Leaves something in `/tmp`, and looks at what there is. The one called "closed" cannot.
+const SHARING: &str = r#"
+#![no_std]
+#![no_main]
+extern crate alloc;
+use alloc::{format, vec::Vec};
+use programs::{Error, file, println, sleep_ms};
+programs::program!(main);
+
+fn main() -> Result<(), Error> {
+    file::write("own.txt", "mine")?;
+    if let Err(error) = file::list("/tmp") {
+        assert_eq!(error, Error::Forbidden);
+        assert_eq!(file::write("/tmp/closed.txt", "x"), Err(Error::Forbidden));
+        assert_eq!(file::read("/tmp/first.txt").err(), Some(Error::Forbidden));
+        println!("nothing is shared");
+        return Ok(());
+    }
+    if file::read("first.txt").is_err() {
+        file::write("first.txt", "")?;
+        file::write("/tmp/first.txt", "from ")?;
+        file::append("/TMP//first.txt", "the first")?;
+        println!("it is there");
+        // The other one has to answer.
+        while file::read("/tmp/answer.txt").is_err() {
+            sleep_ms(50);
+        }
+        println!("answer: {}", alloc::string::String::from_utf8_lossy(&file::read("/tmp/answer.txt")?));
+        file::remove("/tmp/answer.txt")?;
+        for path in ["/tmp", "/tmp/", "/tmp/settings.txt", "/tmp/.hidden", "/tmp/folder/x", "/tmp/../x", "/tmpx", "/x"] {
+            assert_eq!(file::write(path, "x"), Err(Error::Forbidden), "{path}");
+        }
+        let used = file::list("/tmp")?.len();
+        let count = (0..300).take_while(|number| file::write(&format!("/tmp/{number}"), "x").is_ok()).count();
+        assert_eq!(file::write("/tmp/more", "x"), Err(Error::Full));
+        println!("{} files fit", used + count);
+        // In its own directory there is still room.
+        file::write("more.txt", "x")?;
+    } else {
+        let names: Vec<_> = file::list("/tmp")?.into_iter().map(|entry| entry.name).collect();
+        println!("second start: {names:?}");
+    }
+    Ok(())
+}
+"#;
+
+const ANSWERING: &str = r#"
+#![no_std]
+#![no_main]
+extern crate alloc;
+use programs::{Error, file, sleep_ms};
+programs::program!(main);
+
+fn main() -> Result<(), Error> {
+    for _ in 0..200 {
+        if file::read("/tmp/first.txt").is_ok_and(|text| text == b"from the first") {
+            return file::write("/tmp/answer.txt", "from the second");
+        }
+        sleep_ms(50);
+    }
+    Ok(())
+}
+"#;
+
+fn temporary(directory: &str) -> Check {
+    let card = new_card(
+        directory,
+        "programs.startup=closed,sharing,answering\nprograms.no-files=closed\n",
+    );
+    let sharing = build_outside("sharing", Some(SHARING))?;
+    let answering = build_outside("answering", Some(ANSWERING))?;
+    for (name, image) in [
+        ("sharing", &sharing),
+        ("closed", &sharing),
+        ("answering", &answering),
+    ] {
+        let file = format!("{directory}/{name}.elf");
+        fs::write(&file, image).unwrap();
+        copy(&card, &file, &format!("programs/{name}.elf"));
+    }
+    let mut board = Board::start(directory, "first", Some(&card));
+    board.wait(20, "closed |", "nothing is shared")?;
+    board.wait(20, "sharing |", "answer: from the second")?;
+    board.wait(30, "sharing |", "256 files fit")?;
+    board.wait(20, "sharing", "ended with code 0")?;
+    // There was nothing to remove.
+    board.expect_not("/tmp emptied")?;
+    drop(board);
+
+    // What somebody has put there from a computer goes too, also if it is a folder.
+    let partition = format!("{card}{PARTITION}");
+    let mut command = Command::new("mmd");
+    command.args(["-i", &partition, "::/tmp/folder", "::/tmp/folder/inside"]);
+    assert!(command.status().expect("mmd").success());
+    copy(&card, "Makefile", "tmp/folder/inside/Makefile");
+    let mut board = Board::start(directory, "second", Some(&card));
+    board.wait(30, "start", "/tmp emptied: it had 257 files")?;
+    board.wait(20, "sharing |", "second start: []")?;
+    board.wait(20, "sharing", "ended with code 0")?;
+    board.expect_not("FATAL ")?;
+    drop(board);
+    check_card(directory, &card)?;
+    read(&card, "data/sharing/more.txt").map(|_| ())
 }
 
 /// Creates a program as anybody would, but with the library of this project, and builds it. Without

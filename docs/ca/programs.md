@@ -39,8 +39,8 @@ configuració:
 
 - **Xarxa**: connexions, ports i buscar noms. Encara pot saber la data i l'hora.
 - **Pins**: també el que hi ha connectat, com els aparells I2C i SPI, i el LED de la placa.
-- **Fitxers dels altres**: només té la seva carpeta. No pot llegir la resta de la targeta ni engegar-ne
-  altres programes.
+- **Fitxers dels altres**: només té la seva carpeta. No pot fer servir `/tmp`, llegir la resta de la
+  targeta ni engegar-ne altres programes.
 
 El que s'ha tret dona `Error::Forbidden`. Els programes que engegui tampoc no ho poden fer servir, encara que
 puguin quan arrenquen sols. Cada canvi compta a partir del proper cop que s'engegui el programa: per aturar el
@@ -129,7 +129,7 @@ Cada programa també pot desar fitxers, a la seva carpeta de la targeta:
     for entrada in file::list("")? { /* el que ha desat */ }
 
 Els camins que no comencen amb `/` són dins d'aquesta carpeta, que per a `hello` és
-`/data/hello`. El kernel la crea quan cal. Un programa només pot escriure allà, i els altres no la
+`/data/hello`. El kernel la crea quan cal. Els altres no la
 poden llegir. Si es talla el corrent, cada fitxer queda com era abans o després del canvi, mai a
 mitges. Els noms poden tenir lletres sense accents, xifres, `-`, `_` i `.`, però no poden començar
 ni acabar amb un punt.
@@ -137,6 +137,15 @@ ni acabar amb un punt.
 Cada programa pot tenir 256 fitxers i 64 MiB. Les dates dels fitxers són de 1980 fins que la placa
 sap l'hora. Escriure desgasta la targeta: en lloc de desar cada mesura, ajunta'n unes quantes i
 desa-les un cop per minut, per exemple.
+
+El que no cal conservar, o és per a un altre programa, va a `/tmp`:
+
+    file::write("/tmp/foto.jpg", foto)?;
+
+És l'únic altre lloc on pot escriure un programa. Tots poden llegir, canviar i esborrar el que hi ha,
+així que no és lloc per a contrasenyes. Es buida cada vegada que arrenca la placa, també quan es reinicia
+sola. Entre tots els programes hi poden tenir 256 fitxers i 64 MiB, sense carpetes. També és a
+la targeta: escriure-hi també la desgasta.
 
 Per saber la data i l'hora:
 

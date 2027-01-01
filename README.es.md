@@ -81,6 +81,7 @@ La tarjeta queda ordenada así:
     programs/                                        tus programas
     examples/                                        programas que no se arrancan, y sus fuentes en src
     data/                                            lo que guardan los programas
+    tmp/                                             lo que no tienen que conservar: se vacía en cada arranque
     system/                                          el kernel, sus archivos y los registros
 
 ## Documentación

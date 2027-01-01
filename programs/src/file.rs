@@ -1,6 +1,7 @@
 //! Files and directories of the microSD card. Paths that start with `/` do so at the root. The
-//! others are in the directory of the program, the only one where it can write: for
-//! `/programs/hello.elf`, `state.txt` is `/data/hello/state.txt`.
+//! others are in the directory of the program: for `/programs/hello.elf`, `state.txt` is
+//! `/data/hello/state.txt`. A program can only write there and in `/tmp`, which is for all of them,
+//! and is emptied each time that the board starts.
 
 use crate::{Error, Handle, abi, call};
 use alloc::{string::String, vec::Vec};

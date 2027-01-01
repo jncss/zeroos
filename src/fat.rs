@@ -12,6 +12,7 @@ use crate::{
     sd::{self, BLOCK},
 };
 use alloc::{
+    format,
     string::String,
     sync::{Arc, Weak},
     vec::Vec,
@@ -27,6 +28,8 @@ use core::{
 /// Maximum size of a directory according to the specification: 65536 entries.
 const MAX_DIRECTORY_SIZE: usize = 65536 * ENTRY_SIZE;
 const ENTRY_SIZE: usize = 32;
+/// Directories inside others that are removed at once.
+const MAX_DEPTH: usize = 16;
 /// Dates start here.
 const FIRST_YEAR: u64 = 1980;
 
@@ -205,6 +208,23 @@ pub fn remove(path: &str) -> Result<(), Error> {
 /// Removes a directory, which must be empty.
 pub fn remove_directory(path: &str) -> Result<(), Error> {
     with_volume(|volume| volume.remove_directory(path))
+}
+
+/// Removes a file, or a directory with everything it has.
+pub fn remove_all(path: &str) -> Result<(), Error> {
+    remove_tree(path, MAX_DEPTH)
+}
+
+fn remove_tree(path: &str, depth: usize) -> Result<(), Error> {
+    let entries = match list(path) {
+        Err(Error::NotADirectory) => return remove(path),
+        result => result?,
+    };
+    let depth = depth.checked_sub(1).ok_or(Error::NotEmpty)?;
+    for entry in entries {
+        remove_tree(&format!("{path}/{}", entry.name), depth)?;
+    }
+    remove_directory(path)
 }
 
 /// Changes the name of a file or a directory, or moves it. If `to` is a file that already exists,

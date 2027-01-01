@@ -80,6 +80,7 @@ La targeta queda ordenada així:
     programs/                                        els teus programes
     examples/                                        programes que no s'engeguen, i els seus fonts a src
     data/                                            el que desen els programes
+    tmp/                                             el que no han de conservar: es buida a cada arrencada
     system/                                          el kernel, els seus fitxers i els registres
 
 ## Documentació

@@ -38,8 +38,8 @@ le puede quitar lo que no necesita, en "Programs" de la página de administraci�
 
 - **Red**: conexiones, puertos y buscar nombres. Todavía puede saber la fecha y la hora.
 - **Pines**: también lo que hay conectado, como los aparatos I2C y SPI, y el LED de la placa.
-- **Archivos de los demás**: solo tiene su carpeta. No puede leer el resto de la tarjeta ni arrancar otros
-  programas de ella.
+- **Archivos de los demás**: solo tiene su carpeta. No puede usar `/tmp`, leer el resto de la tarjeta
+  ni arrancar otros programas de ella.
 
 Lo que se ha quitado da `Error::Forbidden`. Los programas que arranque tampoco pueden usarlo, aunque puedan
 cuando arrancan solos. Cada cambio cuenta a partir de la próxima vez que arranque el programa: para detener lo
@@ -129,7 +129,7 @@ Cada programa también puede guardar archivos, en su carpeta de la tarjeta:
     for entrada in file::list("")? { /* lo que ha guardado */ }
 
 Las rutas que no empiezan por `/` están dentro de esa carpeta, que para `hello` es `/data/hello`.
-El kernel la crea cuando hace falta. Un programa solo puede escribir allí, y los demás no pueden
+El kernel la crea cuando hace falta. Los demás no pueden
 leerla. Si se corta la corriente, cada archivo queda como era antes o después del cambio, nunca a
 medias. Los nombres pueden tener letras sin acentos, cifras, `-`, `_` y `.`, pero no pueden
 empezar ni acabar por un punto.
@@ -137,6 +137,15 @@ empezar ni acabar por un punto.
 Cada programa puede tener 256 archivos y 64 MiB. Las fechas de los archivos son de 1980 hasta que
 la placa sabe la hora. Escribir desgasta la tarjeta: en lugar de guardar cada medida, junta unas
 cuantas y guárdalas una vez por minuto, por ejemplo.
+
+Lo que no hace falta conservar, o es para otro programa, va en `/tmp`:
+
+    file::write("/tmp/foto.jpg", foto)?;
+
+Es el único otro sitio donde puede escribir un programa. Todos pueden leer, cambiar y borrar lo que
+hay, así que no es sitio para contraseñas. Se vacía cada vez que arranca la placa, también cuando se
+reinicia sola. Entre todos los programas pueden tener allí 256 archivos y 64 MiB, sin carpetas. También
+está en la tarjeta: escribir allí también la desgasta.
 
 Para saber la fecha y la hora:
 

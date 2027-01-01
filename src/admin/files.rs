@@ -9,7 +9,7 @@
 
 use super::json::{self, Object};
 use crate::{
-    clock,
+    clock, data,
     fat::{self, Error},
     origins::Origins,
     programs,
@@ -28,11 +28,9 @@ const NEEDED: [&str; 7] = [
     "settings.txt",
     "crontab.txt",
 ];
-const NEEDED_DIRECTORIES: [&str; 2] = ["programs", "data"];
+const NEEDED_DIRECTORIES: [&str; 3] = [programs::DIRECTORY, "data", data::TEMPORARY];
 /// How much of a file is copied at once.
 const COPY_SIZE: usize = 1 << 20;
-/// Directories inside others that are removed at once.
-const MAX_DEPTH: usize = 16;
 
 fn is_protected(path: &str) -> bool {
     let mut names = fat::names(path);
@@ -189,23 +187,5 @@ pub fn create_directory(path: &str) -> Result<(), String> {
 
 /// Removes a file, or a directory with everything it has.
 pub fn remove(path: &str) -> Result<(), String> {
-    change(path, "removed", || match fat::list(path) {
-        Err(Error::NotADirectory) => fat::remove(path),
-        Err(error) => Err(error),
-        Ok(entries) => remove_directory(path, &entries, MAX_DEPTH),
-    })
-}
-
-fn remove_directory(path: &str, entries: &[fat::Entry], depth: usize) -> Result<(), Error> {
-    if depth == 0 {
-        return Err(Error::NotEmpty);
-    }
-    for entry in entries {
-        let path = format!("{path}/{}", entry.name);
-        match entry.is_directory {
-            true => remove_directory(&path, &fat::list(&path)?, depth - 1)?,
-            false => fat::remove(&path)?,
-        }
-    }
-    fat::remove_directory(path)
+    change(path, "removed", || fat::remove_all(path))
 }

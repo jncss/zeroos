@@ -78,6 +78,7 @@ The card is laid out like this:
     programs/                                        your programs
     examples/                                        programs that are not started, and their sources in src
     data/                                            what the programs save
+    tmp/                                             what they do not have to keep: it is emptied at each start
     system/                                          the kernel, its files and the logs
 
 ## Documentation

@@ -192,6 +192,11 @@ globalThis.steps = (() => {
       await refused(locked, 'rename', ['/programs/hello.elf', '/hello.elf', '']);
       await refused(locked, 'rename', ['/programs', '/others', '']);
       await refused(locked, 'remove', ['/programs/hello.elf']);
+      // The folder that the programs share can be used, but it has to be there, and it is not in the backups.
+      await refused(locked, 'remove', ['/tmp']);
+      await board.ask('write', ['/tmp/note.txt'], utf8('x'));
+      if ((await listCard()).some(({ path }) => path.startsWith('tmp'))) throw new Error('the backup has the folder "tmp"');
+      await board.ask('remove', ['/tmp/note.txt']);
       await refused(closed, 'move-from-programs', ['hello', '/programs', 'replace']);
       await refused(locked, 'move-from-programs', ['hello', '/system', '']);
       await refused('running', 'move-from-programs', ['web', '/examples', 'replace']);

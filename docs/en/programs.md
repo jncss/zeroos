@@ -39,8 +39,8 @@ it does not need can be taken away from it, in "Programs", on the administration
 
 - **Network**: connections, ports and looking up names. It can still know the date and time.
 - **Pins**: also what is connected to them, such as I2C and SPI devices, and the LED of the board.
-- **Files of others**: it only has its own directory. It cannot read the rest of the card, nor start other
-  programs from it.
+- **Files of others**: it only has its own directory. It cannot use `/tmp` or read the rest of the card,
+  nor start other programs from it.
 
 What is taken away gives `Error::Forbidden`. The programs that it starts cannot use it either, even if they
 can when they start by themselves. Each change counts from the next start of the program: to stop what it is
@@ -129,13 +129,22 @@ Each program can also save files, in its own directory of the card:
     for entry in file::list("")? { /* what it has saved */ }
 
 The paths that do not start with `/` are in that directory, which is `/data/hello` for `hello`.
-The kernel creates it when it is needed. A program can only write there, and the others cannot
+The kernel creates it when it is needed. The others cannot
 read it. If the power is cut, each file is as it was before or after the change, never halfway.
 Names can have letters without accents, digits, `-`, `_` and `.`, but not start or end with a dot.
 
 Each program can have 256 files and 64 MiB. The dates of the files are those of 1980 until the
 board knows the time. Writing wears the card out: rather than saving each measure, put several
 together, and save them once a minute for example.
+
+What does not have to be kept, or is for another program, goes in `/tmp`:
+
+    file::write("/tmp/photo.jpg", photo)?;
+
+It is the only other place where a program can write. All of them can read, change and remove what is
+there, so it is no place for passwords. It is emptied each time that the board starts, also when it restarts by
+itself. Together, all the programs can have 256 files and 64 MiB there, without folders.
+It is on the card too, so that writing there also wears it out.
 
 To know the date and time:
 
