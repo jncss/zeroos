@@ -1,3 +1,16 @@
+/** Whether a program, or something that it has started, is running or will be. */
+const isActive = ({ state, children }) => ['running', 'held', 'waiting', 'stopping'].includes(state) || children > 0;
+/** Stops a program, which takes a moment. */
+async function stopProgram(name) {
+  await board.json('stop', name);
+  for (let i = 0; i < 50; i++) {
+    await sleep(100);
+    const program = (await board.json('programs')).programs.find((other) => other.name === name);
+    if (!program || !isActive(program)) return;
+  }
+  throw new Error(`${name} does not stop`);
+}
+
 function programs(view) {
   view.subtitle('What runs on the board');
   const send = (chosen) => attempt(async () => {
@@ -16,16 +29,6 @@ function programs(view) {
   let last = null;
   const STATES = { running: 'good', held: 'warn', waiting: 'warn', stopping: 'warn' };
   const act = (action, name, done) => attempt(async () => { await board.json(action, name); await sleep(400); await refresh(); }, done);
-  /** A program takes a moment to stop. */
-  const stop = async (name) => {
-    await board.json('stop', name);
-    for (let i = 0; i < 50; i++) {
-      await sleep(100);
-      const program = (await board.json('programs')).programs.find((other) => other.name === name);
-      if (!program || !['running', 'held', 'waiting', 'stopping'].includes(program.state) && !program.children) return;
-    }
-    throw new Error(`${name} does not stop`);
-  };
   const isStartup = (program) => program.place !== null;
   const inOrder = (all) => all.filter(isStartup).sort((a, b) => a.place - b.place);
   const MAX_DELAY = 3600;
@@ -103,19 +106,19 @@ function programs(view) {
     };
     list.replaceChildren(now.programs.length ? table(['Program', 'State', ['Processor', 'right wide-only'], ['Memory', 'right wide-only'], 'Starts with the board', ''], now.programs.map((program) => {
       const { name, state } = program;
-      const isActive = ['running', 'held', 'waiting', 'stopping'].includes(state) || program.children > 0;
+      const isOn = isActive(program);
       const since = { running: `for ${duration(program.seconds)}`, held: `${duration(program.seconds)} so far`, idle: '' }[state] ?? `${duration(program.seconds)} ago`;
       const details = [since, state !== 'held' && program.end, program.failures && `failed ${program.failures} ${program.failures === 1 ? 'time' : 'times'}`, program.children && `with ${program.children} more`];
       return h('tr', {},
         h('td', {}, h('span', { class: 'name' }, name)),
         h('td', {}, badge(state === 'idle' ? 'not started' : state === 'waiting' ? 'starting again' : state === 'held' ? `waiting for ${program.end}` : state, STATES[state] ?? '', state === 'running'),
           h('div', { class: 'muted small' }, details.filter(Boolean).join(' · '))),
-        h('td', { class: 'right wide-only' }, isActive ? load('programs', 'name', program) : '—'),
-        h('td', { class: 'right wide-only' }, isActive ? size(program.memory) : '—'),
+        h('td', { class: 'right wide-only' }, isOn ? load('programs', 'name', program) : '—'),
+        h('td', { class: 'right wide-only' }, isOn ? size(program.memory) : '—'),
         h('td', {}, h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': isStartup(program), 'aria-label': `${name} starts with the board`, onclick: () => setStartup(name, !isStartup(program)) })),
-        h('td', {}, h('div', { class: 'row end' }, isActive ? [
-          iconButton('Restart', 'restart', () => attempt(async () => { await stop(name); await board.json('start', name); await sleep(300); await refresh(); }, `${name} has started again`)),
-          iconButton('Stop', 'stop', () => attempt(async () => { await stop(name); await refresh(); }, `${name} has stopped`)),
+        h('td', {}, h('div', { class: 'row end' }, isOn ? [
+          iconButton('Restart', 'restart', () => attempt(async () => { await stopProgram(name); await board.json('start', name); await sleep(300); await refresh(); }, `${name} has started again`)),
+          iconButton('Stop', 'stop', () => attempt(async () => { await stopProgram(name); await refresh(); }, `${name} has stopped`)),
         ] : [
           iconButton('Start', 'play', () => act('start', name, `${name} has started`)),
           iconButton('Remove', 'trash', async () => {

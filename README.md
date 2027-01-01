@@ -327,6 +327,7 @@ port, from 1 to 49151, there is `admin.port`. Without a user and a password ther
 | Wi-Fi    | The current connection, and the networks nearby                             |
 | Settings | `settings.txt`, as a form or as text                                        |
 | Update   | Installing a kernel and programs                                            |
+| Backup   | A copy of what is yours on the card, in a single file, and putting it back  |
 | Console  | What the board says, as it comes out; "Screen" shows an exact copy of its screen, also without a monitor |
 | Logs     | The messages of each start: all, only the problems or those of one origin   |
 
@@ -364,6 +365,16 @@ they are sent, the log says how long it took, and what took the time: receiving 
 them on the card, or waiting for the next one. "Cancel" stops the transfer and removes what had
 arrived or been copied; if there was already a file with that name, it stays as it was. Smaller files are sent in
 one go: the one on its way arrives, and those after it are not sent.
+
+"Backup" downloads in a single ZIP file, which any computer can open, what you choose: the settings, the
+schedule, the programs, what they have saved and, if you want, the other files of the card. To put it
+back, drop the file in the same section: you can choose again, and the whole file is checked before
+anything changes. What the card has with the same names is replaced, and the rest stays. The settings
+come last, on trial if needed. The file has the passwords and the key inside, without encryption: keep it
+somewhere safe.
+
+To move to another card, make it with `make sdcard`, with the Wi-Fi and the user and password of the page
+in its `settings.txt`. When the page opens, restore the backup. The kernel and the firmware are not in it.
 
 Sizes count by 1024, in KiB and MiB. A file manager that counts by 1000 shows a larger number for
 the same file: 71.0 MB are 67.7 MiB.

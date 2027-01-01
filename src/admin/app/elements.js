@@ -9,6 +9,7 @@ const ICONS = {
   wifi: 'M2.5 9a14 14 0 0 1 19 0M5.8 12.6a9 9 0 0 1 12.4 0M9 16.1a4.4 4.4 0 0 1 6 0M12 19.5h.01',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z',
   update: 'M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3',
+  backup: 'M4 4h16v5H4zM5.500 9v11h13V9M10 13h4',
   console: 'M4 5h16v14H4zM7.500 9.500l2.500 2.500-2.500 2.500M12.500 14.500h4',
   logs: 'M4 6h16M4 12h16M4 18h10',
   full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
@@ -123,4 +124,5 @@ function duration(seconds) {
     return i && !count ? '' : `${count} ${name}`;
   }).join(' ').trim();
 }
+const plural = (count, what) => `${count} ${what}${count === 1 ? '' : 's'}`;
 const percent = (share) => `${Math.round(share * 100)}%`;

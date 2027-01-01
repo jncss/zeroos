@@ -22,8 +22,8 @@ function update(view) {
         const { programs: all } = await board.json('programs');
         for (const { name, state: how } of all) {
           if (how !== 'running' || !own.some((file) => file.name.toLowerCase() === `${name}.elf`.toLowerCase())) continue;
-          await board.json('stop', name);
-          for (let i = 0; i < 30 && !await board.json('start', name).then(() => true, () => false); i++) await sleep(200);
+          await stopProgram(name);
+          await board.json('start', name);
         }
       }
     });

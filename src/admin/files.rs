@@ -15,7 +15,7 @@ use alloc::{format, string::String, vec::Vec};
 const SYSTEM: &str = "system";
 /// In the root of the card. `settings.txt` and `crontab.txt` have their own way to be changed, which
 /// checks them.
-const NEEDED: [&str; 9] = [
+const NEEDED: [&str; 7] = [
     "bootcode.bin",
     "start.elf",
     "fixup.dat",
@@ -23,9 +23,8 @@ const NEEDED: [&str; 9] = [
     "tryboot.txt",
     "settings.txt",
     "crontab.txt",
-    "programs",
-    "data",
 ];
+const NEEDED_DIRECTORIES: [&str; 2] = ["programs", "data"];
 /// How much of a file is copied at once.
 const COPY_SIZE: usize = 1 << 20;
 /// Directories inside others that are removed at once.
@@ -36,7 +35,9 @@ fn is_protected(path: &str) -> bool {
     match (names.next(), names.next()) {
         (None, _) => true,
         (Some(name), _) if name == SYSTEM => true,
-        (Some(name), None) => NEEDED.contains(&name.as_str()),
+        (Some(name), None) => {
+            NEEDED.contains(&name.as_str()) || NEEDED_DIRECTORIES.contains(&name.as_str())
+        }
         _ => false,
     }
 }
@@ -51,6 +52,10 @@ fn check(path: &str) -> Result<(), String> {
 /// Does something with a file, and notes in the log how it went.
 fn change<R>(path: &str, what: &str, f: impl FnOnce() -> Result<R, Error>) -> Result<R, String> {
     check(path)?;
+    tell(path, what, f)
+}
+
+fn tell<R>(path: &str, what: &str, f: impl FnOnce() -> Result<R, Error>) -> Result<R, String> {
     let result = f().map_err(|error| format!("{path}: {error}"));
     match &result {
         Ok(_) => note!("admin", "{path} {what}"),
@@ -137,7 +142,14 @@ pub fn rename(from: &str, to: &str, can_replace: bool) -> Result<(), String> {
 }
 
 pub fn create_directory(path: &str) -> Result<(), String> {
-    let is_new = change(path, "created", || fat::create_directory(path))?;
+    // A new card does not have them all, and creating them does no harm.
+    if !NEEDED_DIRECTORIES
+        .iter()
+        .any(|&name| fat::names(path).eq([name]))
+    {
+        check(path)?;
+    }
+    let is_new = tell(path, "created", || fat::create_directory(path))?;
     let exists = || format!("{path}: {}", Error::Exists);
     is_new.then_some(()).ok_or_else(exists)
 }

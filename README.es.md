@@ -333,6 +333,7 @@ otro puerto, del 1 al 49151, está `admin.port`. Sin usuario y contraseña no ha
 | Wi-Fi    | La conexión actual y las redes cercanas                                                   |
 | Settings | `settings.txt`, como formulario o como texto                                              |
 | Update   | Instalar un kernel y programas                                                            |
+| Backup   | Una copia de lo que es tuyo en la tarjeta, en un solo archivo, y recuperarla              |
 | Console  | Lo que dice la placa, a medida que sale; «Screen» muestra una copia exacta de su pantalla, también sin monitor |
 | Logs     | Los mensajes de cada arranque: todos, solo los problemas o los de un solo origen          |
 
@@ -371,6 +372,16 @@ los trozos, comprobarlos, escribirlos en la tarjeta o esperar el siguiente. "Can
 transferencia y borra lo que había llegado o se había copiado; si ya había un archivo con ese nombre, se queda como
 estaba. Los más pequeños se envían de una vez: el que se está enviando llega, y los siguientes ya no
 se envían.
+
+"Backup" descarga en un solo archivo ZIP, que cualquier ordenador puede abrir, lo que elijas: la
+configuración, las tareas programadas, los programas, lo que han guardado y, si quieres, los demás
+archivos de la tarjeta. Para recuperarlo, suelta el archivo en la misma sección: puedes volver a elegir, y
+el archivo se comprueba entero antes de cambiar nada. Lo que la tarjeta tiene con los mismos nombres se
+sustituye, y el resto se queda. La configuración va al final, a prueba si hace falta. El archivo lleva
+dentro las contraseñas y la clave, sin cifrar: guárdalo en un lugar seguro.
+
+Para pasar a otra tarjeta, hazla con `make sdcard`, con la Wi-Fi y el usuario y la contraseña de la
+página en su `settings.txt`. Cuando se abra la página, recupera la copia. El kernel y el firmware no están.
 
 Los tamaños cuentan de 1024 en 1024, en KiB y MiB. Un gestor de archivos que cuente de 1000 en 1000
 muestra un número mayor para el mismo archivo: 71,0 MB son 67,7 MiB.

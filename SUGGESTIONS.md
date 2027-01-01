@@ -10,17 +10,16 @@ stands power cuts, hangs and bad updates.
 | -- | ------------------------------------------------------- | --------------------------- | ------ |
 | 1  | [Automatic tests](#1-automatic-tests) (started)         | Changing things without fear | Medium |
 | 2  | [A second Wi-Fi network](#2-a-second-wi-fi-network)     | Not losing the board        | Small  |
-| 3  | [Backup from the page](#3-backup-from-the-page)         | Recovering a card           | Small  |
-| 4  | [MQTT](#4-mqtt)                                         | Home automation             | Medium |
-| 5  | [PWM and SPI](#5-pwm-and-spi)                           | More devices                | Medium |
-| 6  | [HTTPS for the programs](#6-https-for-the-programs)     | Services on the internet    | Large  |
-| 7  | [Permissions for each program](#7-permissions-for-each-program) | Security            | Medium |
-| 8  | [Version of the system calls](#8-version-of-the-system-calls) | Clear errors          | Small  |
-| 9  | [A shorter README](#9-a-shorter-readme)                | Finding things              | Medium |
-| 10 | [Watching the size of the kernel](#10-watching-the-size-of-the-kernel) | Room to grow | Small  |
+| 3  | [MQTT](#3-mqtt)                                         | Home automation             | Medium |
+| 4  | [PWM and SPI](#4-pwm-and-spi)                           | More devices                | Medium |
+| 5  | [HTTPS for the programs](#5-https-for-the-programs)     | Services on the internet    | Large  |
+| 6  | [Permissions for each program](#6-permissions-for-each-program) | Security            | Medium |
+| 7  | [Version of the system calls](#7-version-of-the-system-calls) | Clear errors          | Small  |
+| 8  | [A shorter README](#8-a-shorter-readme)                | Finding things              | Medium |
+| 9  | [Watching the size of the kernel](#9-watching-the-size-of-the-kernel) | Room to grow | Small  |
 
-They are in the order in which I would do them. The first one protects everything else. The next two
-are short, and useful from the first day. HTTPS is the one that opens the most doors, but also the
+They are in the order in which I would do them. The first one protects everything else. The next one
+is short, and useful from the first day. HTTPS is the one that opens the most doors, but also the
 longest.
 
 ## Protecting the work
@@ -42,25 +41,19 @@ Only one fits in the settings. If the router is changed, or its password, the bo
 and the card has to be taken out. With a second network, used when the first one fails, it would
 still be there.
 
-### 3. Backup from the page
-
-A button to download the settings, the schedule, the programs and what they have saved, in a single
-file, and another one to put it all back. Cards wear out: with this, a new one would be ready in
-minutes. The file would have the passwords inside, and the page should say so.
-
-### 4. MQTT
+### 3. MQTT
 
 The usual way of sending measurements to Home Assistant and similar systems, inside the home
 network. It is a simple protocol over TCP, which the programs already have: it could be a module of
 the library of the programs, with an example, without touching the kernel. Without encryption, it is
 only for a trusted network.
 
-### 5. PWM and SPI
+### 4. PWM and SPI
 
 Programs have pins and I2C. With PWM they could also dim a LED or move a servo, and with SPI, use
 many small screens and faster sensors.
 
-### 6. HTTPS for the programs
+### 5. HTTPS for the programs
 
 The greatest limitation: almost no service on the internet accepts connections without encryption.
 
@@ -71,13 +64,13 @@ the kernel would not grow.
 
 ## Security
 
-### 7. Permissions for each program
+### 6. Permissions for each program
 
 Any program can use the network and the pins, and read almost the whole card, except the settings
 and `system`. The section "Programs" of the page could have a choice for each one: network, pins, files
 of others. It matters more the day programs written by others are run.
 
-### 8. Version of the system calls
+### 7. Version of the system calls
 
 If the system calls change, an old program with a new kernel can fail without explaining why. Each
 program could carry the version it was built for, and the kernel would say "it was built for another
@@ -85,14 +78,14 @@ version" instead of starting it.
 
 ## Maintenance
 
-### 9. A shorter README
+### 8. A shorter README
 
 It has more than 940 lines, in three languages. The introduction and the first steps could stay
 there, and the rest go to a `docs/` directory, with one file per subject.
 
-### 10. Watching the size of the kernel
+### 9. Watching the size of the kernel
 
-It takes up 746 KiB of the 1 MiB reserved for it on the card. There is room, but it should be known
+It takes up 770 KiB of the 1 MiB reserved for it on the card. There is room, but it should be known
 before it runs out: `make` could show the size, and warn from 900 KiB on.
 
 ## Not checked on a real board yet

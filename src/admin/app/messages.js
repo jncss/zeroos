@@ -1,5 +1,3 @@
-const plural = (count, what) => `${count} ${what}${count === 1 ? '' : 's'}`;
-
 /** Those that write in the log and are not programs. */
 const SYSTEM_ORIGINS = {
   admin: 'Administration', card: 'microSD card', cron: 'Schedule', kernel: 'Fatal errors', log: 'Log', net: 'Network', programs: 'Programs, in general',

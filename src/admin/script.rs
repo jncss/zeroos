@@ -22,6 +22,7 @@ pub const SCRIPT: &[u8] = join!(
     "dialogs",
     "restart",
     "transfers",
+    "zip",
     "editor",
     "settings-file",
     "views",
@@ -33,6 +34,7 @@ pub const SCRIPT: &[u8] = join!(
     "wifi",
     "settings",
     "update",
+    "backup",
     // The console and the logs show the same messages.
     "messages",
     "console",

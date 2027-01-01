@@ -29,6 +29,7 @@ const VIEWS = {
   wifi: { title: 'Wi-Fi', icon: 'wifi', build: wifi },
   settings: { title: 'Settings', icon: 'settings', build: settings },
   update: { title: 'Update', icon: 'update', build: update },
+  backup: { title: 'Backup', icon: 'backup', build: backup },
   console: { title: 'Console', icon: 'console', build: terminal },
   logs: { title: 'Logs', icon: 'logs', build: logs },
 };

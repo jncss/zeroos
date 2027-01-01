@@ -330,6 +330,7 @@ altre port, de l'1 al 49151, hi ha `admin.port`. Sense usuari i contrasenya no h
 | Wi-Fi    | La connexió actual i les xarxes properes                                                 |
 | Settings | `settings.txt`, com a formulari o com a text                                             |
 | Update   | Instal·lar un kernel i programes                                                         |
+| Backup   | Una còpia del que és teu a la targeta, en un sol fitxer, i recuperar-la                  |
 | Console  | El que diu la placa, a mesura que surt; «Screen» mostra una còpia exacta de la seva pantalla, també sense monitor |
 | Logs     | Els missatges de cada arrencada: tots, només els problemes o els d'un sol origen         |
 
@@ -367,6 +368,16 @@ Quan s'envien, el registre diu quant ha trigat, i en què s'ha gastat el temps: 
 comprovar-los, escriure'ls a la targeta o esperar el següent. "Cancel" atura la transferència i
 esborra el que havia arribat o s'havia copiat; si ja hi havia un fitxer amb aquest nom, es queda com estava. Els més
 petits s'envien d'un sol cop: el que s'està enviant arriba, i els següents ja no s'envien.
+
+"Backup" baixa en un sol fitxer ZIP, que qualsevol ordinador pot obrir, el que triïs: la configuració, les
+tasques programades, els programes, el que han desat i, si vols, els altres fitxers de la targeta. Per
+recuperar-ho, deixa anar el fitxer a la mateixa secció: pots tornar a triar, i el fitxer es comprova
+sencer abans de canviar res. El que la targeta té amb els mateixos noms se substitueix, i la resta es
+queda. La configuració va al final, a prova si cal. El fitxer porta a dins les contrasenyes i la clau,
+sense xifrar: guarda'l en un lloc segur.
+
+Per passar a una altra targeta, fes-la amb `make sdcard`, amb la Wi-Fi i l'usuari i la contrasenya de la
+pàgina al seu `settings.txt`. Quan s'obri la pàgina, recupera la còpia. El kernel i el firmware no hi són.
 
 Les mides compten de 1024 en 1024, en KiB i MiB. Un gestor de fitxers que compti de 1000 en 1000
 mostra un número més gran per al mateix fitxer: 71,0 MB són 67,7 MiB.
