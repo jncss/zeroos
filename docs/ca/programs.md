@@ -52,7 +52,8 @@ La configuració, `system` i el que han desat els altres programes no ho pot lle
 
 Un fitxer acabat en `.lua`, que no es compila, també pot ser un programa, com ara `programs/lamp.lua`. L'executa un
 altre programa, l'intèrpret de [zeroos-lua](https://github.com/jncss/zeroos-lua/blob/main/README.ca.md), que ha de ser a
-`programs/lua.elf`: si no hi és, el kernel diu que falta. Allà també diu com posar-lo a la placa i què poden fer els programes. Fora
+`programs/lua.elf`: si no hi és, el kernel diu que falta. El seu README explica com posar-lo a la placa i què
+poden fer els programes. Fora
 d'això, és com els altres: `lamp` té el seu nom a la configuració, a l'horari i al registre, la seva carpeta,
 `/data/lamp`, i el que se li pot treure. El seu propi fitxer sempre el pot llegir.
 

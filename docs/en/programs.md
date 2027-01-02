@@ -52,7 +52,8 @@ The settings, `system` and what other programs have saved cannot be read by any 
 
 A file ending in `.lua`, which is not compiled, can also be a program, such as `programs/lamp.lua`. What runs it is
 another program, the interpreter of [zeroos-lua](https://github.com/jncss/zeroos-lua), which has to be in `programs/lua.elf`:
-without it, the kernel says that it is missing. There it also says how to put it on the board, and what the programs can do. Apart from that, it is like the others: `lamp` has its own name in the settings, the schedule and the log, its
+without it, the kernel says that it is missing. Its README tells how to put it on the board, and what
+the programs can do. Apart from that, it is like the others: `lamp` has its own name in the settings, the schedule and the log, its
 own directory, `/data/lamp`, and what can be taken away from it. It can always read its own file.
 
 There cannot be two programs with the same name: if the card has both `lamp.elf` and `lamp.lua`, the second one is not
