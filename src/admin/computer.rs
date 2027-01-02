@@ -127,6 +127,7 @@ impl Computer {
                 let (name, kind) = programs::split(name).ok_or("not a program")?;
                 written(programs::add(name, kind, content)?)
             }
+            Action::Project(name) => written(programs::add_project(name, content)?),
             Action::Example(name) => written(write_example(name, content)?),
             Action::Programs => done(&programs::list()?),
             Action::Start(name) => {
@@ -201,6 +202,7 @@ fn parse<'a>(method: &str, path: &'a str) -> Option<Action<'a>> {
         ("POST", ["update", "restart"]) => Action::Restart,
         ("PUT", ["update", "settings"]) => Action::Settings,
         ("PUT", ["update", "programs", name]) => Action::Program(name),
+        ("PUT", ["update", "projects", name]) => Action::Project(name),
         ("PUT", ["update", "examples", name]) => Action::Example(name),
         ("GET", ["programs"]) => Action::Programs,
         ("POST", ["programs", name, "start"]) => Action::Start(name),
@@ -221,9 +223,10 @@ fn parse<'a>(method: &str, path: &'a str) -> Option<Action<'a>> {
     let is_valid = match action {
         Action::Program(name) => update::is_program(name),
         Action::Example(name) => update::is_example(name),
-        Action::Start(name) | Action::Stop(name) | Action::RemoveProgram(name) => {
-            update::is_program_name(name)
-        }
+        Action::Project(name)
+        | Action::Start(name)
+        | Action::Stop(name)
+        | Action::RemoveProgram(name) => update::is_program_name(name),
         Action::ReadFile(path, _) | Action::WriteFile(path) | Action::RemoveFile(path) => {
             split(path).is_ok()
         }

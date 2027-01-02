@@ -26,7 +26,7 @@ impl Origins {
         let directory = match noted {
             Some((_, directory)) => directory.into(),
             // It may have been put in both places from the computer. The source of an example stays.
-            None if kind == Kind::Lua => return None,
+            None if kind != Kind::Native => return None,
             None => {
                 fat::open(&format!("{}/{name}.rs", programs::SOURCES)).ok()?;
                 format!("/{}", programs::EXAMPLES)
@@ -42,7 +42,7 @@ pub fn note(name: &str, from: &str) {
     let Some((directory, file)) = from.rsplit_once('/') else {
         return;
     };
-    if programs::split(file).is_some() {
+    if !file.ends_with(".new") {
         save(
             name,
             Some(if directory.is_empty() { "/" } else { directory }),

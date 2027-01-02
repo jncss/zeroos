@@ -922,8 +922,11 @@ fn script_arguments(path: &str, arguments: &str) -> Result<String, Error> {
     is_valid.then_some(text).ok_or(Error::BadPath)
 }
 
-/// Name of a program from the path of its file.
+/// Name of a program from the path of its file, which can be anywhere.
 fn name_of(path: &str) -> &str {
+    if let Some(name) = programs::name_of(path) {
+        return name;
+    }
     let file = path.rsplit('/').next().unwrap_or(path);
     file.rsplit_once('.').map_or(file, |(name, _)| name)
 }

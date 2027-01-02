@@ -58,6 +58,11 @@ d'això, és com els altres: `lamp` té el seu nom a la configuració, a l'horar
 No hi pot haver dos programes amb el mateix nom: si a la targeta hi ha `lamp.elf` i `lamp.lua`, el segon no es fa
 servir, i el kernel n'avisa. El nom d'un fitxer `.lua` només pot tenir lletres, xifres, `-` i `_`.
 
+Si té uns quants fitxers, pot tenir una carpeta pròpia, amb el nom del programa: s'executa `programs/garden/main.lua`, i
+`require "pump"` carrega `programs/garden/pump.lua`. El programa pot llegir tot el que hi ha, però no canviar-ho: el que desa
+va a `/data/garden`. Quan se n'envia una versió nova, substitueix la vella un cop és completa, de manera que un tall de
+corrent en deixa una o l'altra.
+
 ## Escriure'n
 
 Una targeta nova no té cap programa a `programs`. A `examples` n'hi ha un de breu per a cada cosa que poden

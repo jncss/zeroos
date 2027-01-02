@@ -39,7 +39,7 @@ To move something to another folder, press "Move" next to it, or mark several th
 screen and press "Move" above.
 
 Programs only run from `programs`, and that folder can only be looked at and copied from in "Files".
-They get in with "Add program" in "Programs", with "Move to programs", next to any `.elf` file of another
+They get in with "Add program" in "Programs", with "Move to programs", next to any `.elf` or `.lua` file of another
 folder, with "Update", with a backup, or from the computer. The board checks them first: what is not a
 program, or is for another version of ZeroOS, does not get in, and the one that was there stays.
 
@@ -51,8 +51,13 @@ one that was added from the computer, the button is "Move to another folder", an
 given another name: in the same folder, `hello-copy.elf` is suggested. The board copies it by itself, so
 it does not go through the network. The files that the board needs to start can be copied too.
 
-Text files of up to 1 MiB open in an editor by pressing their name. Code is shown in colours: Rust, C,
-JavaScript, Python, shell, HTML, CSS, JSON, TOML and YAML, up to 100 KiB.
+Programs [in Lua](programs.md#in-lua) can be changed here. "Edit", in "Programs", opens the text, and "Save and
+restart" runs it with the changes. If the program has its own folder, which gets in with "Add folder", or with "Move to
+programs" next to any folder that has a `main.lua`, "Edit" opens the folder in "Files": there, files can be added, changed
+and removed, except for `main.lua`, which can only be changed.
+
+Text files of up to 1 MiB open in an editor by pressing their name, and "New file" writes another one. Code is shown in
+colours: Rust, C, Lua, JavaScript, Python, shell, HTML, CSS, JSON, TOML and YAML, up to 100 KiB.
 
 A [database](databases.md), of any size and with any name, opens with its tables when its name is pressed. It can be one
 of a program, in `/data`, or any other that goisam has made. "New database" makes one without tables in the folder that is

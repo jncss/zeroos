@@ -5,14 +5,15 @@
 //! also writes in `system` without using the file system (see `fatal`).
 //!
 //! Nothing can be put in `programs` as a file: programs come in and go out in other ways, which
-//! check them and keep the settings up to date (see `programs`).
+//! check them and keep the settings up to date (see `programs`). What is inside a program in Lua with
+//! its own directory can be changed like anywhere else, but what runs, `MAIN`, has to stay there.
 
 use super::json::{self, Object};
 use crate::{
     clock, data,
     fat::{self, Error},
     origins::Origins,
-    programs,
+    programs::{self, Kind},
 };
 use alloc::{format, string::String, vec::Vec};
 
@@ -39,14 +40,25 @@ fn is_protected(path: &str) -> bool {
         (Some(name), _) if name == SYSTEM => true,
         // What is not a program should not be there, and can be taken out. Neither are those files
         // that some computers leave, which start with a dot.
-        (Some(name), Some(file)) if name == programs::DIRECTORY => {
-            programs::name_of(path).is_some() && !file.starts_with('.')
+        (Some(name), Some(_)) if name == programs::DIRECTORY => {
+            programs::owner_of(path).is_some() && (names.next().is_none() || is_main(path))
         }
         (Some(name), None) => {
             NEEDED.contains(&name.as_str()) || NEEDED_DIRECTORIES.contains(&name.as_str())
         }
         _ => false,
     }
+}
+
+/// Whether it is what runs of a program with its own directory.
+fn is_main(path: &str) -> bool {
+    fat::names(path).count() == 3 && programs::name_of(path).is_some()
+}
+
+/// Whether it is inside one of those directories.
+fn is_inside_project(path: &str) -> bool {
+    fat::names(path).count() > 2
+        && programs::owner_of(path).is_some_and(|(_, kind)| kind == Kind::Project)
 }
 
 pub fn check(path: &str) -> Result<(), String> {
@@ -59,11 +71,18 @@ pub fn check(path: &str) -> Result<(), String> {
 /// The same, for something new.
 pub fn check_target(path: &str) -> Result<(), String> {
     match fat::names(path).next() {
+        _ if is_inside_project(path) => Ok(()),
         Some(name) if name == programs::DIRECTORY => Err(format!(
             "{path}: only programs can be there, and not as files"
         )),
         _ => check(path),
     }
+}
+
+/// Writes something new, or over what there was.
+fn put<R>(path: &str, what: &str, f: impl FnOnce() -> Result<R, Error>) -> Result<R, String> {
+    check_target(path)?;
+    tell(path, what, f)
 }
 
 /// Does something with a file, and notes in the log how it went.
@@ -86,9 +105,9 @@ pub fn list(path: &str) -> Result<String, String> {
     let origins = Origins::read();
     Ok(json::list(entries.iter().map(|entry| {
         let full = format!("{path}/{}", entry.name);
-        let origin = programs::name_of(&full)
-            .and(programs::split(&entry.name))
-            .and_then(|(name, kind)| origins.find(name, kind));
+        // Not what is inside a project.
+        let program = programs::owner_of(&full).filter(|_| fat::names(&full).count() == 2);
+        let origin = program.and_then(|(name, kind)| origins.find(name, kind));
         Object::new()
             .text("name", &entry.name)
             .number("directory", entry.is_directory)
@@ -99,6 +118,11 @@ pub fn list(path: &str) -> Result<String, String> {
             )
             .number("protected", is_protected(&full))
             .text("origin", &origin.unwrap_or_default())
+            // Whether it can be, or is, a program.
+            .number(
+                "project",
+                entry.is_directory && programs::projects::is_project(&full),
+            )
             .end()
     })))
 }
@@ -110,8 +134,7 @@ pub fn read(path: &str, position: usize, size: usize) -> Result<Vec<u8>, String>
 }
 
 pub fn write(path: &str, content: &[u8]) -> Result<(), String> {
-    check_target(path)?;
-    change(path, "written", || {
+    put(path, "written", || {
         fat::write(path, content, clock::local_time()).map(|_| ())
     })
 }
@@ -147,7 +170,7 @@ pub fn copy(
     } else if !can_replace && fat::open(to).is_ok() {
         return Err(format!("{to}: {}", Error::Exists));
     } else {
-        change(to, &format!("copied from {from}"), || {
+        put(to, &format!("copied from {from}"), || {
             fat::write(to, &piece, clock::local_time())
         })?;
     }

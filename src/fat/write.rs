@@ -105,6 +105,12 @@ impl Volume {
         self.free(&runs)
     }
 
+    /// See `fat::remove_name`.
+    pub(super) fn remove_name(&mut self, path: &str) -> Result<(), Error> {
+        let (mut directory, _, old) = self.find_to_change(path)?;
+        directory.remove(self, old.ok_or(Error::NotFound)?.position)
+    }
+
     /// First the new name is written, and then the old one is removed: at no time is it without
     /// a name.
     pub(super) fn rename(&mut self, from: &str, to: &str, can_replace: bool) -> Result<(), Error> {

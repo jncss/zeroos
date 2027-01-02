@@ -55,7 +55,12 @@ pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
         "rename" => files::rename(next(), next(), next() == "replace").map(done)?,
         "mkdir" => files::create_directory(next()).map(done)?,
         "remove" => files::remove(next()).map(done)?,
-        "add-program" => programs::add(next(), Kind::Native, content).map(|_| done(()))?,
+        "add-program" => {
+            let file = next();
+            let (name, kind) = programs::split(file)
+                .ok_or_else(|| format!("{file}: programs end in .elf or .lua"))?;
+            programs::add(name, kind, content).map(|_| done(()))?
+        }
         "move-to-programs" => {
             files::move_to_programs(next(), next(), next() == "replace").map(done)?
         }
@@ -241,7 +246,7 @@ fn list_programs() -> Result<String, String> {
             .number("files", program.permissions.files);
         Object::new()
             .text("name", &program.name)
-            .text("file", &format!("{}.{}", program.name, kind.extension()))
+            .text("file", &kind.file(&program.name))
             .option("place", program.place)
             .number("network", program.needs.network)
             .number("time", program.needs.time)

@@ -1,5 +1,7 @@
 //! The programs that the kernel runs: those of the start, and those asked for over the network.
 
+pub mod projects;
+
 use crate::{
     clock, cron, data, fat,
     lock::Mutex,
@@ -7,7 +9,8 @@ use crate::{
     process::{self, Exit, Group, Process},
     sched,
     settings::{self, Needs, Permissions},
-    socket, timer, trial, update,
+    socket, timer, trial,
+    update::{self, MAIN},
 };
 use alloc::{format, string::String, sync::Arc, vec::Vec};
 use core::fmt;
@@ -22,20 +25,24 @@ pub const SOURCES: &str = "examples/src";
 /// Runs the programs in Lua. It is a program too, and by itself it is like any other.
 pub const INTERPRETER: &str = "programs/lua.elf";
 
-/// What the file of a program has, as its extension tells.
-#[derive(Clone, Copy, PartialEq)]
+/// What a program is, as the extension of its file tells. With the same name, the first ones are used.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     /// For the processor.
     Native,
     /// Text, for the interpreter: see `Process::load`.
     Lua,
+    /// The same, with a directory instead of a file: see `projects`.
+    Project,
 }
 
 impl Kind {
-    pub fn extension(self) -> &'static str {
+    /// Name of the file, or of the directory, of a program.
+    pub fn file(self, name: &str) -> String {
         match self {
-            Kind::Native => "elf",
-            Kind::Lua => "lua",
+            Kind::Native => format!("{name}.elf"),
+            Kind::Lua => format!("{name}.lua"),
+            Kind::Project => name.into(),
         }
     }
 }
@@ -129,6 +136,7 @@ pub fn start_all() -> Result<(), fat::Error> {
             );
         }
     }
+    projects::recover();
     check_files()?;
     for (place, name) in startup(&file)?.into_iter().enumerate() {
         let needs = settings::needs(&file, &name);
@@ -150,16 +158,20 @@ fn startup(file: &[u8]) -> Result<Vec<String>, fat::Error> {
 /// Tells about the files that seem to be programs, but cannot be started.
 fn check_files() -> Result<(), fat::Error> {
     let files = files()?;
-    for (name, _) in files.iter().filter(|(_, kind)| *kind == Kind::Lua) {
-        let is_native =
-            |(other, kind): &(String, Kind)| *kind == Kind::Native && is_same(other, name);
+    for (name, kind) in files.iter().filter(|(_, kind)| *kind != Kind::Native) {
+        let file = kind.file(name);
         if !update::is_program_name(name) {
-            warning!("programs", "{name}.lua: {NAME_RULE}");
-        } else if files.iter().any(is_native) {
-            warning!(
-                "programs",
-                "{name}.lua is not used, as there is also {name}.elf"
-            );
+            warning!("programs", "{file}: {NAME_RULE}");
+        } else if let Some(other) = files
+            .iter()
+            .filter(|other| is_before(other, name, *kind))
+            .map(|(_, other)| other)
+            .min()
+        {
+            let other = other.file(name);
+            warning!("programs", "{file} is not used, as there is also {other}");
+        } else if *kind == Kind::Project && !projects::is_project(&path_of(name, *kind)) {
+            warning!("programs", "{file}: {MAIN} is missing");
         }
     }
     Ok(())
@@ -177,10 +189,10 @@ pub fn exists(name: &str) -> Result<bool, String> {
     Ok(find(name)?.is_some())
 }
 
-/// Name of the file of a program.
+/// Name of the file of a program, or of its directory.
 pub fn file_of(name: &str) -> Result<String, String> {
     let (name, kind) = find(name)?.ok_or(MISSING)?;
-    Ok(format!("{name}.{}", kind.extension()))
+    Ok(kind.file(&name))
 }
 
 /// Starts a program that is not running. `arguments` is a text for it.
@@ -230,7 +242,16 @@ const NAME_RULE: &str = "a name can only have letters, digits, - and _, and 32 o
 
 /// Path of a program.
 fn path_of(name: &str, kind: Kind) -> String {
-    format!("{DIRECTORY}/{name}.{}", kind.extension())
+    format!("{DIRECTORY}/{}", kind.file(name))
+}
+
+/// Path of the file that runs.
+fn start_of(name: &str, kind: Kind) -> String {
+    let path = path_of(name, kind);
+    match kind {
+        Kind::Project => format!("{path}/{MAIN}"),
+        _ => path,
+    }
 }
 
 /// Checks that a program can be changed now, and returns its name as it is on the card, and what it is.
@@ -245,8 +266,8 @@ fn find_idle(name: &str) -> Result<(String, Kind), String> {
     }
 }
 
-/// Checks that something can be a program with this name, before it is put with the others.
-fn check_new(name: &str, kind: Kind, image: &[u8]) -> Result<(), String> {
+/// Checks that there can be a program with this name, before it is put with the others.
+fn check_name(name: &str, kind: Kind) -> Result<(), String> {
     if !trial::is_idle() {
         return Err(format!("{}", trial::Error::Busy));
     }
@@ -257,49 +278,93 @@ fn check_new(name: &str, kind: Kind, image: &[u8]) -> Result<(), String> {
     if let Some((other, old)) = find(name)?
         && old != kind
     {
-        let extension = old.extension();
+        let other = old.file(&other);
         return Err(format!(
-            "there is already a program in {other}.{extension}: remove it first"
+            "there is already a program in {other}: remove it first"
         ));
     }
+    Ok(())
+}
+
+/// The same, also with what it is going to be: a file or, for a project, its path.
+fn check_new(name: &str, kind: Kind, from: &str) -> Result<(), String> {
+    check_name(name, kind)?;
+    match kind {
+        Kind::Project => projects::check(from),
+        _ => check_image(
+            name,
+            kind,
+            &fat::read(from).map_err(|error| format!("{from}: {error}"))?,
+        ),
+    }
+}
+
+fn check_image(name: &str, kind: Kind, image: &[u8]) -> Result<(), String> {
     match kind {
         Kind::Native => match process::check_image(image) {
             Ok(_) => Ok(()),
             Err(error) => Err(format!("{name}: {error}")),
         },
-        // Lua can also be compiled, but not by everybody in the same way.
-        Kind::Lua => match str::from_utf8(image) {
-            Ok(text) if !text.contains('\0') && !text.starts_with('\x1b') => Ok(()),
-            _ => Err(format!("{name}: it is not a text in Lua")),
-        },
+        _ => check_script(name, image),
+    }
+}
+
+/// Lua can also be compiled, but not by everybody in the same way.
+fn check_script(name: &str, content: &[u8]) -> Result<(), String> {
+    match str::from_utf8(content) {
+        Ok(text) if !text.contains('\0') && !text.starts_with('\x1b') => Ok(()),
+        _ => Err(format!("{name}: it is not a text in Lua")),
     }
 }
 
 /// Saves a program, in the place of the one with the same name if there is one. Returns `false` if it
 /// was already there.
 pub fn add(name: &str, kind: Kind, image: &[u8]) -> Result<bool, String> {
-    check_new(name, kind, image)?;
+    check_name(name, kind)?;
+    check_image(name, kind, image)?;
     let is_new = fat::create_directory(DIRECTORY)
         .and_then(|_| fat::write(&path_of(name, kind), image, clock::local_time()))
         .map_err(|error| format!("{name}: {error}"))?;
     if is_new {
-        match image.len() {
-            size @ ..1024 => note!(name, "written, {size} bytes"),
-            size => note!(name, "written, {} KiB", crate::kibibytes(size)),
-        }
+        note!(name, "written, {}", size_of(image));
     }
     Ok(is_new)
 }
 
-/// Puts a file of the card with the programs.
+fn size_of(content: &[u8]) -> String {
+    match content.len() {
+        size @ ..1024 => format!("{size} bytes"),
+        size => format!("{} KiB", crate::kibibytes(size)),
+    }
+}
+
+/// The same as `add`, for a project: `packed` is made by `update::pack`.
+pub fn add_project(name: &str, packed: &[u8]) -> Result<bool, String> {
+    check_name(name, Kind::Project)?;
+    fat::create_directory(DIRECTORY).map_err(|error| format!("{DIRECTORY}: {error}"))?;
+    let count = projects::write(name, packed)?;
+    if let Some(count) = count {
+        let files = if count == 1 { "file" } else { "files" };
+        note!(name, "written, {count} {files}, {}", size_of(packed));
+    }
+    Ok(count.is_some())
+}
+
+/// Puts a file of the card, or a directory with a project, with the programs.
 pub fn move_in(from: &str, name: &str, can_replace: bool) -> Result<(), String> {
     let failed = |error| format!("{from}: {error}");
     // What is only on its way has another extension after its own.
     let file = from.strip_suffix(".new").unwrap_or(from);
-    let kind = split(file).map_or(Kind::Native, |(_, kind)| kind);
-    check_new(name, kind, &fat::read(from).map_err(failed)?)?;
+    let kind = match fat::info(from).map_err(failed)?.is_directory {
+        true => Kind::Project,
+        false => split(file).map_or(Kind::Native, |(_, kind)| kind),
+    };
+    check_new(name, kind, from)?;
     fat::create_directory(DIRECTORY)
-        .and_then(|_| fat::rename(from, &path_of(name, kind), can_replace))
+        .and_then(|_| match kind {
+            Kind::Project => projects::move_in(from, name, can_replace),
+            _ => fat::rename(from, &path_of(name, kind), can_replace),
+        })
         .map_err(failed)?;
     note!("admin", "{from} is now the program {name}");
     origins::note(name, from);
@@ -310,8 +375,7 @@ pub fn move_in(from: &str, name: &str, can_replace: bool) -> Result<(), String> 
 /// directory.
 pub fn move_out(name: &str, directory: &str, can_replace: bool) -> Result<(), String> {
     let (name, kind) = find_idle(name)?;
-    let extension = kind.extension();
-    let to = format!("{}/{name}.{extension}", directory.trim_end_matches('/'));
+    let to = format!("{}/{}", directory.trim_end_matches('/'), kind.file(&name));
     fat::rename(&path_of(&name, kind), &to, can_replace)
         .map_err(|error| format!("{to}: {error}"))?;
     note!(&name, "moved to {to}");
@@ -324,11 +388,7 @@ pub fn move_out(name: &str, directory: &str, can_replace: bool) -> Result<(), St
 pub fn rename(name: &str, new_name: &str) -> Result<(), String> {
     let (name, kind) = find_idle(name)?;
     let (from, to) = (path_of(&name, kind), path_of(new_name, kind));
-    check_new(
-        new_name,
-        kind,
-        &fat::read(&from).map_err(|error| format!("{from}: {error}"))?,
-    )?;
+    check_new(new_name, kind, &from)?;
     let is_other = !is_same(&name, new_name);
     if is_other && data::exists(new_name) {
         return Err(format!(
@@ -360,25 +420,50 @@ pub fn rename(name: &str, new_name: &str) -> Result<(), String> {
 pub fn remove(name: &str) -> Result<(), String> {
     let (name, kind) = find_idle(name)?;
     let path = path_of(&name, kind);
-    fat::remove(&path).map_err(|error| format!("{path}: {error}"))?;
+    match kind {
+        Kind::Project => projects::remove(&name),
+        _ => fat::remove(&path),
+    }
+    .map_err(|error| format!("{path}: {error}"))?;
     note!(&name, "removed from the card");
     forget(&name, None);
     Ok(())
 }
 
-/// Name of a program from the path of its file, if it is one.
+/// Name of a program from the path of the file that runs, if it is one.
 pub fn name_of(path: &str) -> Option<&str> {
     let mut names = path.split('/').filter(|name| !name.is_empty());
     let (directory, file) = (names.next()?, names.next()?);
-    let (name, _) = split(file)?;
+    let name = match names.next() {
+        None => split(file)?.0,
+        Some(main) => is_same(main, MAIN).then_some(file)?,
+    };
     (is_same(directory, DIRECTORY) && names.next().is_none()).then_some(name)
 }
 
-/// What is before the extension of a file, and what it is, if it can be a program.
+/// The program that a file or directory of the card is, or is part of.
+pub fn owner_of(path: &str) -> Option<(&str, Kind)> {
+    let mut names = path.split('/').filter(|name| !name.is_empty());
+    let (directory, file) = (names.next()?, names.next()?);
+    if !is_same(directory, DIRECTORY) || file.starts_with('.') {
+        return None;
+    }
+    match split(file) {
+        Some(program) => names.next().is_none().then_some(program),
+        None => {
+            projects::is_project(&path_of(file, Kind::Project)).then_some((file, Kind::Project))
+        }
+    }
+}
+
+/// What is before the extension of a file, and what it is, if it can be a program. Projects are not files.
 pub fn split(file: &str) -> Option<(&str, Kind)> {
     let (name, extension) = file.rsplit_once('.')?;
-    let mut kinds = [Kind::Native, Kind::Lua].into_iter();
-    let kind = kinds.find(|kind| is_same(extension, kind.extension()))?;
+    let kind = match () {
+        _ if is_same(extension, "elf") => Kind::Native,
+        _ if is_same(extension, "lua") => Kind::Lua,
+        _ => return None,
+    };
     Some((name, kind))
 }
 
@@ -648,7 +733,7 @@ fn keep_running(name: &str, arguments: &str, group: &Arc<Group>) {
         let start = timer::uptime_ms();
         // If it is not there, or the card cannot be read, loading it tells why.
         let kind = find(name).ok().flatten().map(|(_, kind)| kind);
-        let path = path_of(name, kind.unwrap_or(Kind::Native));
+        let path = start_of(name, kind.unwrap_or(Kind::Native));
         let result = Process::load(&path, arguments.into(), group, None);
         pass_turn(name);
         let result = result.map(Process::run);
@@ -684,17 +769,21 @@ fn on_card() -> Result<Vec<String>, fat::Error> {
     Ok(programs.into_iter().map(|(name, _)| name).collect())
 }
 
-/// The programs on the microSD card. There is one for each name: with two files, the one for the processor.
+/// The programs on the microSD card. There is one for each name.
 fn all_on_card() -> Result<Vec<(String, Kind)>, fat::Error> {
     let files = files()?;
     let is_used = |(name, kind): &&(String, Kind)| {
         *kind == Kind::Native
             || update::is_program_name(name)
-                && !files
-                    .iter()
-                    .any(|(other, kind)| *kind == Kind::Native && is_same(other, name))
+                && !files.iter().any(|other| is_before(other, name, *kind))
+                && (*kind != Kind::Project || projects::is_project(&path_of(name, *kind)))
     };
     Ok(files.iter().filter(is_used).cloned().collect())
+}
+
+/// Whether one has the same name as another, and is used instead.
+fn is_before((other, other_kind): &(String, Kind), name: &str, kind: Kind) -> bool {
+    *other_kind < kind && is_same(other, name)
 }
 
 /// Everything in the directory that can be a program.
@@ -706,9 +795,11 @@ fn files() -> Result<Vec<(String, Kind)>, fat::Error> {
         }
         result => result?,
     };
-    let files = entries.iter().filter(|entry| !entry.is_directory);
-    let programs = files.filter_map(|entry| {
-        let (name, kind) = split(&entry.name)?;
+    let programs = entries.iter().filter_map(|entry| {
+        let (name, kind) = match entry.is_directory {
+            true => (entry.name.as_str(), Kind::Project),
+            false => split(&entry.name)?,
+        };
         // Those starting with a dot are hidden: macOS creates them.
         (!name.starts_with('.')).then(|| (name.into(), kind))
     });

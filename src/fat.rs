@@ -104,6 +104,14 @@ pub struct Entry {
     position: usize,
 }
 
+impl Entry {
+    /// Whether it is the same directory with another name, which is only possible if the power was cut while it was
+    /// being renamed.
+    pub fn is_same(&self, other: &Entry) -> bool {
+        self.is_directory && other.is_directory && self.first_cluster == other.first_cluster
+    }
+}
+
 struct Volume {
     card: sd::Card,
     /// First block of the allocation table.
@@ -243,6 +251,11 @@ fn remove_tree(path: &str, depth: usize) -> Result<(), Error> {
 /// it is replaced only if `can_replace`. If the power is cut, it may be left with both names.
 pub fn rename(from: &str, to: &str, can_replace: bool) -> Result<(), Error> {
     with_volume(|volume| volume.rename(from, to, can_replace))
+}
+
+/// Removes one of the two names of a directory: see `Entry::is_same`. What it has stays with the other one.
+pub fn remove_name(path: &str) -> Result<(), Error> {
+    with_volume(|volume| volume.remove_name(path))
 }
 
 /// Bytes of the file system, and how many are free. It takes a moment: it has to be counted.

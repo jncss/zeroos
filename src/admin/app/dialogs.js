@@ -30,27 +30,30 @@ function progress(text, canCancel = false) {
   };
 }
 
-/** Shows a dialog. `onsubmit` can return an error to keep it open. */
-function dialog({ title, content = [], accept = 'Accept', kind = '', isWide = false, onsubmit = () => null }) {
+/** Shows a dialog. `onsubmit` can return an error to keep it open. With `other`, there is one more button
+ *  to accept, and `onsubmit` gets whether it is the one that has been pressed. */
+function dialog({ title, content = [], accept = 'Accept', other = '', kind = '', isWide = false, onsubmit = () => null }) {
   return new Promise((resolve) => {
     let result = null;
     const problem = h('p', { class: 'banner bad hidden' });
     const confirm = h('button', { class: `primary ${kind}`, type: 'submit' }, accept);
+    const second = other && h('button', { type: 'submit' }, other);
+    const setBusy = (isBusy) => { for (const button of [confirm, second]) if (button) button.disabled = isBusy; };
     const form = h('form', {
       async onsubmit(event) {
         event.preventDefault();
-        confirm.disabled = true;
+        setBusy(true);
         try {
-          result = await onsubmit() ?? true;
+          result = await onsubmit(Boolean(second) && event.submitter === second) ?? true;
           box.close();
         } catch (error) {
           problem.textContent = explain(error);
           problem.classList.remove('hidden');
-          confirm.disabled = false;
+          setBusy(false);
         }
       },
     }, h('h2', {}, title), content, problem,
-      h('footer', {}, h('button', { type: 'button', onclick: () => box.close() }, 'Cancel'), confirm));
+      h('footer', {}, h('button', { type: 'button', onclick: () => box.close() }, 'Cancel'), second, confirm));
     const box = h('dialog', { class: isWide ? 'wide' : '', onclose() { box.remove(); resolve(result); } }, form);
     document.body.append(box);
     box.showModal();

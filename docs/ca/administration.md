@@ -40,7 +40,7 @@ pantalla ampla i prem "Move" a dalt.
 
 Els programes només funcionen des de `programs`, i a "Files" aquesta carpeta només es pot mirar i copiar-ne
 fitxers. Hi entren amb "Add program", a "Programs"; amb "Move to programs", al costat de qualsevol fitxer
-`.elf` d'una altra carpeta; amb "Update"; amb una còpia de seguretat, o des de l'ordinador. La placa els
+`.elf` o `.lua` d'una altra carpeta; amb "Update"; amb una còpia de seguretat, o des de l'ordinador. La placa els
 comprova abans: el que no és un programa, o és per a una altra versió de ZeroOS, no hi entra, i el que
 ja hi havia es queda.
 
@@ -52,8 +52,13 @@ s'hagi afegit des de l'ordinador, el botó és "Move to another folder", i pregu
 nom: a la mateixa carpeta, proposa `hello-copy.elf`. La placa fa la còpia sola, sense passar per la
 xarxa. Els fitxers que la placa necessita per arrencar també es poden copiar.
 
-Els fitxers de text de fins a 1 MiB s'obren en un editor prement-ne el nom. El codi hi surt en colors:
-Rust, C, JavaScript, Python, shell, HTML, CSS, JSON, TOML i YAML, fins a 100 KiB.
+Els programes [en Lua](programs.md#en-lua) es poden canviar des d'aquí. "Edit", a "Programs", obre el text, i "Save and
+restart" l'executa amb els canvis. Si el programa té carpeta pròpia, que hi entra amb "Add folder", o amb "Move to
+programs" al costat de qualsevol carpeta que tingui un `main.lua`, "Edit" obre la carpeta a "Files": allà s'hi poden afegir,
+canviar i esborrar fitxers, menys el `main.lua`, que només es pot canviar.
+
+Els fitxers de text de fins a 1 MiB s'obren en un editor prement-ne el nom, i "New file" n'escriu un de nou. El codi hi surt
+en colors: Rust, C, Lua, JavaScript, Python, shell, HTML, CSS, JSON, TOML i YAML, fins a 100 KiB.
 
 Una [base de dades](databases.md), de qualsevol mida i amb qualsevol nom, s'obre amb les seves taules quan se'n prem el nom. Pot
 ser la d'un programa, a `/data`, o qualsevol altra que hagi fet goisam. "New database" en crea una sense taules a la carpeta oberta,

@@ -6,7 +6,12 @@
 //! updates, and what other programs have saved. The settings can also confine a program to its own
 //! directory.
 
-use crate::{abi, clock, fat, lock::Mutex, process, programs, settings, timer, update::PIECE_SIZE};
+use crate::{
+    abi, clock, fat,
+    lock::Mutex,
+    process, programs, settings, timer,
+    update::{self, PIECE_SIZE},
+};
 use alloc::{format, string::String, vec::Vec};
 
 /// Directory of the microSD card with those of the programs.
@@ -51,7 +56,8 @@ pub struct Folder {
     owner: String,
     /// It cannot read anything else.
     is_confined: bool,
-    /// The names in the path of the program, if it is in Lua: what runs it has to read it, wherever it is.
+    /// The names in the path of the program, if it is in Lua, or in that of its directory, if it has its own: what
+    /// runs it has to read it, wherever it is.
     script: Option<Vec<String>>,
 }
 
@@ -65,13 +71,20 @@ impl Folder {
             ([directory, file], _) if directory == programs::DIRECTORY => programs::split(file)
                 .map_or(file.as_str(), |(name, _)| name)
                 .into(),
+            ([directory, project, main], _)
+                if directory == programs::DIRECTORY && main == update::MAIN =>
+            {
+                project.clone()
+            }
             (_, Some(parent)) => parent.owner.clone(),
             (_, None) => String::new(), // nothing can be saved there
         };
+        let is_inside = names.len() > 2 && names[0] == programs::DIRECTORY;
+        let size = if is_inside { 2 } else { names.len() };
         Self {
             owner,
             is_confined,
-            script: process::is_script(path).then_some(names),
+            script: process::is_script(path).then(|| names[..size].into()),
         }
     }
 
@@ -105,8 +118,11 @@ impl Folder {
     /// Path of something that the program wants to read, from the root of the card.
     pub fn to_read(&self, path: &str) -> Result<String, abi::Error> {
         let path = self.absolute(path);
-        let script = self.script.iter().flatten();
-        if self.script.is_some() && fat::names(&path).eq(script.map(String::as_str)) {
+        if let Some(script) = &self.script
+            && fat::names(&path)
+                .take(script.len())
+                .eq(script.iter().cloned())
+        {
             return Ok(path);
         }
         // People have put there what they want to be seen.

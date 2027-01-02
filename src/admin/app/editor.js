@@ -27,6 +27,11 @@ const LANGUAGES = (() => {
     comment: '#[^\\n]*', string: String.raw`"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|${inLine}`, extra: String.raw`(?<![^\n])[ \t]*@[\w.]+`, number,
     keyword: words('and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return self True try while with yield'), type,
   });
+  const lua = language({
+    comment: String.raw`--\[(?<equals>=*)\[[\s\S]*?(?:\]\k<equals>\]|$)|--[^\n]*`, string: String.raw`\[(?<signs>=*)\[[\s\S]*?(?:\]\k<signs>\]|$)|${inLine}`,
+    extra: String.raw`<(?:const|close)>|::\w+::|\b(?:coroutine|debug|io|math|os|package|string|table|utf8)(?=\.\w)`, number,
+    keyword: words('and break do else elseif end false for function global goto if in local nil not or repeat return then true until while'), type,
+  });
   const shell = language({
     comment: hash, string: String.raw`${double}|'[^']*(?:'|$)`, extra: String.raw`\$(?:\w+|\{[^}\n]{0,200}\}|[#?@*!$])`, number,
     keyword: words('case do done elif else esac exit export fi for function if in local return then while'),
@@ -37,7 +42,7 @@ const LANGUAGES = (() => {
   const json = language({ extra: String.raw`"(?:\\.|[^"\\\n])*"(?=\s*:)`, string: String.raw`"(?:\\.|[^"\\\n])*"?`, number, keyword: words('true false null') });
   const css = language({ comment: String.raw`\/\*[\s\S]*?(?:\*\/|$)`, string: inLine, keyword: String.raw`@[\w-]+|!important`, number: String.raw`#[\da-fA-F]{3,8}\b|(?<![\w-])-?\d*\.?\d+(?:%|\w*)`, extra: String.raw`(?<![\w-])[\w-]{1,60}(?=\s{0,9}:[^{};]{0,300}[;}])` });
   const markup = language({ comment: String.raw`<!--[\s\S]*?(?:-->|$)`, keyword: String.raw`<[\/!?]?[\w:-]+|[\/?]?>`, extra: String.raw`(?<![\w:-])[\w:-]{1,60}(?==["'])`, string: String.raw`(?<==)(?:"[^"]*"|'[^']*')` });
-  return { rs: rust, c, h: c, cpp: c, hpp: c, ino: c, js: script, mjs: script, ts: script, py: python, sh: shell, toml: pairs, ini: pairs, conf: pairs, yaml: pairs, yml: pairs, json, css, html: markup, xml: markup, svg: markup };
+  return { rs: rust, lua, c, h: c, cpp: c, hpp: c, ino: c, js: script, mjs: script, ts: script, py: python, sh: shell, toml: pairs, ini: pairs, conf: pairs, yaml: pairs, yml: pairs, json, css, html: markup, xml: markup, svg: markup };
 })();
 
 /** The text in pieces, each one with its kind. */
@@ -72,4 +77,14 @@ function editor(name, text, attributes) {
   area.addEventListener('scroll', () => { code.style.transform = `translate(${-area.scrollLeft}px, ${-area.scrollTop}px)`; });
   draw();
   return { area, element: h('div', { class: 'code' }, h('pre', { 'aria-hidden': 'true' }, code), area) };
+}
+
+/** Lets somebody change a text. `save` gets its new content and, if there is an `other` button, whether it
+ *  is that one. */
+function editText(name, text, { save, ...options }) {
+  const { area, element } = editor(name, text);
+  // Browsers change the ends of the lines.
+  const ends = text.includes('\r\n') ? '\r\n' : '\n';
+  return dialog({ title: name, isWide: true, accept: 'Save', content: [element], ...options,
+    onsubmit: (isOther) => save(utf8(area.value.replace(/\r?\n/g, ends)), isOther) });
 }

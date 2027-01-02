@@ -58,6 +58,11 @@ own directory, `/data/lamp`, and what can be taken away from it. It can always r
 There cannot be two programs with the same name: if the card has both `lamp.elf` and `lamp.lua`, the second one is not
 used, and the kernel warns about it. The name of a `.lua` file can only have letters, digits, `-` and `_`.
 
+If it has several files, it can have a directory of its own, with the name of the program: `programs/garden/main.lua` is what
+runs, and `require "pump"` loads `programs/garden/pump.lua`. The program can read all that is there, but not change it: what
+it saves goes in `/data/garden`. When a new version is sent, it takes the place of the old one once it is complete, so that a
+power cut leaves one or the other.
+
 ## Writing them
 
 A new card has no program in `programs`. In `examples` there is a short one for each thing that programs

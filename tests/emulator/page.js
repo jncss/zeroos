@@ -160,7 +160,7 @@ globalThis.steps = (() => {
       if (jobs !== '# start mine\n#0 8 * * *  start ours in the morning\n0 9 * * * stop hello\n') throw new Error(`the schedule is now ${jobs}`);
       await board.ask('save-cron', [], utf8(''));
       // And it is not the only one.
-      await board.ask('add-program', ['time'], await readFile('/examples/time.elf'));
+      await board.ask('add-program', ['time.elf'], await readFile('/examples/time.elf'));
       await open('Files');
       await open('Programs');
       await press('Move back to /services', () => row('ours'));
@@ -207,13 +207,13 @@ globalThis.steps = (() => {
       await refused(locked, 'move-from-programs', ['hello', '/system', '']);
       await refused('running', 'move-from-programs', ['web', '/examples', 'replace']);
       await refused('running', 'rename-program', ['web', 'other']);
-      await refused('letters', 'add-program', ['../x'], image);
-      await refused('not', 'add-program', ['hello'], utf8('something else'));
+      await refused('letters', 'add-program', ['../x.elf'], image);
+      await refused('not', 'add-program', ['hello.elf'], utf8('something else'));
       // The same program, for a kernel that does not exist yet.
       const owner = [...image.keys()].find((i) => decoder.decode(image.subarray(i, i + 8)) === 'ZeroOS\0\0');
       const newer = image.slice();
       newer[owner + 8] = 200;
-      await refused('newer', 'add-program', ['hello'], newer);
+      await refused('newer', 'add-program', ['hello.elf'], newer);
       await writeFile('/newer.elf', newer);
       await refused('newer', 'move-to-programs', ['/newer.elf', 'newer', '']);
       await board.ask('remove', ['/newer.elf']);
@@ -221,7 +221,7 @@ globalThis.steps = (() => {
       await writeFile('/lamp.lua', utf8('print "lamp"'));
       await refused('already a program in hello.elf', 'move-to-programs', ['/lamp.lua', 'hello', 'replace']);
       await board.json('move-to-programs', '/lamp.lua', 'lamp', '');
-      await refused('already a program in lamp.lua', 'add-program', ['lamp'], image);
+      await refused('already a program in lamp.lua', 'add-program', ['lamp.elf'], image);
       await refused('already a program in hello.elf', 'rename-program', ['lamp', 'hello']);
       await board.json('rename-program', 'lamp', 'light');
       if (decoder.decode(await readFile('/programs/light.lua')) !== 'print "lamp"') throw new Error('"light.lua" is not as it was');
@@ -262,7 +262,7 @@ globalThis.steps = (() => {
       await board.json('remove-program', 'again');
 
       // It is not known where this one comes from, so that it has to be told.
-      await board.ask('add-program', ['plain'], image);
+      await board.ask('add-program', ['plain.elf'], image);
       await open('Files');
       await press('programs', () => row('programs'));
       await until('the programs', () => row('plain.elf'));
@@ -283,6 +283,124 @@ globalThis.steps = (() => {
       await press('services', () => row('services'));
       await press('Move to programs', () => row('plain.elf'));
       await told('plain.elf is now in programs');
+    },
+
+    /** Programs in Lua, alone and with their own folder. What runs them here is "hello". */
+    async scripts() {
+      const textOf = async (path) => decoder.decode(await readFile(path));
+      const expect = async (path, text) => { if (await textOf(path) !== text) throw new Error(`${path} has: ${await textOf(path)}`); };
+      const refused = async (why, action, parameters, content) => {
+        const error = await board.ask(action, parameters, content).then(() => null, (error) => error);
+        if (!error?.message.includes(why)) throw new Error(`${action} ${parameters}: ${error?.message ?? 'it has been done'}`);
+      };
+      const area = () => until('the editor', () => inDialog()?.querySelector('textarea'));
+      await board.ask('add-program', ['lua.elf'], await readFile('/programs/hello.elf'));
+      await open('Programs');
+      drop('main .card', 'notes.txt', 'x');
+      await told('programs end in .elf or .lua');
+      drop('main .card', 'lamp.lua', 'print "lamp"\r\n-- on\r\n');
+      await told('lamp.lua is on the card');
+      await until('the program', () => row('lamp'));
+      if (buttonIn(row('hello'), 'Edit')) throw new Error('"hello" can be edited');
+      await press('Edit', () => row('lamp'));
+      const text = await area();
+      if (!inDialog().querySelector('.is-comment')) throw new Error('Lua has no colours');
+      write(text, text.value.replace('on', 'off'));
+      await press('Save', inDialog);
+      await told('lamp.lua saved');
+      await expect('/programs/lamp.lua', 'print "lamp"\r\n-- off\r\n');
+      await rowWith('lamp', 'not started');
+      await press('Edit', () => row('lamp'));
+      write(await area(), 'print "\0"');
+      await press('Save and start', inDialog);
+      await until('that it cannot be', () => inDialog()?.textContent.includes('it is not a text in Lua'));
+      write(await area(), 'print "new"');
+      await press('Save and start', inDialog);
+      await told('lamp.lua saved, and lamp has started');
+      await rowWith('lamp', 'code 0');
+      await expect('/programs/lamp.lua', 'print "new"');
+
+      // A folder, as the browser gives it.
+      const folder = (files) => Object.entries(files).map(([path, content]) =>
+        Object.defineProperty(new File([content], path.split('/').pop()), 'webkitRelativePath', { value: path }));
+      await uploadProject(folder({ 'garden/valve.lua': '' }));
+      await told('main.lua is missing');
+      await uploadProject(folder({ 'garden/main.lua': 'require "parts.valve"', 'garden/parts/valve.lua': 'return 1', 'garden/old.lua': '', 'garden/.git/HEAD': 'x' }));
+      await told('garden is on the card, with 3 files');
+      await uploadProject(folder({ 'garden/main.lua': 'require "parts.valve"', 'garden/parts/valve.lua': 'return 2', 'garden/page.html': '<p>' }));
+      await told('garden is on the card, with 3 files');
+      const names = async (path) => (await board.json('files', path)).map(({ name }) => name).sort().join();
+      if (await names('/programs/garden') !== 'main.lua,page.html,parts') throw new Error(`the project has ${await names('/programs/garden')}`);
+      if (await names('/tmp')) throw new Error(`something is left: ${await names('/tmp')}`);
+
+      // Its files are changed like the others, but what runs has to stay.
+      await press('Edit', () => row('garden'));
+      await until('its files', () => row('page.html') && row('main.lua'));
+      for (const name of ['Rename', 'Move', 'Remove']) if (buttonIn(row('main.lua'), name)) throw new Error(`main.lua can be changed with "${name}"`);
+      await press('main.lua', () => row('main.lua'));
+      write(await area(), 'require "parts.valve" -- changed');
+      await press('Save and start', inDialog);
+      await told('garden/main.lua saved, and garden has started');
+      await expect('/programs/garden/main.lua', 'require "parts.valve" -- changed');
+      await press('New file');
+      write(await until('the name', () => inDialog()?.querySelector('input')), 'pump.lua');
+      await press('Write it', inDialog);
+      write(await area(), 'return {}');
+      await press('Save', inDialog);
+      await told('pump.lua saved');
+      await until('the new file', () => row('pump.lua'));
+      await press('Remove', () => row('page.html'));
+      await press('Remove', inDialog);
+      await told('page.html has been removed');
+      await refused('protected', 'remove', ['/programs/garden/main.lua']);
+      await refused('protected', 'rename', ['//Programs/garden/MAIN.lua', '/x.lua', '']);
+      await refused('protected', 'remove', ['/programs/garden']);
+      await refused('only programs can be there', 'write', ['/programs/other/x.lua'], utf8('x'));
+      await refused('only programs can be there', 'mkdir', ['/programs/other']);
+
+      // It is renamed, saved and moved whole.
+      await open('Programs');
+      await press('Rename', () => row('garden'));
+      write(await until('the name', () => inDialog()?.querySelector('input')), 'lamp');
+      await press('Rename', inDialog);
+      await until('that there is another one', () => inDialog()?.textContent.includes('already a program in lamp.lua'));
+      write(inDialog().querySelector('input'), 'orchard');
+      await press('Rename', inDialog);
+      await told('garden is orchard now');
+      const found = await listCard(), paths = found.map(({ path }) => path);
+      for (const path of ['programs/lamp.lua', 'programs/orchard/', 'programs/orchard/main.lua', 'programs/orchard/parts/valve.lua']) {
+        if (!paths.includes(path)) throw new Error(`the backup does not have ${path}`);
+      }
+      const zip = zipWriter();
+      for (const { path } of found.filter(({ path }) => /^programs\/(orchard|lamp)/.test(path))) zip.add(path, '', path.endsWith('/') ? new Uint8Array(0) : await readFile(`/${path}`));
+      zip.add('programs/stray/x.lua', '', utf8('x'));
+      await board.ask('write', ['/programs/orchard/later.lua'], utf8('x'));
+      await board.json('remove-program', 'lamp');
+      await open('Backup');
+      drop('.drop', 'backup.zip', zip.end());
+      await press('Restore', inDialog);
+      await told('4 files restored', 60);
+      if (await names('/programs/orchard') !== 'main.lua,parts,pump.lua') throw new Error(`the restored project has ${await names('/programs/orchard')}`);
+      await expect('/programs/orchard/parts/valve.lua', 'return 2');
+
+      await open('Programs');
+      await press('Move to another folder', () => row('orchard'));
+      await press('services', inDialog);
+      await until('the folder', () => buttonIn(inDialog(), 'Up one level'));
+      await press('Move here', inDialog);
+      await told('orchard is now in /services');
+      await open('Files');
+      await press('services', () => row('services'));
+      await press('Move to programs', () => row('orchard'));
+      await told('orchard is now in programs');
+      await open('Programs');
+      await press('Move back to /services', () => row('orchard'));
+      await told('orchard is now in /services');
+      await board.ask('remove', ['/services/orchard']);
+      await press('Remove', () => row('lamp'));
+      await press('Remove', inDialog);
+      await told('lamp has been removed');
+      await board.json('remove-program', 'lua');
     },
 
     /** One made by goisam, with two tables: some clients, and readings that refer to them. */

@@ -40,7 +40,7 @@ pulsa "Move" arriba.
 
 Los programas solo funcionan desde `programs`, y en "Files" esa carpeta solo se puede mirar y copiar
 archivos de ella. Entran con "Add program", en "Programs"; con "Move to programs", junto a cualquier
-archivo `.elf` de otra carpeta; con "Update"; con una copia de seguridad, o desde el ordenador. La placa los
+archivo `.elf` o `.lua` de otra carpeta; con "Update"; con una copia de seguridad, o desde el ordenador. La placa los
 comprueba antes: lo que no es un programa, o es para otra versión de ZeroOS, no entra, y el que ya había
 se queda.
 
@@ -52,8 +52,13 @@ se haya añadido desde el ordenador, el botón es "Move to another folder", y pr
 otro nombre: en la misma carpeta, propone `hello-copy.elf`. La placa hace la copia sola, sin pasar por la
 red. Los archivos que la placa necesita para arrancar también se pueden copiar.
 
-Los archivos de texto de hasta 1 MiB se abren en un editor pulsando su nombre. El código sale en colores:
-Rust, C, JavaScript, Python, shell, HTML, CSS, JSON, TOML y YAML, hasta 100 KiB.
+Los programas [en Lua](programs.md#en-lua) se pueden cambiar desde aquí. "Edit", en "Programs", abre el texto, y "Save and
+restart" lo ejecuta con los cambios. Si el programa tiene carpeta propia, que entra con "Add folder", o con "Move to
+programs" junto a cualquier carpeta que tenga un `main.lua`, "Edit" abre la carpeta en "Files": allí se pueden añadir,
+cambiar y borrar archivos, menos el `main.lua`, que solo se puede cambiar.
+
+Los archivos de texto de hasta 1 MiB se abren en un editor pulsando su nombre, y "New file" escribe otro. El código sale en
+colores: Rust, C, Lua, JavaScript, Python, shell, HTML, CSS, JSON, TOML y YAML, hasta 100 KiB.
 
 Una [base de datos](databases.md), de cualquier tamaño y con cualquier nombre, se abre con sus tablas cuando se pulsa su nombre. Puede
 ser la de un programa, en `/data`, o cualquier otra que haya hecho goisam. "New database" crea una sin tablas en la carpeta abierta,

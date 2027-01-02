@@ -59,7 +59,7 @@ type Check = Result<(), String>;
 /// A test: its name and what it does with a directory for its files.
 type Test = (&'static str, fn(&str) -> Check);
 
-const TESTS: [Test; 20] = [
+const TESTS: [Test; 21] = [
     ("programs run, fail alone and keep their files", programs),
     (
         "programs made outside the project run, unless they are for another version",
@@ -71,6 +71,7 @@ const TESTS: [Test; 20] = [
     ),
     ("programs cannot use what the settings take away", limits),
     ("programs in Lua are like the others", scripts),
+    ("programs with a directory survive power cuts", interrupted),
     (
         "programs share a folder, which is emptied at each start",
         temporary,
@@ -430,6 +431,11 @@ fn main() -> Result<(), Error> {
     println!("before: {count}");
     match text.trim() {
         "fail" if count == 0 => exit(3),
+        "project" => {
+            let module = file::read("/programs/garden/parts/valve.lua").map(|text| String::from_utf8(text).unwrap());
+            let outside = ["/programs/garden/../../settings.txt", "/programs/gardens/main.lua"];
+            println!("its module: {module:?}, outside: {:?}", outside.map(|path| file::read(path).err()));
+        }
         "start" => {
             let child = process::start("/programs/plain.lua", "from another")?;
             println!("the other: {:?}", child.wait()?);
@@ -451,7 +457,7 @@ fn scripts(directory: &str) -> Check {
     fs::write(&interpreter, image).unwrap();
     let card = new_card(
         directory,
-        "programs.startup=plain,closed,failing,starting,both,lua\nprograms.no-files=closed\n\
+        "programs.startup=plain,closed,failing,starting,both,lua,garden\nprograms.no-files=closed,garden\n\
          programs.no-pins=closed\n",
     );
     let add = |name: &str, text: &str| {
@@ -466,6 +472,14 @@ fn scripts(directory: &str) -> Check {
     add("both.lua", "never");
     add("bad name.lua", "never");
     copy(&card, "build/examples/hello.elf", "programs/both.elf");
+    // With a directory of their own.
+    for name in ["garden", "garden/parts", "both", "plain", "empty"] {
+        create_directory(&card, &format!("programs/{name}"));
+    }
+    add("garden/main.lua", "project");
+    add("garden/parts/valve.lua", "valve");
+    add("both/main.lua", "never");
+    add("plain/main.lua", "never");
 
     // Without what runs them.
     let mut board = Board::start(directory, "first", Some(&card));
@@ -473,11 +487,24 @@ fn scripts(directory: &str) -> Check {
     board.wait(20, "both |", "Hello, world!")?;
     board.expect("WARN  ", "programs", "both.lua is not used")?;
     board.expect("WARN  ", "programs", "bad name.lua: a name can only have")?;
+    board.expect(
+        "WARN  ",
+        "programs",
+        "both is not used, as there is also both.elf",
+    )?;
+    board.expect(
+        "WARN  ",
+        "programs",
+        "plain is not used, as there is also plain.lua",
+    )?;
+    board.expect("WARN  ", "programs", "empty: main.lua is missing")?;
     drop(board);
 
     copy(&card, &interpreter, "programs/lua.elf");
     let mut board = Board::start(directory, "second", Some(&card));
-    for name in ["plain", "closed", "failing", "starting", "both", "lua"] {
+    for name in [
+        "plain", "closed", "failing", "starting", "both", "lua", "garden",
+    ] {
         board.wait(20, name, "ended with code 0")?;
     }
     for (name, text) in [
@@ -488,6 +515,14 @@ fn scripts(directory: &str) -> Check {
         // It can read itself, and nothing else.
         ("closed", "text: closed"),
         ("closed", "others: Some(Forbidden), pins: Some(Forbidden)"),
+        // It can read all its directory, and nothing else.
+        ("garden", "run [/programs/garden/main.lua]"),
+        ("garden", "it cannot be written: Some(Forbidden)"),
+        ("garden", "others: Some(Forbidden), pins: None"),
+        (
+            "garden",
+            "its module: Ok(\"valve\"), outside: [Some(NotFound), Some(Forbidden)]",
+        ),
         ("failing", "before: 1"),
         ("starting", "the other: Code(0)"),
         ("starting", "its own: Code(0)"),
@@ -508,7 +543,127 @@ fn scripts(directory: &str) -> Check {
     if read(&card, "data/closed/count.txt")? != "x" {
         return Err("what closed.lua has saved is not in its directory".into());
     }
+    if read(&card, "data/garden/count.txt")? != "x" {
+        return Err("what the project has saved is not in its directory".into());
+    }
     check_card(directory, &card)
+}
+
+/// What a power cut can leave half done when a project is replaced. Those that had two names, as they were being
+/// renamed, are in the same place of the card with both.
+fn interrupted(directory: &str) -> Check {
+    let card = new_card(directory, "programs.startup=hello\n");
+    copy(&card, "build/examples/hello.elf", "programs/hello.elf");
+    let add = |name: &str, text: &str| {
+        create_directory(&card, &format!("programs/{name}"));
+        let file = format!("{directory}/main.lua");
+        fs::write(&file, text).unwrap();
+        copy(&card, &file, &format!("programs/{name}/main.lua"));
+    };
+    // The new one was not complete.
+    add("writing", "old");
+    add(".new-writing", "new");
+    // Neither has the name.
+    add(".old-between", "old");
+    add(".new-between", "new");
+    // The old one was still there.
+    add("ending", "new");
+    add(".old-ending", "old");
+    // With two names: the old one, when it was leaving its place, and the new one, when it was taking it.
+    add("leaving", "old");
+    add(".old-leaving", "another");
+    add(".new-leaving", "new");
+    same_place(&card, "leaving", ".old-leaving");
+    add("taking", "new");
+    add(".new-taking", "another");
+    add(".old-taking", "old");
+    same_place(&card, "taking", ".new-taking");
+
+    let mut board = Board::start(directory, "first", Some(&card));
+    board.wait(20, "hello", "ended with code 0")?;
+    board.expect_not("FATAL ")?;
+    drop(board);
+    for (name, expected) in [
+        ("writing", "old"),
+        ("between", "old"),
+        ("ending", "new"),
+        ("leaving", "old"),
+        ("taking", "new"),
+    ] {
+        let text = read(&card, &format!("programs/{name}/main.lua"))?;
+        if text != expected {
+            return Err(format!("{name} has {text}, and not {expected}"));
+        }
+    }
+    let output = Command::new("mdir")
+        .args([
+            "-a",
+            "-b",
+            "-i",
+            &format!("{card}{PARTITION}"),
+            "::/programs",
+        ])
+        .output();
+    let left = String::from_utf8(output.unwrap().stdout).unwrap();
+    if left.contains("/.") {
+        return Err(format!("something is left:\n{left}"));
+    }
+    // There is nothing lost, nor in two places. The two that were put in the place of others left theirs without a name.
+    check_card(directory, &card)
+}
+
+/// Gives the second directory of `programs` the place of the first one, whose own is set free.
+fn same_place(card: &str, name: &str, other: &str) {
+    let path = format!("{card}{PARTITION}");
+    let run = |program: &str, arguments: &[&str]| {
+        let output = Command::new(program).args(arguments).output().unwrap();
+        assert!(output.status.success(), "{program} {arguments:?}");
+        output.stdout
+    };
+    // What it had, so that no cluster is lost.
+    run(
+        "mdel",
+        &["-i", &path, &format!("::/programs/{other}/main.lua")],
+    );
+    let cluster = |name: &str| {
+        let text = String::from_utf8(run(
+            "mshowfat",
+            &["-i", &path, &format!("::/programs/{name}")],
+        ))
+        .unwrap();
+        let (_, rest) = text.split_once('<').unwrap();
+        let end = rest.find(|letter: char| !letter.is_ascii_digit()).unwrap();
+        rest[..end].parse::<u32>().unwrap()
+    };
+    let (from, to) = (cluster(other), cluster(name));
+    let mut image = fs::read(card).unwrap();
+    let start = 1 << 20;
+    let u16_at = |image: &[u8], at: usize| usize::from(image[at]) | usize::from(image[at + 1]) << 8;
+    let u32_at = |image: &[u8], at: usize| u16_at(image, at) | u16_at(image, at + 2) << 16;
+    let (reserved, tables) = (u16_at(&image, start + 14), usize::from(image[start + 16]));
+    let size = u32_at(&image, start + 36);
+    for table in 0..tables {
+        let entry = start + (reserved + table * size) * 512 + from as usize * 4;
+        image[entry..][..4].fill(0);
+    }
+    let data = start + (reserved + tables * size) * 512;
+    let halves = |cluster: u32| ((cluster >> 16) as u16, cluster as u16);
+    let mut count = 0;
+    for entry in image[data..].chunks_exact_mut(32) {
+        let (high, low) = halves(from);
+        let is_own = entry[0] != b'.'
+            && entry[11] == 0x10
+            && entry[20..22] == high.to_le_bytes()
+            && entry[26..28] == low.to_le_bytes();
+        if is_own {
+            let (high, low) = halves(to);
+            entry[20..22].copy_from_slice(&high.to_le_bytes());
+            entry[26..28].copy_from_slice(&low.to_le_bytes());
+            count += 1;
+        }
+    }
+    assert_eq!(count, 1);
+    fs::write(card, image).unwrap();
 }
 
 /// Leaves something in `/tmp`, and looks at what there is. The one called "closed" cannot.
@@ -1170,6 +1325,14 @@ fn new_card(directory: &str, settings: &str) -> String {
 
 fn copy(card: &str, from: &str, to: &str) {
     assert!(try_copy(card, from, to), "{to}");
+}
+
+fn create_directory(card: &str, path: &str) {
+    let card = format!("{card}{PARTITION}");
+    let output = Command::new("mmd")
+        .args(["-i", &card, &format!("::/{path}")])
+        .output();
+    assert!(output.expect("mmd").status.success(), "{path}");
 }
 
 /// Returns `false` if there is no room for it.

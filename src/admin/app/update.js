@@ -8,7 +8,7 @@ function update(view) {
   const send = async (chosen) => {
     const kernel = chosen.find(({ name }) => /\.img$/i.test(name));
     const own = chosen.filter(({ name }) => programName(name));
-    if (!kernel && !own.length) return toast('Choose kernel8.img, programs that end in .elf, or both', 'bad');
+    if (!kernel && !own.length) return toast('Choose kernel8.img, programs that end in .elf or .lua, or both', 'bad');
     const what = [kernel && `the kernel (${size(kernel.size)})`, own.length && `${own.length} ${own.length === 1 ? 'program' : 'programs'}`].filter(Boolean).join(' and ');
     if (!await ask('Update the board?', `This installs ${what}. ${kernel ? 'The board restarts to try out the new kernel and, if this page cannot connect again, goes back to the previous one after 3 minutes.' : 'Those that are running start again.'}`, 'Update')) return;
     await attempt(async () => {
@@ -23,8 +23,8 @@ function update(view) {
       }
       if (own.length && await upload(null, own)) {
         const { programs: all } = await board.json('programs');
-        for (const { name, state: how } of all) {
-          if (how !== 'running' || !own.some((file) => file.name.toLowerCase() === `${name}.elf`.toLowerCase())) continue;
+        for (const { name, file: current, state: how } of all) {
+          if (how !== 'running' || !own.some((file) => file.name.toLowerCase() === current.toLowerCase())) continue;
           await stopProgram(name);
           await board.json('start', name);
         }
@@ -33,7 +33,7 @@ function update(view) {
     show();
   };
   const zone = droppable(h('div', { class: 'drop' }, icon('update'), h('strong', {}, 'Drop kernel8.img and programs here'),
-    h('span', {}, '“make” leaves them in build/, build/programs/ and build/examples/'), button('Choose files', null, () => chooseFiles('.img,.elf', true, send), 'primary')), send);
+    h('span', {}, '“make” leaves them in build/, build/programs/ and build/examples/'), button('Choose files', null, () => chooseFiles('.img,.elf,.lua', true, send), 'primary')), send);
   view.main.append(card('Install', null, body(zone)), h('div', { class: 'grid' }, card('Kernel', null, body(state)), card('How it works', null, body(list))));
   list.append(h('p', { class: 'muted' }, 'The card has room for two kernels. The new one takes the place of the one that is not used, and the board tries it out only once. If it hangs, fails or cannot be reached, the board goes back to the previous one by itself. The firmware of the Raspberry Pi has to be copied to the card by hand.'));
   view.onstatus = () => state.replaceChildren(pairs([

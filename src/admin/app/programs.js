@@ -11,15 +11,51 @@ async function stopProgram(name) {
   throw new Error(`${name} does not stop`);
 }
 
+/** The program that a path is, or is part of, if it is a text that can be changed: one in Lua. */
+function ownerOf(path) {
+  const [, folder, file, ...inside] = path.split('/');
+  if (folder?.toLowerCase() !== 'programs' || !file || !inside.length && !isScript(file)) return null;
+  return file;
+}
+/** Opens a text of a program in an editor, and starts the program again with the changes. */
+async function editProgram(path, text) {
+  const file = ownerOf(path), title = path.slice('/programs/'.length);
+  const find = async () => (await board.json('programs')).programs.find((program) => program.file.toLowerCase() === file.toLowerCase());
+  const program = await find();
+  const isOn = program && isActive(program);
+  const answer = await editText(title, text, {
+    accept: isOn ? 'Save and restart' : 'Save and start', other: 'Save',
+    save: async (content, isOnlySaved) => {
+      // The board checks those that are a program by themselves.
+      await (title === file ? addProgram(file, content) : writeFile(path, content));
+      return { isOnlySaved };
+    },
+  });
+  if (!answer) return;
+  if (answer.isOnlySaved) return toast(isOn ? `${title} saved. What is running is still the previous one` : `${title} saved`);
+  // It may have ended, or started, in the meantime.
+  const now = await find();
+  if (!now) throw new Error(`${title} saved, but ${file} is not used: there is another program with its name`);
+  if (isActive(now)) await stopProgram(now.name);
+  await board.json('start', now.name);
+  toast(`${title} saved, and ${now.name} has started${isOn ? ' again' : ''}`);
+}
+
 function programs(view) {
   view.subtitle('What runs on the board');
   const send = (chosen) => attempt(async () => {
     const wrong = chosen.find(({ name }) => !programName(name));
-    if (wrong) throw new Error(`${wrong.name}: programs end in .elf, and only have letters, digits, - and _`);
+    if (wrong) throw new Error(`${wrong.name}: programs end in .elf or .lua, and only have letters, digits, - and _. Those with a folder are added with “Add folder”`);
     await upload(null, chosen);
     await refresh();
   });
-  view.actions.append(button('Add program', 'plus', () => chooseFiles('.elf', true, send), 'primary'));
+  const edit = (file) => {
+    const path = `/programs/${file}`;
+    if (isProject(file)) return void (location.hash = addressOf('files', path));
+    attempt(async () => { await editProgram(path, asText(await readFile(path)) ?? ''); await refresh(); });
+  };
+  view.actions.append(button('Add folder', 'files', () => chooseFolder(async (files) => { await uploadProject(files); await attempt(refresh); })),
+    button('Add program', 'plus', () => chooseFiles('.elf,.lua', true, send), 'primary'));
   const list = h('section', { class: 'card' }), tasks = h('div', {});
   const system = card('Tasks of the kernel', h('span', { class: 'muted small' }, 'They cannot be stopped'), tasks);
   const order = h('ol', { class: 'order' });
@@ -132,7 +168,7 @@ function programs(view) {
         h('td', { class: 'right wide-only' }, isOn ? load('programs', 'name', program) : '—'),
         h('td', { class: 'right wide-only' }, isOn ? size(program.memory) : '—'),
         h('td', {}, h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': isStartup(program), 'aria-label': `${name} starts with the board`, onclick: () => setStartup(name, !isStartup(program)) })),
-        h('td', {}, h('div', { class: 'row end' }, isOn ? [
+        h('td', {}, h('div', { class: 'row end' }, (isScript(program.file) || isProject(program.file)) && iconButton('Edit', 'edit', () => edit(program.file)), isOn ? [
           iconButton('Restart', 'restart', () => attempt(async () => { await stopProgram(name); await board.json('start', name); await sleep(300); await refresh(); }, `${name} has started again`)),
           iconButton('Stop', 'stop', () => attempt(async () => { await stopProgram(name); await refresh(); }, `${name} has stopped`)),
         ] : [

@@ -57,6 +57,11 @@ carpeta, `/data/lamp`, y lo que se le puede quitar. Su propio archivo siempre lo
 No puede haber dos programas con el mismo nombre: si en la tarjeta están `lamp.elf` y `lamp.lua`, el segundo no se usa,
 y el kernel avisa. El nombre de un archivo `.lua` solo puede tener letras, cifras, `-` y `_`.
 
+Si tiene varios archivos, puede tener una carpeta propia, con el nombre del programa: se ejecuta `programs/garden/main.lua`, y
+`require "pump"` carga `programs/garden/pump.lua`. El programa puede leer todo lo que hay, pero no cambiarlo: lo que guarda va
+a `/data/garden`. Cuando se envía una versión nueva, sustituye a la vieja una vez está completa, de modo que un corte de
+corriente deja una o la otra.
+
 ## Escribirlos
 
 Una tarjeta nueva no tiene ningún programa en `programs`. En `examples` hay uno breve para cada cosa que

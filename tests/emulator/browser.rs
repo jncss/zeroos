@@ -52,6 +52,7 @@ pub fn page(directory: &str) -> Check {
     browser.run("newDatabase()")?;
     browser.run("origins()")?;
     browser.run("closed()")?;
+    browser.run("scripts()")?;
     board.during(|_| {}, || browser.run("settings()"))?;
     if !read(&card, "settings.txt")?.contains("time.zone=Europe/Lisbon") {
         return Err("the new settings are not on the card".into());

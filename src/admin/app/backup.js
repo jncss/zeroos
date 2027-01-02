@@ -2,13 +2,23 @@
 const PARTS = [
   { name: 'settings', title: 'Settings', hint: 'With the passwords and the key: keep the file somewhere safe.', has: (path) => path === 'settings.txt' },
   { name: 'schedule', title: 'Schedule', hint: 'What is done at certain times.', has: (path) => path === 'crontab.txt' },
-  { name: 'programs', title: 'Programs', hint: 'The .elf files of the programs folder.', has: (path) => path.startsWith('programs/') },
+  { name: 'programs', title: 'Programs', hint: 'The .elf and .lua files of the programs folder, and the folders of those in Lua.', has: (path) => path.startsWith('programs/') },
   { name: 'data', title: 'What the programs have saved', hint: 'The data folder.', has: (path) => path.startsWith('data/') },
   { name: 'shared', title: 'Shared files', hint: 'The shared folder. If it is large, it takes long, and may not fit in the memory of the computer.', isExtra: true, has: (path) => path.startsWith('shared/') },
   { name: 'others', title: 'Other files', hint: 'The examples and your own folders. The kernel and the firmware are never included.', isExtra: true, has: () => true },
 ];
-/** What is with the programs and is not one of them could not be put back. */
-const isStray = (path) => /^programs\/./i.test(path) && !programName(path.slice('programs/'.length));
+/** Leaves out what is with the programs and is not one of them, which could not be put back. */
+function withoutStrays(files) {
+  const isMain = ({ path }) => /^programs\/[^/]+\/main\.lua$/i.test(path);
+  const projects = new Set(files.filter(isMain).map(({ path }) => path.toLowerCase().split('/')[1]));
+  return files.filter(({ path }) => !/^programs\/./i.test(path)
+    || (path.split('/').length > 2 ? projects.has(path.toLowerCase().split('/')[1]) : programName(path.slice('programs/'.length))));
+}
+/** The program that a file belongs to, as it is or as something that it has saved. */
+function programOf(path) {
+  const [part, name, ...inside] = path.toLowerCase().split('/');
+  return part === 'programs' && name ? programName(name)?.toLowerCase() ?? name : part === 'data' && inside.length ? name : null;
+}
 /** The card does not tell capital letters apart. */
 const partOf = (path) => PARTS.find(({ has }) => has(path.toLowerCase())).name;
 
@@ -34,7 +44,6 @@ async function listCard() {
     const own = entries.filter(({ name }) => !/^(\.|System Volume Information$)/i.test(name));
     for (const { name, size, date, directory: isDirectory } of own.sort(byName)) {
       const path = `${directory}${name}${isDirectory ? '/' : ''}`;
-      if (isStray(path)) continue;
       found.push({ path, size, date });
       if (isDirectory) await walk(path, await board.json('files', `/${path}`));
     }
@@ -42,7 +51,7 @@ async function listCard() {
   // Not what the board needs to start.
   const isOwn = ({ name, protected: isNeeded }) => !isNeeded || ['settings.txt', 'crontab.txt', 'programs', 'data', 'shared'].includes(name.toLowerCase());
   await walk('', (await board.json('files', '/')).filter(isOwn));
-  return found;
+  return withoutStrays(found);
 }
 
 /** Downloads some of the files of the card in a single one. */
@@ -70,7 +79,7 @@ async function saveBackup(files) {
 /** Puts back what somebody chooses of a backup. */
 async function restoreBackup(file) {
   const needed = (await board.json('files', '/')).filter((entry) => entry.protected).map(({ name }) => name.toLowerCase());
-  const entries = (await readZip(file)).filter(({ path }) => !isStray(path) && (partOf(path) !== 'others' || !needed.includes(path.split('/')[0].toLowerCase())));
+  const entries = withoutStrays(await readZip(file)).filter(({ path }) => (partOf(path) !== 'others' || !needed.includes(path.split('/')[0].toLowerCase())));
   const isWrong = ({ path }) => path.replace(/\/$/, '').split('/').some((name) => ['', '.', '..'].includes(name) || name.includes('\\'));
   if (entries.some(isWrong) || !entries.some(({ path }) => partOf(path) !== 'others')) throw new Error(`${file.name}: it is not a backup of a board`);
   const chooser = partChooser(entries, true);
@@ -108,7 +117,7 @@ async function restoreBackup(file) {
       done += entry.size;
     }
     // A program could write over what is being put back.
-    const names = new Set(chosen.map(({ path }) => path.toLowerCase().match(/^(?:programs\/([^/]+)\.elf$|data\/([^/]+)\/)/)).map((found) => found?.[1] ?? found?.[2]));
+    const names = new Set(chosen.map(({ path }) => programOf(path)));
     for (const program of (await board.json('programs')).programs) {
       if (!names.has(program.name.toLowerCase()) || !isActive(program)) continue;
       message.label(`Stopping ${program.name}`);
@@ -116,7 +125,30 @@ async function restoreBackup(file) {
       await stopProgram(program.name);
     }
     done = 0;
-    for (const { path, size, read } of chosen) {
+    /** One that this kernel cannot run does not stop the rest. Returns whether it is there now. */
+    const putProgram = async (action) => {
+      try { await action(); return true; } catch (error) {
+        if (error.kind !== 'refused') throw error;
+        refused.push(error.message);
+        return false;
+      }
+    };
+    // Those with a folder take their place whole.
+    const inFolder = ({ path }) => /^programs\/[^/]+\//i.test(path);
+    for (const [name, own] of Map.groupBy(chosen.filter(inFolder), ({ path }) => path.split('/')[1])) {
+      const files = own.map((entry) => ({ ...entry, path: entry.path.split('/').slice(2).join('/') })).filter(({ path }) => path);
+      const before = done;
+      const isThere = await putProgram(() => addProject(name, files, ({ path, size }) => {
+        message.label(`Restoring programs/${name}/${path}`);
+        const start = done;
+        message.set(start / total);
+        done += size;
+        return (share) => message.set((start + share * size) / total);
+      }));
+      if (isThere) count += files.filter(({ path }) => !path.endsWith('/')).length;
+      done = before + files.reduce((sum, { size }) => sum + size, 0);
+    }
+    for (const { path, size, read } of chosen.filter((entry) => !inFolder(entry))) {
       message.set(done / total);
       message.label(`Restoring ${path}`);
       const part = partOf(path), full = `/${path.replace(/\/$/, '')}`;
@@ -126,14 +158,8 @@ async function restoreBackup(file) {
       else {
         const onprogress = (share) => message.set((done + share * size) / total);
         if (part === 'programs') {
-          try {
-            await addProgram(programName(full.split('/').pop()), await read(), onprogress);
-          } catch (error) {
-            // One that this kernel cannot run does not stop the rest.
-            if (error.kind !== 'refused') throw error;
-            refused.push(error.message);
-            count--;
-          }
+          const content = await read();
+          if (!await putProgram(() => addProgram(full.split('/').pop(), content, onprogress))) count--;
         } else {
           await prepare(parentOf(full));
           await writeFile(full, await read(), onprogress);

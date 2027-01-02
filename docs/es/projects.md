@@ -40,7 +40,8 @@ Para elegir si se arranca con la placa, usa "Programs", en la
 sin esa línea, se arrancan todos.
 
 Un programa [en Lua](programs.md#en-lua) no necesita ninguna carpeta ni compilar nada: `zboard install --watch lamp.lua`
-envía el archivo y lo ejecuta. El intérprete tiene que estar en la placa.
+envía el archivo y lo ejecuta. El intérprete tiene que estar en la placa. Si tiene varios archivos, ponlos en una carpeta con
+un `main.lua`, y envíala entera: `zboard install --watch garden`.
 
 ## Varias placas
 

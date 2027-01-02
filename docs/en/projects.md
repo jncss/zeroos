@@ -39,7 +39,8 @@ starts with the board, use "Programs", on the [administration page](administrati
 `programs.startup` in the [settings](settings.md): without that line, all of them start.
 
 A program [in Lua](programs.md#in-lua) needs no directory nor anything to build: `zboard install --watch lamp.lua` sends the
-file and runs it. The interpreter has to be on the board.
+file and runs it. The interpreter has to be on the board. If it has several files, put them in a directory with a `main.lua`,
+and send it whole: `zboard install --watch garden`.
 
 ## Several boards
 

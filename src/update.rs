@@ -40,7 +40,9 @@ pub enum Action<'a> {
     Confirm,
     /// Write a program, whose file has this name.
     Program(&'a str),
-    /// The same, but in the directory of the examples, where it is not started. It can also be the
+    /// Write a program in Lua with a directory of its own, which has this name. The content is made by `pack`.
+    Project(&'a str),
+    /// The same as `Program`, but in the directory of the examples, where it is not started. It can also be the
     /// source of one, which goes in a directory inside that one.
     Example(&'a str),
     Restart,
@@ -87,6 +89,7 @@ pub fn sign(key: &str, action: Action, number: &Number, content: &[u8]) -> Signa
         Action::Install => "install".into(),
         Action::Confirm => "confirm".into(),
         Action::Program(name) => format!("program {name}"),
+        Action::Project(name) => format!("project {name}"),
         Action::Example(name) => format!("example {name}"),
         Action::Restart => "restart".into(),
         Action::Programs => "programs".into(),
@@ -163,7 +166,75 @@ pub fn without_extension(file: &str) -> &str {
     native.or(file.strip_suffix(".lua")).unwrap_or(file)
 }
 
-/// The same, for an example or its source.
+/// What runs of a program in Lua with a directory of its own.
+pub const MAIN: &str = "main.lua";
+/// Files that one can have, and directories inside others.
+const MAX_SOURCES: usize = 256;
+const MAX_DEPTH: usize = 8;
+
+pub fn is_script(file: &str) -> bool {
+    file.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("lua"))
+}
+
+/// Whether it can be the path of a file inside the directory of a program. The card may still refuse it.
+pub fn is_source(path: &str) -> bool {
+    let is_valid = |name: &str| !name.is_empty() && !name.starts_with('.');
+    path.split('/').all(is_valid)
+        && path.split('/').count() <= MAX_DEPTH
+        && !path.contains(|letter: char| letter.is_control() || letter == '\\')
+}
+
+/// Puts the files of a program together, with their paths inside its directory: before each one there is a line with
+/// its size and its path.
+#[allow(dead_code)] // Only the computer uses it.
+pub fn pack<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Vec<u8> {
+    let mut packed = Vec::new();
+    for (path, content) in files {
+        packed.extend(format!("{} {path}\n", content.len()).bytes());
+        packed.extend(content);
+    }
+    packed
+}
+
+/// The opposite, if they can be a program.
+#[allow(dead_code)] // Only the board uses it.
+pub fn unpack(mut packed: &[u8]) -> Result<Vec<(&str, &[u8])>, String> {
+    let mut files: Vec<(&str, &[u8])> = Vec::new();
+    while !packed.is_empty() {
+        let end = packed.iter().position(|&byte| byte == b'\n');
+        let line = end.and_then(|end| str::from_utf8(&packed[..end]).ok());
+        let parts = line.and_then(|line| line.split_once(' '));
+        let parts = parts.and_then(|(size, path)| Some((size.parse().ok()?, path)));
+        let (size, path): (usize, _) = parts.ok_or("it is not complete")?;
+        let rest = &packed[end.unwrap_or_default() + 1..];
+        let (content, rest) = rest.split_at_checked(size).ok_or("it is not complete")?;
+        if !is_source(path) {
+            return Err(format!("{path}: not a valid name for a file"));
+        }
+        // The card does not tell capital letters apart.
+        if files
+            .iter()
+            .any(|(other, _)| other.to_lowercase() == path.to_lowercase())
+        {
+            return Err(format!("{path}: it is twice"));
+        }
+        files.push((path, content));
+        if files.len() > MAX_SOURCES {
+            return Err(format!("it has more than {MAX_SOURCES} files"));
+        }
+        packed = rest;
+    }
+    match files
+        .iter()
+        .any(|(path, _)| path.eq_ignore_ascii_case(MAIN))
+    {
+        true => Ok(files),
+        false => Err(format!("{MAIN} is missing")),
+    }
+}
+
+/// The same as `is_program`, for an example or its source.
 pub fn is_example(name: &str) -> bool {
     is_program(name) || name.strip_suffix(".rs").is_some_and(is_program_name)
 }

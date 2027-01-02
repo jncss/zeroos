@@ -54,7 +54,7 @@ const MAX_ANSWER: u64 = 1 << 20;
 
 const USAGE: &str = "usage:
   zboard new <program> [--board <board>]...
-  zboard install [--watch] [<program file>]
+  zboard install [--watch] [<program file or directory>]
   zboard programs [start|stop|restart <program>]
   zboard programs remove <program>...
   zboard watch
@@ -197,6 +197,9 @@ fn run() -> Result<()> {
     });
     let places: Vec<Place> = places.collect::<Result<_>>()?;
     match (*command, arguments) {
+        ("install", []) if is_project(Path::new("")) => {
+            install_all(&places, &[".".into()], options.must_watch)
+        }
         ("install", []) => install_all(&places, &build_project()?, options.must_watch),
         ("install", [file]) => install_all(&places, &[file.into()], options.must_watch),
         ("watch", []) => watch_all(places.iter().map(|place| (place, None)).collect()),
@@ -457,8 +460,88 @@ fn executable_of(message: &str) -> Option<PathBuf> {
     }
 }
 
-/// Reads a program, with the name that its file will have on the board.
+/// Whether a directory is that of a program in Lua. One with a `Cargo.toml` is built.
+fn is_project(directory: &Path) -> bool {
+    directory.join(update::MAIN).is_file() && !directory.join("Cargo.toml").exists()
+}
+
+/// The directory of the program in Lua that a file is part of, if it has its own. Editors give the file that is
+/// open, which may be any of its modules.
+fn project_of(path: &Path) -> Option<&Path> {
+    if path.is_dir() {
+        return Some(path);
+    }
+    // With a whole path, those above it have nothing to do with the program.
+    let count = if path.is_absolute() { 1 } else { usize::MAX };
+    let mut above = path.ancestors().skip(1).take(count);
+    above.find(|directory| update::is_script(&path.to_string_lossy()) && is_project(directory))
+}
+
+/// Reads a program in Lua with a directory, with its name and all its files.
+fn read_project(directory: &Path) -> Result<(String, Vec<u8>)> {
+    // It may be "." or nothing.
+    let whole = Path::new(".").join(directory).canonicalize();
+    let whole = whole.map_err(|error| format!("{}: {error}", directory.display()))?;
+    let shown = whole.display();
+    if !is_project(&whole) {
+        return Err(format!(
+            "{shown} is not the folder of a program in Lua: it has no {}",
+            update::MAIN
+        ));
+    }
+    let name = whole.file_name().and_then(|name| name.to_str());
+    let name = name.filter(|name| update::is_program_name(name));
+    let name = name.ok_or_else(|| format!("{shown}: not a valid name for a program"))?;
+    let mut files = Vec::new();
+    read_sources(&whole, "", &mut files)?;
+    let files = files.iter();
+    let packed = update::pack(files.map(|(path, content)| (path.as_str(), content.as_slice())));
+    // The board would say the same, but after receiving it.
+    update::unpack(&packed).map_err(|error| format!("{shown}: {error}"))?;
+    match packed.len() <= update::MAX_SIZE {
+        true => Ok((name.into(), packed)),
+        false => Err(format!(
+            "{shown}: all its files together cannot take up more than {} KiB",
+            update::MAX_SIZE >> 10
+        )),
+    }
+}
+
+/// Reads the files of a directory and those inside it. Hidden ones, such as those of Git, stay here.
+fn read_sources(root: &Path, above: &str, files: &mut Vec<(String, Vec<u8>)>) -> Result<()> {
+    let directory = root.join(above);
+    let failed = |error: io::Error| format!("{}: {error}", directory.display());
+    let entries = fs::read_dir(&directory).map_err(failed)?;
+    let mut entries: Vec<_> = entries.collect::<io::Result<_>>().map_err(failed)?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let name = entry.file_name();
+        let name = name.to_str().ok_or_else(|| format!("{}: not a valid name", entry.path().display()))?;
+        let path = format!("{above}{name}");
+        if name.starts_with('.') || path == BOARDS_FILE {
+            continue;
+        }
+        if !update::is_source(&path) {
+            return Err(format!("{}: not a valid name, or too deep", entry.path().display()));
+        }
+        let kind = fs::metadata(entry.path()).map_err(failed)?;
+        // Something very large, or that never ends, is not read.
+        if kind.is_dir() {
+            read_sources(root, &format!("{path}/"), files)?;
+        } else if !kind.is_file() || kind.len() > update::MAX_SIZE as u64 {
+            return Err(format!("{}: not a file, or too large", entry.path().display()));
+        } else {
+            files.push((path, fs::read(entry.path()).map_err(failed)?));
+        }
+    }
+    Ok(())
+}
+
+/// Reads a program, with the name that its file will have on the board. Without an extension, it is a project in Lua.
 fn read_program(path: &Path) -> Result<(String, Vec<u8>)> {
+    if let Some(directory) = project_of(path) {
+        return read_project(directory);
+    }
     let shown = path.display();
     let name = path.file_name().and_then(|name| name.to_str());
     let is_valid = |name: &&str| update::is_program_name(update::without_extension(name));
@@ -1153,8 +1236,12 @@ impl Board<'_> {
 
     /// Returns `false` if the board already had it.
     fn write_program(&self, file: &str, content: &[u8]) -> Result<bool> {
-        let target = format!("PUT /update/programs/{file}");
-        let (answer, _) = self.request(&target, Action::Program(file), content)?;
+        let (target, action) = match file.contains('.') {
+            true => ("programs", Action::Program(file)),
+            false => ("projects", Action::Project(file)),
+        };
+        let target = format!("PUT /update/{target}/{file}");
+        let (answer, _) = self.request(&target, action, content)?;
         Ok(answer.code == 201)
     }
 

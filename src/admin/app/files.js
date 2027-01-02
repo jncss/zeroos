@@ -29,13 +29,13 @@ const namesOf = (entries) => new Set(entries.map(({ name }) => name.toLowerCase(
 /** Asks whether the files of a directory with these names can be replaced. */
 const askToReplace = async (names) => !names.length || await ask(`Replace ${names.length === 1 ? names[0] : `${names.length} files`}?`,
   `The folder already has ${names.length === 1 ? 'something with this name' : `these names: ${names.join(', ')}`}. What is there now is lost.`, 'Replace', 'danger');
-const isPrograms = (path) => /^\/programs(\/|$)/i.test(path);
+const isPrograms = (path) => /^\/programs\/?$/i.test(path);
 /** Programs only run from their directory, which is not like the others: see `check_target` in src/admin/files.rs. */
-const canBeProgram = (path, { name, directory }) => !directory && !isPrograms(path) && programName(name);
-async function moveToPrograms(path, { name }) {
+const canBeProgram = (path, { name, directory, project }) => !/^\/programs(\/|$)/i.test(path) && (directory ? project && /^[\w-]{1,32}$/.test(name) : programName(name));
+async function moveToPrograms(path, { name, directory }) {
   const repeated = namesOf(await board.json('files', '/programs')).has(name.toLowerCase());
   if (!await askToReplace(repeated ? [name] : [])) return;
-  await board.json('move-to-programs', `${path}/${name}`, programName(name), repeated ? 'replace' : '');
+  await board.json('move-to-programs', `${path}/${name}`, directory ? name : programName(name), repeated ? 'replace' : '');
   toast(`${name} is now in programs`);
 }
 const backTitle = (origin) => origin ? `Move back to ${origin}` : 'Move to another folder';
@@ -47,6 +47,7 @@ async function moveOut(file, origin) {
   if (isRunning && !await ask(`Move ${name} to ${origin || 'another folder'}?`, 'It is running, and has to stop first.', 'Stop and move')) return;
   const go = async (target) => {
     const repeated = namesOf(await board.json('files', target || '/')).has(file.toLowerCase());
+    if (repeated && isProject(file)) throw new Failure('refused', `${target || 'microSD'} already has ${file}: remove it or give it another name first`);
     if (!await askToReplace(repeated ? [file] : [])) return false;
     if (isRunning) await stopProgram(program.name);
     await board.json('move-from-programs', name, target, repeated ? 'replace' : '');
@@ -153,6 +154,17 @@ function files(view, start) {
   view.subtitle('What is on the microSD card');
   const actions = [
     button('New folder', 'plus', async () => { if (await askText('New folder', 'Name', '', 'Create', (name) => board.json('mkdir', `${path}/${name}`))) refresh(); }),
+    button('New file', 'plus', async () => {
+      let file;
+      const check = async (name) => {
+        if (!name || name.includes('/')) throw new Failure('refused', 'A name cannot have a /');
+        if (namesOf(await board.json('files', path || '/')).has(name.toLowerCase())) throw new Failure('refused', `There is already something called ${name}`);
+        file = name;
+      };
+      if (!await askText('New file', 'Name', '', 'Write it', check)) return;
+      const full = `${path}/${file}`;
+      if (await editText(file, '', { save: (content) => writeFile(full, content) })) { toast(`${file} saved`); refresh(); }
+    }),
     button('New database', 'plus', async () => {
       let file;
       const create = (name) => board.json('db-create', file = `${path}/${name.includes('.') ? name : `${name}.db`}`);
@@ -160,7 +172,7 @@ function files(view, start) {
     }),
     button('Upload', 'update', () => chooseFiles('', true, send), 'primary')];
   view.actions.append(...actions);
-  const hint = h('p', { class: 'muted hint-line hidden' }, 'Programs are added, renamed and removed in ', h('a', { href: '#programs' }, 'Programs'), '.');
+  const hint = h('p', { class: 'muted hint-line hidden' }, 'Programs are added, renamed and removed in ', h('a', { href: '#programs' }, 'Programs'), '. Those in Lua can be changed here, by pressing their name.');
   view.main.append(droppable(h('section', { class: 'card' }, h('header', {}, crumbs, copyChosen, moveChosen, room), hint, list), send));
 
   const go = (to) => { path = to; window.history.replaceState(null, '', `#files${path}`); refresh(); };
@@ -170,13 +182,12 @@ function files(view, start) {
     if (isDatabase(content) && !entry.protected) return void (location.hash = addressOf('database', full));
     const text = entry.size > WHOLE ? null : asText(content);
     if (text === null) return void download(full, entry.size);
-    const { area, element } = editor(entry.name, text, { readonly: entry.protected });
+    if (ownerOf(full)) { await editProgram(full, text); return void refresh(); }
     if (entry.protected) {
+      const { element } = editor(entry.name, text, { readonly: true });
       return void await dialog({ title: entry.name, isWide: true, accept: 'Download', content: [h('p', { class: 'muted' }, 'Protected: it can only be read.'), element], onsubmit: () => save(entry.name, utf8(text)) });
     }
-    // Browsers change the ends of the lines.
-    const ends = text.includes('\r\n') ? '\r\n' : '\n';
-    if (await dialog({ title: entry.name, isWide: true, accept: 'Save', content: [element], onsubmit: () => writeFile(full, utf8(area.value.replace(/\r?\n/g, ends))) })) {
+    if (await editText(entry.name, text, { save: (content) => writeFile(full, content) })) {
       toast(`${entry.name} saved`);
       refresh();
     }
@@ -200,7 +211,7 @@ function files(view, start) {
         h('td', {}, h('div', { class: 'row' }, h('span', { class: 'muted row' }, icon(entry.directory ? 'files' : 'file')),
           h('div', {}, h('button', { class: 'link', type: 'button', onclick: () => entry.directory ? go(full) : edit(entry) }, entry.name),
             !entry.directory && h('div', { class: 'muted small narrow-only' }, size(entry.size))),
-          entry.protected && h('span', { class: 'muted row', title: isPrograms(path) ? 'It is changed in “Programs”' : 'The board needs it: it cannot be changed from here' }, icon('lock')))),
+          entry.protected && h('span', { class: 'muted row', title: isPrograms(path) ? 'It is changed in “Programs”' : ownerOf(full) ? 'It is what runs: it can be changed, but not removed' : 'The board needs it: it cannot be changed from here' }, icon('lock')))),
         h('td', { class: 'right wide-only' }, entry.directory ? '—' : size(entry.size)),
         h('td', { class: 'muted wide-only' }, entry.date.slice(0, 16) || '—'),
         h('td', {}, h('div', { class: 'row end' },

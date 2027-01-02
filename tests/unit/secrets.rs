@@ -92,6 +92,61 @@ fn encrypted_settings_come_back() {
 }
 
 #[test]
+fn projects_arrive_as_they_were() {
+    let files: [(&str, &[u8]); 4] = [
+        ("main.lua", b"print 'x'\n"),
+        ("parts/a b.lua", b""),
+        ("parts/more/\u{e0}.bin", b"\n\0 12 x\n"),
+        ("page.html", b"<p>"),
+    ];
+    let packed = update::pack(files);
+    assert_eq!(update::unpack(&packed).unwrap(), files);
+    // Cut anywhere, it is either wrong or has fewer files, which is for the signature to tell.
+    for end in 0..packed.len() {
+        if let Ok(some) = update::unpack(&packed[..end]) {
+            assert!(files.starts_with(&some) && some.len() < files.len());
+        }
+    }
+    let error = |paths: &[&str]| {
+        let paths = paths.iter().map(|&path| (path, &b"x"[..]));
+        update::unpack(&update::pack(paths)).unwrap_err()
+    };
+    assert_eq!(
+        error(&["other.lua", "parts/main.lua"]),
+        "main.lua is missing"
+    );
+    assert_eq!(error(&["main.lua", "A.lua", "a.LUA"]), "a.LUA: it is twice");
+    for path in [
+        "",
+        "/x",
+        "../x",
+        "a/../x",
+        "a//x",
+        "a/",
+        ".git/x",
+        "a\\x",
+        "a\tx",
+        "1/2/3/4/5/6/7/8/9",
+    ] {
+        assert!(
+            error(&["main.lua", path]).contains("not a valid name"),
+            "{path}"
+        );
+    }
+    let many: Vec<String> = (0..300).map(|i| format!("{i}.lua")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    assert!(error(&many).contains("more than 256"));
+    // Sizes that do not fit anywhere.
+    for packed in [
+        &b"99999999999999999999999 main.lua\nx"[..],
+        b"18446744073709551615 main.lua\nx",
+        b"-1 main.lua\n",
+    ] {
+        assert!(update::unpack(packed).is_err());
+    }
+}
+
+#[test]
 fn names_of_programs_cannot_leave_their_directory() {
     assert!(update::is_program("web.elf") && update::is_program("a_B-9.elf"));
     assert!(update::is_example("web.rs") && !update::is_program("web.rs"));

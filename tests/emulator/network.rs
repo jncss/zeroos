@@ -325,7 +325,44 @@ pub fn computer(directory: &str) -> Check {
         Ok(_) => return Err("something that is not a text is taken as Lua".into()),
         Err(error) => expect_in(&error, "it is not a text in Lua")?,
     }
-    zboard(&["programs", "remove", "lamp"])?;
+    // With a directory, which goes whole, also from one of its modules.
+    let garden = format!("{directory}/garden");
+    fs::create_dir_all(format!("{garden}/parts")).unwrap();
+    fs::create_dir_all(format!("{garden}/.git")).unwrap();
+    let put = |path: &str, text: &str| fs::write(format!("{garden}/{path}"), text).unwrap();
+    put(".git/HEAD", "x");
+    put("parts/valve.lua", "return 1\n");
+    match zboard(&["install", &garden]) {
+        Ok(_) => return Err("a directory without main.lua is taken as a program".into()),
+        Err(error) => expect_in(&error, "it has no main.lua")?,
+    }
+    put("main.lua", "require 'parts.valve'\n");
+    put("page.html", "<p>");
+    expect_in(&zboard(&["install", &garden])?, "garden: written")?;
+    board.wait(10, "garden", "written, 3 files, ")?;
+    board.wait(10, "garden |", "Hello, world!")?;
+    expect_in(
+        &zboard(&["install", &format!("{garden}/main.lua")])?,
+        "garden: no changes",
+    )?;
+    // One that is not there any more goes away from the board too.
+    fs::remove_file(format!("{garden}/page.html")).unwrap();
+    put("parts/valve.lua", "return 2\n");
+    expect_in(&zboard(&["install", &garden])?, "garden: written")?;
+    board.wait(10, "garden", "written, 2 files, ")?;
+    put("parts/valve.lua", "\0");
+    match zboard(&["install", &garden]) {
+        Ok(_) => return Err("a module that is not a text is taken as Lua".into()),
+        Err(error) => expect_in(&error, "parts/valve.lua: it is not a text in Lua")?,
+    }
+    fs::write(&script, "print 'lamp'\n").unwrap();
+    let another = format!("{directory}/garden.lua");
+    fs::copy(&script, &another).unwrap();
+    match zboard(&["install", &another]) {
+        Ok(_) => return Err("there are two programs with the same name".into()),
+        Err(error) => expect_in(&error, "already a program in garden: remove it first")?,
+    }
+    zboard(&["programs", "remove", "garden", "lamp"])?;
     zboard(&["programs", "remove", "lua"])?;
     if zboard(&["programs"])?.contains("lamp") {
         return Err("lamp is still there".into());
