@@ -302,6 +302,35 @@ pub fn computer(directory: &str) -> Check {
         return Err("mqtt is still there".into());
     }
 
+    // One in Lua: what runs it is another program, which here is the example "hello".
+    let script = format!("{directory}/lamp.lua");
+    fs::write(&script, "print 'lamp'\n").unwrap();
+    expect_in(&zboard(&["install", &script])?, "lamp: written")?;
+    board.wait(10, "lamp", "written, 13 bytes")?;
+    board.wait(10, "lamp", "programs/lua.elf is missing")?;
+    let interpreter = format!("{directory}/lua.elf");
+    fs::copy("build/examples/hello.elf", &interpreter).unwrap();
+    zboard(&["install", &interpreter])?;
+    zboard(&["programs", "restart", "lamp.lua"])?;
+    board.wait(10, "lamp |", "Hello, world!")?;
+    // There cannot be two with the same name.
+    let native = format!("{directory}/lamp.elf");
+    fs::copy("build/examples/hello.elf", &native).unwrap();
+    match zboard(&["install", &native]) {
+        Ok(_) => return Err("there are two programs with the same name".into()),
+        Err(error) => expect_in(&error, "already a program in lamp.lua")?,
+    }
+    fs::write(&script, b"\x1bLua").unwrap();
+    match zboard(&["install", &script]) {
+        Ok(_) => return Err("something that is not a text is taken as Lua".into()),
+        Err(error) => expect_in(&error, "it is not a text in Lua")?,
+    }
+    zboard(&["programs", "remove", "lamp"])?;
+    zboard(&["programs", "remove", "lua"])?;
+    if zboard(&["programs"])?.contains("lamp") {
+        return Err("lamp is still there".into());
+    }
+
     let logs = format!("{directory}/logs");
     fs::create_dir_all(&logs).unwrap();
     zboard(&["logs", &logs])?;

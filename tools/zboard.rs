@@ -245,7 +245,7 @@ fn control_programs(board: &Board, arguments: &[&str]) -> Result<()> {
         [] => show_programs(&board.programs()?),
         ["remove", names @ ..] if !names.is_empty() => remove_programs(board, names),
         [order, name] => {
-            let name = name.strip_suffix(".elf").unwrap_or(name);
+            let name = update::without_extension(name);
             if !update::is_program_name(name) {
                 return Err(format!("{name}: not a valid name for a program"));
             }
@@ -457,16 +457,22 @@ fn executable_of(message: &str) -> Option<PathBuf> {
     }
 }
 
-/// Reads a program, with the name it will have on the board.
+/// Reads a program, with the name that its file will have on the board.
 fn read_program(path: &Path) -> Result<(String, Vec<u8>)> {
     let shown = path.display();
     let name = path.file_name().and_then(|name| name.to_str());
-    let name = name.map(|name| name.strip_suffix(".elf").unwrap_or(name));
-    let name = name.filter(|name| update::is_program_name(name));
+    let is_valid = |name: &&str| update::is_program_name(update::without_extension(name));
+    let name = name.filter(is_valid);
     let name = name.ok_or_else(|| format!("{shown}: not a valid name for a program"))?;
     let content = read(path, update::MAX_SIZE)?;
-    match is_program(&content) {
-        true => Ok((name.into(), content)),
+    // What Cargo builds has no extension.
+    let file = match update::is_program(name) {
+        true => name.into(),
+        false => format!("{name}.elf"),
+    };
+    // The board tells if a text in Lua is right.
+    match file.ends_with(".lua") || is_program(&content) {
+        true => Ok((file, content)),
         false => Err(format!(
             "{shown}: it is not a program for ZeroOS. If it is, {NEEDS_OPTIONS}"
         )),
@@ -498,8 +504,9 @@ fn install_all(places: &[Place], files: &[PathBuf], must_watch: bool) -> Result<
 }
 
 fn install(board: &Board, programs: &[(String, Vec<u8>)]) -> Result<()> {
-    for (name, content) in programs {
-        let is_new = board.write_program(&format!("{name}.elf"), content)?;
+    for (file, content) in programs {
+        let name = update::without_extension(file);
+        let is_new = board.write_program(file, content)?;
         println!("{name}: {}", if is_new { "written" } else { "no changes" });
         board.restart_program(name)?;
     }
@@ -507,7 +514,7 @@ fn install(board: &Board, programs: &[(String, Vec<u8>)]) -> Result<()> {
     let is_sent = |name: &str| {
         programs
             .iter()
-            .any(|(sent, _)| sent.eq_ignore_ascii_case(name))
+            .any(|(sent, _)| update::without_extension(sent).eq_ignore_ascii_case(name))
     };
     shown.retain(|program| is_sent(&program.name));
     show_programs(&shown)
@@ -553,7 +560,7 @@ fn update(board: &Board, kernel: &str, files: &[&str]) -> Result<()> {
         let is_new = board.write_program(file, content)?;
         println!("{file}: {}", if is_new { "written" } else { "no changes" });
         if is_new {
-            written.push(file.strip_suffix(".elf").unwrap_or(file));
+            written.push(update::without_extension(file));
         }
     }
     has_changed |= !written.is_empty();
@@ -733,7 +740,7 @@ fn remove_programs(board: &Board, names: &[&str]) -> Result<()> {
     // All of them are checked before removing any.
     let programs = board.programs()?;
     let names = names.iter().map(|name| {
-        let name = name.strip_suffix(".elf").unwrap_or(name);
+        let name = update::without_extension(name);
         let is_same = |program: &&Program| program.name.eq_ignore_ascii_case(name);
         match programs.iter().find(is_same) {
             _ if !update::is_program_name(name) => {

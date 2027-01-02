@@ -39,6 +39,9 @@ Para elegir si se arranca con la placa, usa "Programs", en la
 [página de administración](administration.md), o `programs.startup` en la [configuración](settings.md):
 sin esa línea, se arrancan todos.
 
+Un programa [en Lua](programs.md#en-lua) no necesita ninguna carpeta ni compilar nada: `zboard install --watch lamp.lua`
+envía el archivo y lo ejecuta. El intérprete tiene que estar en la placa.
+
 ## Varias placas
 
 Ponle un nombre propio a cada una, con `net.hostname` en la configuración. Cada programa recuerda en

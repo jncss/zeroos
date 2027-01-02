@@ -9,13 +9,14 @@ use crate::{
     data::{self, Edited, Folder},
     elf, fat, heap, i2c, irq,
     pins::Pin,
-    programs, pwm, random, sched,
+    programs::{self, Kind},
+    pwm, random, sched,
     settings::{self, Permissions},
     socket::{self, Listener, Name, Socket, Source, Watch},
     space::{self, AddressSpace, USER},
     spi, timer, trial,
 };
-use alloc::{string::String, sync::Arc, vec, vec::Vec};
+use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
 use core::{
     arch::asm,
     fmt::{self, Write},
@@ -69,6 +70,10 @@ pub enum Error {
     NotExecutable,
     /// It was built for this version of the system calls.
     OtherVersion(u32),
+    /// It is in Lua, and what runs it is missing.
+    NoInterpreter,
+    /// It is in Lua, and its path cannot be told to the interpreter.
+    BadPath,
     Memory(space::Error),
 }
 
@@ -100,8 +105,10 @@ impl From<Error> for abi::Error {
     fn from(error: Error) -> Self {
         match error {
             Error::File(error) => error.into(),
+            Error::BadPath => Self::Invalid,
             Error::NotExecutable
             | Error::OtherVersion(_)
+            | Error::NoInterpreter
             | Error::Memory(space::Error::BadAddress) => Self::NotExecutable,
             Error::Memory(space::Error::NoMemory) => Self::NoMemory,
             Error::Memory(space::Error::TooMany) => Self::TooMany,
@@ -136,6 +143,14 @@ impl fmt::Display for Error {
         f.write_str(match self {
             Error::File(error) => return error.fmt(f),
             Error::NotExecutable => "it is not a valid ELF executable",
+            Error::NoInterpreter => {
+                return write!(
+                    f,
+                    "{} is missing: it runs the programs in Lua",
+                    programs::INTERPRETER
+                );
+            }
+            Error::BadPath => "its path has spaces, or is too long with the arguments",
             Error::OtherVersion(version) => {
                 let (advice, own) = match *version > abi::VERSION {
                     true => ("newer ZeroOS: update the kernel", abi::VERSION),
@@ -335,6 +350,9 @@ pub fn check_image(image: &[u8]) -> Result<elf::Program<'_>, Error> {
 impl Process {
     /// Loads a program from the microSD card. `parent` is the directory of the program that
     /// starts it, if there is one, and what it can use: it cannot give any more to others.
+    ///
+    /// If it is in Lua, what runs is the interpreter, but everything else is as if it was the program itself: its
+    /// name, its directory and what it can use. Before the arguments, it finds the path of the program.
     pub fn load(
         path: &str,
         arguments: String,
@@ -345,7 +363,10 @@ impl Process {
         let permissions = permissions(path, parent.map(|(_, permissions)| permissions))?;
         let parent = parent.map(|(folder, _)| folder);
         let mut space = AddressSpace::new()?;
-        let image = fat::read(path)?;
+        let (image, arguments) = match is_script(path) {
+            true => (read_interpreter()?, script_arguments(path, &arguments)?),
+            false => (fat::read(path)?, arguments),
+        };
         let program = check_image(&image)?;
         for segment in program.segments() {
             let segment = segment.ok_or(Error::NotExecutable)?;
@@ -872,6 +893,33 @@ fn read_content(space: &AddressSpace, address: usize, size: usize) -> Result<Vec
     content.resize(size, 0);
     check(space.read(address, &mut content))?;
     Ok(content)
+}
+
+/// Whether a file is a program in Lua.
+pub fn is_script(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    programs::split(file).is_some_and(|(_, kind)| kind == Kind::Lua)
+}
+
+fn read_interpreter() -> Result<Vec<u8>, Error> {
+    fat::read(programs::INTERPRETER).map_err(|error| match error {
+        fat::Error::NotFound => Error::NoInterpreter,
+        error => error.into(),
+    })
+}
+
+/// What the interpreter gets for a program, which must be there.
+fn script_arguments(path: &str, arguments: &str) -> Result<String, Error> {
+    if fat::info(path)?.is_directory {
+        return Err(fat::Error::NotAFile.into());
+    }
+    let path = format!("/{}", path.trim_start_matches('/'));
+    let text = match arguments {
+        "" => path.clone(),
+        arguments => format!("{path} {arguments}"),
+    };
+    let is_valid = !path.contains(char::is_whitespace) && text.len() <= abi::MAX_TEXT;
+    is_valid.then_some(text).ok_or(Error::BadPath)
 }
 
 /// Name of a program from the path of its file.

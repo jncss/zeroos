@@ -86,7 +86,9 @@ pub fn list(path: &str) -> Result<String, String> {
     let origins = Origins::read();
     Ok(json::list(entries.iter().map(|entry| {
         let full = format!("{path}/{}", entry.name);
-        let origin = programs::name_of(&full).and_then(|name| origins.find(name));
+        let origin = programs::name_of(&full)
+            .and(programs::split(&entry.name))
+            .and_then(|(name, kind)| origins.find(name, kind));
         Object::new()
             .text("name", &entry.name)
             .number("directory", entry.is_directory)
@@ -168,7 +170,7 @@ pub fn move_to_programs(from: &str, name: &str, can_replace: bool) -> Result<(),
 
 /// Takes a program to a directory.
 pub fn move_from_programs(name: &str, directory: &str, can_replace: bool) -> Result<(), String> {
-    check_target(&format!("{directory}/{name}.elf"))?;
+    check_target(&format!("{directory}/{}", programs::file_of(name)?))?;
     programs::move_out(name, directory, can_replace)
 }
 

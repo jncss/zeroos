@@ -12,7 +12,8 @@ use crate::{
     calendar::Date,
     clock, console, cron, fat, heap, link, log, mailbox, net,
     origins::Origins,
-    programs, restart,
+    programs::{self, Kind},
+    restart,
     sched::{self, TaskState},
     screen, settings, smp, socket, timer, trial,
     update::PIECE_SIZE,
@@ -54,7 +55,7 @@ pub fn run(action: &str, request: &[u8]) -> Result<Vec<u8>, String> {
         "rename" => files::rename(next(), next(), next() == "replace").map(done)?,
         "mkdir" => files::create_directory(next()).map(done)?,
         "remove" => files::remove(next()).map(done)?,
-        "add-program" => programs::add(next(), content).map(|_| done(()))?,
+        "add-program" => programs::add(next(), Kind::Native, content).map(|_| done(()))?,
         "move-to-programs" => {
             files::move_to_programs(next(), next(), next() == "replace").map(done)?
         }
@@ -231,6 +232,7 @@ fn list_programs() -> Result<String, String> {
     let programs = programs::all()?;
     let origins = Origins::read();
     let list = json::list(programs.iter().map(|program| {
+        let kind = program.kind.unwrap_or(Kind::Native);
         let own = tasks.iter();
         let own = own.filter(|task| task.program != 0 && task.program == program.mark);
         let can = Object::new()
@@ -239,6 +241,7 @@ fn list_programs() -> Result<String, String> {
             .number("files", program.permissions.files);
         Object::new()
             .text("name", &program.name)
+            .text("file", &format!("{}.{}", program.name, kind.extension()))
             .option("place", program.place)
             .number("network", program.needs.network)
             .number("time", program.needs.time)
@@ -249,7 +252,10 @@ fn list_programs() -> Result<String, String> {
             .number("failures", program.failures)
             .number("children", program.children)
             .text("end", &program.end)
-            .text("origin", &origins.find(&program.name).unwrap_or_default())
+            .text(
+                "origin",
+                &origins.find(&program.name, kind).unwrap_or_default(),
+            )
             .number("memory", program.memory)
             .number("busy", microseconds(own.map(|task| task.busy).sum()))
             .end()

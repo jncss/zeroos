@@ -217,6 +217,18 @@ globalThis.steps = (() => {
       await writeFile('/newer.elf', newer);
       await refused('newer', 'move-to-programs', ['/newer.elf', 'newer', '']);
       await board.ask('remove', ['/newer.elf']);
+      // One in Lua keeps its extension, and there are not two with the same name.
+      await writeFile('/lamp.lua', utf8('print "lamp"'));
+      await refused('already a program in hello.elf', 'move-to-programs', ['/lamp.lua', 'hello', 'replace']);
+      await board.json('move-to-programs', '/lamp.lua', 'lamp', '');
+      await refused('already a program in lamp.lua', 'add-program', ['lamp'], image);
+      await refused('already a program in hello.elf', 'rename-program', ['lamp', 'hello']);
+      await board.json('rename-program', 'lamp', 'light');
+      if (decoder.decode(await readFile('/programs/light.lua')) !== 'print "lamp"') throw new Error('"light.lua" is not as it was');
+      await open('Programs');
+      await press('Move back to /', () => row('light'));
+      await told('light.lua is now in microSD');
+      await board.ask('remove', ['/light.lua']);
       const same = await readFile('/programs/hello.elf');
       if (same.length !== image.length || same.some((byte, i) => byte !== image[i])) throw new Error('"hello" has changed');
 

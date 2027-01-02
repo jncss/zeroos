@@ -38,6 +38,9 @@ What programs can do is in [Programs](programs.md). The program stays on the car
 starts with the board, use "Programs", on the [administration page](administration.md), or
 `programs.startup` in the [settings](settings.md): without that line, all of them start.
 
+A program [in Lua](programs.md#in-lua) needs no directory nor anything to build: `zboard install --watch lamp.lua` sends the
+file and runs it. The interpreter has to be on the board.
+
 ## Several boards
 
 Give each one its own name, with `net.hostname` in its settings. Each program remembers in

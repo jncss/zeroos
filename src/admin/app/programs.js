@@ -137,7 +137,7 @@ function programs(view) {
           iconButton('Stop', 'stop', () => attempt(async () => { await stopProgram(name); await refresh(); }, `${name} has stopped`)),
         ] : [
           iconButton('Start', 'play', () => act('start', name, `${name} has started`)),
-          iconButton(backTitle(program.origin), 'back', () => attempt(async () => { await moveOut(name, program.origin); await refresh(); })),
+          iconButton(backTitle(program.origin), 'back', () => attempt(async () => { await moveOut(program.file, program.origin); await refresh(); })),
           iconButton('Rename', 'rename', async () => { if (await renameProgram(name)) await attempt(refresh); }),
           iconButton('Remove', 'trash', async () => {
             if (await ask(`Remove ${name}?`, `The program is removed from the card${isStartup(program) ? ', and will not start with the board' : ''}. What it has saved stays.`, 'Remove', 'danger')) {

@@ -38,6 +38,9 @@ El que poden fer els programes és a [Programes](programs.md). El programa es qu
 triar si s'engega amb la placa, fes servir "Programs", a la [pàgina d'administració](administration.md),
 o `programs.startup` a la [configuració](settings.md): sense aquesta línia, s'engeguen tots.
 
+Un programa [en Lua](programs.md#en-lua) no necessita cap carpeta ni compilar res: `zboard install --watch lamp.lua` envia
+el fitxer i l'executa. Cal que l'intèrpret sigui a la placa.
+
 ## Diverses plaques
 
 Posa un nom propi a cadascuna, amb `net.hostname` a la configuració. Cada programa recorda a

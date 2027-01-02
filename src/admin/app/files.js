@@ -40,8 +40,8 @@ async function moveToPrograms(path, { name }) {
 }
 const backTitle = (origin) => origin ? `Move back to ${origin}` : 'Move to another folder';
 /** Takes a program to the folder where it was before or, if it is not known, to the one that is chosen. */
-async function moveOut(name, origin) {
-  const file = `${name}.elf`;
+async function moveOut(file, origin) {
+  const name = file.replace(/\.\w+$/, '');
   const program = (await board.json('programs')).programs.find((other) => other.name.toLowerCase() === name.toLowerCase());
   const isRunning = program && isActive(program);
   if (isRunning && !await ask(`Move ${name} to ${origin || 'another folder'}?`, 'It is running, and has to stop first.', 'Stop and move')) return;
@@ -205,7 +205,7 @@ function files(view, start) {
         h('td', { class: 'muted wide-only' }, entry.date.slice(0, 16) || '—'),
         h('td', {}, h('div', { class: 'row end' },
           !entry.protected && canBeProgram(path, entry) && iconButton('Move to programs', 'programs', () => attempt(async () => { await moveToPrograms(path, entry); refresh(); })),
-          isPrograms(path) && entry.protected && iconButton(backTitle(entry.origin), 'back', () => attempt(async () => { await moveOut(entry.name.replace(/\.elf$/i, ''), entry.origin); refresh(); })),
+          isPrograms(path) && entry.protected && iconButton(backTitle(entry.origin), 'back', () => attempt(async () => { await moveOut(entry.name, entry.origin); refresh(); })),
           !entry.directory && iconButton('Download', 'download', () => download(full, entry.size)),
           !entry.directory && iconButton('Copy', 'copy', () => copy([entry])),
           !entry.protected && !isPrograms(path) && iconButton('Rename', 'rename', async () => { if (await askText('Rename', 'New name', entry.name, 'Rename', (name) => board.json('rename', full, `${path}/${name}`))) refresh(); }),

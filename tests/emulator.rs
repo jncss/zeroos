@@ -59,7 +59,7 @@ type Check = Result<(), String>;
 /// A test: its name and what it does with a directory for its files.
 type Test = (&'static str, fn(&str) -> Check);
 
-const TESTS: [Test; 19] = [
+const TESTS: [Test; 20] = [
     ("programs run, fail alone and keep their files", programs),
     (
         "programs made outside the project run, unless they are for another version",
@@ -70,6 +70,7 @@ const TESTS: [Test; 19] = [
         wrong_settings,
     ),
     ("programs cannot use what the settings take away", limits),
+    ("programs in Lua are like the others", scripts),
     (
         "programs share a folder, which is emptied at each start",
         temporary,
@@ -402,6 +403,112 @@ fn limits(directory: &str) -> Check {
     )?;
     board.expect("WARN  ", "programs", "wrong has limits in the settings")?;
     board.expect_not("FATAL ")
+}
+
+/// In the place of Lua, which is not in this project: tells what it has to run and what it can do. Then it ends as the
+/// program says.
+const INTERPRETER: &str = r#"
+#![no_std]
+#![no_main]
+extern crate alloc;
+use alloc::string::String;
+use programs::{Error, exit, file, pin, println, process};
+programs::program!(main);
+
+fn main() -> Result<(), Error> {
+    let arguments = process::arguments();
+    println!("run [{arguments}]");
+    let Some(path) = arguments.split(' ').next().filter(|path| !path.is_empty()) else {
+        return Ok(());
+    };
+    let text = String::from_utf8(file::read(path)?).unwrap();
+    println!("text: {}", text.trim());
+    println!("it cannot be written: {:?}", file::write(path, "x").err());
+    println!("others: {:?}, pins: {:?}", file::read("/programs/plain.lua").err(), pin::Output::open(17, false).err());
+    let count = file::read("count.txt").map_or(0, |text| text.len());
+    file::append("count.txt", "x")?;
+    println!("before: {count}");
+    match text.trim() {
+        "fail" if count == 0 => exit(3),
+        "start" => {
+            let child = process::start("/programs/plain.lua", "from another")?;
+            println!("the other: {:?}", child.wait()?);
+            file::write("/tmp/own.lua", "own")?;
+            println!("its own: {:?}", process::start("/tmp/own.lua", "")?.wait()?);
+            println!("missing: {:?}", process::start("/tmp/missing.lua", "").err());
+            file::write("/shared/two words.lua", "own")?;
+            println!("with spaces: {:?}", process::start("/shared/two words.lua", "").err());
+        }
+        _ => {}
+    }
+    Ok(())
+}
+"#;
+
+fn scripts(directory: &str) -> Check {
+    let image = build_outside("lua", Some(INTERPRETER))?;
+    let interpreter = format!("{directory}/lua.elf");
+    fs::write(&interpreter, image).unwrap();
+    let card = new_card(
+        directory,
+        "programs.startup=plain,closed,failing,starting,both,lua\nprograms.no-files=closed\n\
+         programs.no-pins=closed\n",
+    );
+    let add = |name: &str, text: &str| {
+        let file = format!("{directory}/script.lua");
+        fs::write(&file, text).unwrap();
+        copy(&card, &file, &format!("programs/{name}"));
+    };
+    add("plain.lua", "plain");
+    add("closed.LUA", "closed");
+    add("failing.lua", "fail");
+    add("starting.lua", "start");
+    add("both.lua", "never");
+    add("bad name.lua", "never");
+    copy(&card, "build/examples/hello.elf", "programs/both.elf");
+
+    // Without what runs them.
+    let mut board = Board::start(directory, "first", Some(&card));
+    board.wait(20, "plain", "programs/lua.elf is missing")?;
+    board.wait(20, "both |", "Hello, world!")?;
+    board.expect("WARN  ", "programs", "both.lua is not used")?;
+    board.expect("WARN  ", "programs", "bad name.lua: a name can only have")?;
+    drop(board);
+
+    copy(&card, &interpreter, "programs/lua.elf");
+    let mut board = Board::start(directory, "second", Some(&card));
+    for name in ["plain", "closed", "failing", "starting", "both", "lua"] {
+        board.wait(20, name, "ended with code 0")?;
+    }
+    for (name, text) in [
+        ("plain", "run [/programs/plain.lua]"),
+        ("plain", "text: plain"),
+        ("plain", "it cannot be written: Some(Forbidden)"),
+        ("plain", "others: None, pins: None"),
+        // It can read itself, and nothing else.
+        ("closed", "text: closed"),
+        ("closed", "others: Some(Forbidden), pins: Some(Forbidden)"),
+        ("failing", "before: 1"),
+        ("starting", "the other: Code(0)"),
+        ("starting", "its own: Code(0)"),
+        ("starting", "missing: Some(NotFound)"),
+        ("starting", "with spaces: Some(Invalid)"),
+        ("plain", "run [/programs/plain.lua from another]"),
+        ("own", "run [/tmp/own.lua]"),
+        // It uses the directory of the one that starts it.
+        ("own", "before: 1"),
+        ("both", "Hello, world!"),
+        ("lua", "run []"),
+    ] {
+        board.expect("      ", &format!("{name} |"), text)?;
+    }
+    board.expect("WARN  ", "failing", "ended with code 3; starting it again")?;
+    board.expect_not("FATAL ")?;
+    drop(board);
+    if read(&card, "data/closed/count.txt")? != "x" {
+        return Err("what closed.lua has saved is not in its directory".into());
+    }
+    check_card(directory, &card)
 }
 
 /// Leaves something in `/tmp`, and looks at what there is. The one called "closed" cannot.

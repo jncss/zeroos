@@ -124,8 +124,8 @@ impl Computer {
                 None => done(""),
             },
             Action::Program(name) => {
-                let name = name.strip_suffix(".elf").unwrap_or(name);
-                written(programs::add(name, content)?)
+                let (name, kind) = programs::split(name).ok_or("not a program")?;
+                written(programs::add(name, kind, content)?)
             }
             Action::Example(name) => written(write_example(name, content)?),
             Action::Programs => done(&programs::list()?),

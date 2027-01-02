@@ -152,9 +152,15 @@ fn apply_mask(key: &str, encrypted: &mut [u8]) {
     }
 }
 
-/// Tells whether a file can be a program. In particular, it cannot be in another directory.
+/// Tells whether a file can be a program, also in Lua. In particular, it cannot be in another directory.
 pub fn is_program(name: &str) -> bool {
-    name.strip_suffix(".elf").is_some_and(is_program_name)
+    is_program_name(without_extension(name)) && name.contains('.')
+}
+
+/// The name of a program, from that of its file.
+pub fn without_extension(file: &str) -> &str {
+    let native = file.strip_suffix(".elf");
+    native.or(file.strip_suffix(".lua")).unwrap_or(file)
 }
 
 /// The same, for an example or its source.

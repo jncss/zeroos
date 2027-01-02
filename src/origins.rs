@@ -1,7 +1,10 @@
 //! Where the programs were before they were put in `programs`, so that they can go back there. Whoever
 //! manages the board moves them: nothing here is needed to start them.
 
-use crate::{fat, programs};
+use crate::{
+    fat,
+    programs::{self, Kind},
+};
 use alloc::{format, string::String};
 
 /// Each line has the name of a program, a tab, which no name can have, and a directory.
@@ -17,12 +20,13 @@ impl Origins {
     }
 
     /// The directory where a program can go back, if it is known and still there.
-    pub fn find(&self, name: &str) -> Option<String> {
+    pub fn find(&self, name: &str, kind: Kind) -> Option<String> {
         let mut lines = self.0.lines().filter_map(|line| line.split_once('\t'));
         let noted = lines.find(|(other, _)| programs::is_same(other, name));
         let directory = match noted {
             Some((_, directory)) => directory.into(),
             // It may have been put in both places from the computer. The source of an example stays.
+            None if kind == Kind::Lua => return None,
             None => {
                 fat::open(&format!("{}/{name}.rs", programs::SOURCES)).ok()?;
                 format!("/{}", programs::EXAMPLES)
@@ -38,8 +42,7 @@ pub fn note(name: &str, from: &str) {
     let Some((directory, file)) = from.rsplit_once('/') else {
         return;
     };
-    let extension = file.rsplit_once('.').map(|(_, extension)| extension);
-    if extension.is_some_and(|extension| programs::is_same(extension, "elf")) {
+    if programs::split(file).is_some() {
         save(
             name,
             Some(if directory.is_empty() { "/" } else { directory }),
@@ -48,8 +51,8 @@ pub fn note(name: &str, from: &str) {
 }
 
 /// To be called when a program has another name.
-pub fn rename(name: &str, new_name: &str) {
-    let origin = Origins::read().find(name);
+pub fn rename(name: &str, new_name: &str, kind: Kind) {
+    let origin = Origins::read().find(name, kind);
     save(name, None);
     save(new_name, origin.as_deref());
 }

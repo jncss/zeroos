@@ -3,7 +3,7 @@
 [ZeroOS](../../README.ca.md) · [English](../en/programs.md) · **Català** · [Español](../es/programs.md)
 
 En arrencar, el kernel engega els programes de la carpeta `programs` de la microSD:
-els fitxers acabats en `.elf`. Per triar-los, posa'n els noms al `settings.txt`:
+els fitxers acabats en `.elf`, i els que són [en Lua](#en-lua). Per triar-los, posa'n els noms al `settings.txt`:
 
     programs.startup=hello,web
 
@@ -47,6 +47,16 @@ puguin quan arrenquen sols. Cada canvi compta a partir del proper cop que s'enge
 que fa ara, reinicia'l. Si un programa s'esborra de la targeta, els seus límits s'obliden.
 
 La configuració, `system` i el que han desat els altres programes no ho pot llegir cap programa.
+
+## En Lua
+
+Un fitxer acabat en `.lua`, que no es compila, també pot ser un programa, com ara `programs/lamp.lua`. L'executa un
+altre programa, un intèrpret de Lua, que ha de ser a `programs/lua.elf`: si no hi és, el kernel diu que falta. Fora
+d'això, és com els altres: `lamp` té el seu nom a la configuració, a l'horari i al registre, la seva carpeta,
+`/data/lamp`, i el que se li pot treure. El seu propi fitxer sempre el pot llegir.
+
+No hi pot haver dos programes amb el mateix nom: si a la targeta hi ha `lamp.elf` i `lamp.lua`, el segon no es fa
+servir, i el kernel n'avisa. El nom d'un fitxer `.lua` només pot tenir lletres, xifres, `-` i `_`.
 
 ## Escriure'n
 

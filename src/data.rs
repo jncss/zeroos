@@ -6,7 +6,7 @@
 //! updates, and what other programs have saved. The settings can also confine a program to its own
 //! directory.
 
-use crate::{abi, clock, fat, lock::Mutex, programs, settings, timer, update::PIECE_SIZE};
+use crate::{abi, clock, fat, lock::Mutex, process, programs, settings, timer, update::PIECE_SIZE};
 use alloc::{format, string::String, vec::Vec};
 
 /// Directory of the microSD card with those of the programs.
@@ -51,6 +51,8 @@ pub struct Folder {
     owner: String,
     /// It cannot read anything else.
     is_confined: bool,
+    /// The names in the path of the program, if it is in Lua: what runs it has to read it, wherever it is.
+    script: Option<Vec<String>>,
 }
 
 impl Folder {
@@ -60,13 +62,17 @@ impl Folder {
     pub fn new(path: &str, parent: Option<&Folder>, is_confined: bool) -> Self {
         let names: Vec<String> = fat::names(path).collect();
         let owner = match (names.as_slice(), parent) {
-            ([directory, file], _) if directory == programs::DIRECTORY => {
-                file.strip_suffix(".elf").unwrap_or(file).into()
-            }
+            ([directory, file], _) if directory == programs::DIRECTORY => programs::split(file)
+                .map_or(file.as_str(), |(name, _)| name)
+                .into(),
             (_, Some(parent)) => parent.owner.clone(),
             (_, None) => String::new(), // nothing can be saved there
         };
-        Self { owner, is_confined }
+        Self {
+            owner,
+            is_confined,
+            script: process::is_script(path).then_some(names),
+        }
     }
 
     /// The one of a program, by its name.
@@ -74,6 +80,7 @@ impl Folder {
         Self {
             owner: fat::names(program).collect(),
             is_confined: false,
+            script: None,
         }
     }
 
@@ -98,6 +105,10 @@ impl Folder {
     /// Path of something that the program wants to read, from the root of the card.
     pub fn to_read(&self, path: &str) -> Result<String, abi::Error> {
         let path = self.absolute(path);
+        let script = self.script.iter().flatten();
+        if self.script.is_some() && fat::names(&path).eq(script.map(String::as_str)) {
+            return Ok(path);
+        }
         // People have put there what they want to be seen.
         let is_private = !is_in(SHARED, &path) && {
             fat::names(&path).enumerate().any(|(depth, name)| {

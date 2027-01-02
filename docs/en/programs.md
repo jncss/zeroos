@@ -3,7 +3,7 @@
 [ZeroOS](../../README.md) · **English** · [Català](../ca/programs.md) · [Español](../es/programs.md)
 
 At boot, the kernel starts the programs in the `programs` directory of the microSD
-card: the files ending in `.elf`. To choose them, add their names to `settings.txt`:
+card: the files ending in `.elf`, and those [in Lua](#in-lua). To choose them, add their names to `settings.txt`:
 
     programs.startup=hello,web
 
@@ -47,6 +47,16 @@ can when they start by themselves. Each change counts from the next start of the
 doing now, restart it. If a program is removed from the card, its limits are forgotten.
 
 The settings, `system` and what other programs have saved cannot be read by any program.
+
+## In Lua
+
+A file ending in `.lua`, which is not compiled, can also be a program, such as `programs/lamp.lua`. What runs it is
+another program, an interpreter of Lua, which has to be in `programs/lua.elf`: without it, the kernel says that it is
+missing. Apart from that, it is like the others: `lamp` has its own name in the settings, the schedule and the log, its
+own directory, `/data/lamp`, and what can be taken away from it. It can always read its own file.
+
+There cannot be two programs with the same name: if the card has both `lamp.elf` and `lamp.lua`, the second one is not
+used, and the kernel warns about it. The name of a `.lua` file can only have letters, digits, `-` and `_`.
 
 ## Writing them
 

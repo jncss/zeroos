@@ -3,7 +3,7 @@
 [ZeroOS](../../README.es.md) · [English](../en/programs.md) · [Català](../ca/programs.md) · **Español**
 
 Al arrancar, el kernel pone en marcha los programas de la carpeta `programs` de la microSD:
-los archivos acabados en `.elf`. Para elegirlos, pon sus nombres en `settings.txt`:
+los archivos acabados en `.elf`, y los que están [en Lua](#en-lua). Para elegirlos, pon sus nombres en `settings.txt`:
 
     programs.startup=hello,web
 
@@ -46,6 +46,16 @@ cuando arrancan solos. Cada cambio cuenta a partir de la próxima vez que arranq
 que hace ahora, reinícialo. Si un programa se borra de la tarjeta, sus límites se olvidan.
 
 La configuración, `system` y lo que han guardado los demás programas no lo puede leer ningún programa.
+
+## En Lua
+
+Un archivo acabado en `.lua`, que no se compila, también puede ser un programa, como `programs/lamp.lua`. Lo ejecuta
+otro programa, un intérprete de Lua, que tiene que estar en `programs/lua.elf`: si no está, el kernel dice que falta.
+Aparte de eso, es como los demás: `lamp` tiene su nombre en la configuración, en el horario y en el registro, su
+carpeta, `/data/lamp`, y lo que se le puede quitar. Su propio archivo siempre lo puede leer.
+
+No puede haber dos programas con el mismo nombre: si en la tarjeta están `lamp.elf` y `lamp.lua`, el segundo no se usa,
+y el kernel avisa. El nombre de un archivo `.lua` solo puede tener letras, cifras, `-` y `_`.
 
 ## Escribirlos
 
