@@ -12,7 +12,8 @@ a keyboard.
 - **Programs.** It runs those on the card at once, on the four cores, each one in its own memory: one
   that fails does not affect the others, and is started again. They are written in Rust, with a
   library for files, databases, network, HTTPS, web pages, pins, I2C, SPI, and date and time, and there is a short example of
-  each thing. They can also be written in Go, with [zeroos-go](https://github.com/jncss/zeroos-go).
+  each thing. They can also be written in Go, with [zeroos-go](https://github.com/jncss/zeroos-go),
+  and in Lua, with [zeroos-lua](https://github.com/jncss/zeroos-lua).
 - **Services.** Ready-made programs for the other devices at home, such as an MQTT server or a network folder, are in a project
   of their own, [zeroos-services](https://github.com/jncss/zeroos-services): only those that you want go on the board.
 - **Administration page.** The state of the board, programs, files, Wi-Fi, settings, updates and

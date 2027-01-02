@@ -39,7 +39,7 @@ triar si s'engega amb la placa, fes servir "Programs", a la [pàgina d'administr
 o `programs.startup` a la [configuració](settings.md): sense aquesta línia, s'engeguen tots.
 
 Un programa [en Lua](programs.md#en-lua) no necessita cap carpeta ni compilar res: `zboard install --watch lamp.lua` envia
-el fitxer i l'executa. Cal que l'intèrpret sigui a la placa. Si té uns quants fitxers, posa'ls en una carpeta amb un
+el fitxer i l'executa. Cal que l'[intèrpret](https://github.com/jncss/zeroos-lua/blob/main/README.ca.md) sigui a la placa. Si té uns quants fitxers, posa'ls en una carpeta amb un
 `main.lua`, i envia-la sencera: `zboard install --watch garden`.
 
 ## Diverses plaques

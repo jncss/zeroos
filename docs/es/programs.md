@@ -50,7 +50,8 @@ La configuración, `system` y lo que han guardado los demás programas no lo pue
 ## En Lua
 
 Un archivo acabado en `.lua`, que no se compila, también puede ser un programa, como `programs/lamp.lua`. Lo ejecuta
-otro programa, un intérprete de Lua, que tiene que estar en `programs/lua.elf`: si no está, el kernel dice que falta.
+otro programa, el intérprete de [zeroos-lua](https://github.com/jncss/zeroos-lua/blob/main/README.es.md), que tiene que estar en
+`programs/lua.elf`: si no está, el kernel dice que falta. Allí también dice cómo ponerlo en la placa y qué pueden hacer los programas.
 Aparte de eso, es como los demás: `lamp` tiene su nombre en la configuración, en el horario y en el registro, su
 carpeta, `/data/lamp`, y lo que se le puede quitar. Su propio archivo siempre lo puede leer.
 
