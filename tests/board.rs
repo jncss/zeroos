@@ -116,7 +116,7 @@ fn attend(connection: TcpStream, key: &str, state: &mut State) {
         Action::Start(name) => {
             state.orders.push(format!("start {name}"));
             state.running.push(name.into());
-            state.messages += &format!("{name} says hello\n");
+            state.messages += &format!("{name} says\thello\u{1b}!\n");
         }
         Action::Stop(name) => {
             state.orders.push(format!("stop {name}"));
@@ -275,7 +275,7 @@ fn messages_of_several_boards_tell_whose_they_are() {
     let mut lines = BufReader::new(tool.stdout.take().unwrap()).lines();
     let mut wanted: Vec<String> = boards
         .iter()
-        .map(|board| format!("{}  lamp says hello", board.name))
+        .map(|board| format!("{}  lamp says hello?!", board.name))
         .collect();
     while !wanted.is_empty() {
         let line = lines.next().expect("it has ended").unwrap();

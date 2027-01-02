@@ -1050,8 +1050,9 @@ fn colored(line: &str) -> String {
 
 /// The programs of the board can write anything, and it will be seen in a terminal.
 fn printable(text: &str) -> String {
+    let is_wrong = |c: char| c.is_control() && !matches!(c, '\n' | '\t');
     text.chars()
-        .map(|c| if c.is_control() && c != '\n' { '?' } else { c })
+        .map(|c| if is_wrong(c) { '?' } else { c })
         .collect()
 }
 
